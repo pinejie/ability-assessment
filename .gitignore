@@ -68,3 +68,9 @@ backend/app.jar.bak-*
 docs/*.png
 # 报告页截图是真实员工姓名/部门/评价内容，仓库公开，不入库（含子目录）
 docs/sub-report-shots/
+# 使用手册及其配图：截图含真实员工个人信息，成品手册是本地交付物，不入库
+docs/manual-img/
+docs/使用手册.md
+docs/使用手册.pptx
+# 手册截图/PPT 的一次性生成脚本，UI 改版后本地重跑用
+docs/pa_*.py

@@ -206,6 +206,44 @@ public class AssessPushService {
     }
 
     /**
+     * 单人作废通知（2026-12-05）：只发给被作废的评价人本人。
+     *
+     * <p>与任务级撤回文案（{@link #voidContent}）的区别在结尾：任务级撤回说
+     * 「人力资源部将重新发起」，等人收邀请；单人作废是新链接<b>就在本条消息里</b>，
+     * 直接点开重评 —— 收件人不用等第二轮通知。</p>
+     *
+     * <p>token 用新链接的：旧链接已在作废事务里失效，带旧 token 他会落到撤回提示页。</p>
+     */
+    public PushOutcome writeRaterVoid(long receiverId, String receiverName, String raterType,
+                                      String targetName, int year, String reason, String newToken) {
+        List<Skipped> skipped = new ArrayList<>();
+        String content = "您对 " + safe(targetName) + " 的 " + year + " 年度评价已被管理员作废。"
+                + "作废原因：" + safe(reason) + "。"
+                + "请使用本条消息中的链接重新完成评价。";
+        int written = insert(receiverId, receiverName, "能力测评 · 您的评价已作废，请重新评价",
+                content, newToken, FillPaths.PA, Hint.CLICK_AND_ENTRY, skipped);
+        log.info("单人作废通知 receiverId={}, 写入 {} 条{}", receiverId, written,
+                skipped.isEmpty() ? "" : "，跳过原因：" + skipped.get(0).reason());
+        return PushOutcome.of(written, skipped);
+    }
+
+    /**
+     * 补加 360 测评人的邀请（2026-12-05）：与发起时的 360 邀请同一套标题/正文/引导语 ——
+     * 「补加」对收到消息的人来说就是一次普通的测评邀请，文案里不出现「补加」二字
+     * （他没有义务知道任务中途发生过什么）。项数按他名下的指派算。
+     */
+    public PushOutcome writeRaterInvite(long receiverId, String receiverName, String targetName,
+                                        int year, int itemCount, String token) {
+        List<Skipped> skipped = new ArrayList<>();
+        int written = insert(receiverId, receiverName, inviteTitle("RATER360", targetName),
+                inviteContent("RATER360", year, itemCount, targetName),
+                token, FillPaths.PA, Hint.CLICK_AND_ENTRY, skipped);
+        log.info("补加评价人邀请 receiverId={}, 写入 {} 条{}", receiverId, written,
+                skipped.isEmpty() ? "" : "，跳过原因：" + skipped.get(0).reason());
+        return PushOutcome.of(written, skipped);
+    }
+
+    /**
      * 催办：只推未提交的人。轮次由调用方维护在 uf_assess_task_rater.remind_count。
      *
      * <p>年度由调用方给出，<b>不再写死 2026</b>：催办可能发生在跨年之后

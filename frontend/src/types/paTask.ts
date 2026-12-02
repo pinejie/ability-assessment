@@ -262,6 +262,8 @@ export interface PaTaskItem {
   sheetId: number | null
   year: number
   resourceId: number
+  /** 岗位 id（2026-12-05 补加 360 测评人弹窗按它拉能力项清单） */
+  postId: number | null
   targetName: string | null
   deptName: string | null
   postName: string | null
@@ -350,6 +352,67 @@ export interface PaTaskRemindResult {
   pendingRaterCount: number
   round: number
   message: string
+}
+
+/** 单人作废重评请求：reason 会随通知原样发给本人（2026-12-05） */
+export interface PaRaterVoidRequest {
+  reason: string
+}
+
+export interface PaRaterVoidResult {
+  taskId: number
+  sheetId: number
+  raterId: number
+  raterResourceId: number
+  voidedRatingCount: number
+  taskStatusBefore: number
+  sheetAfter: {
+    sheetId: number
+    status: number
+    totalScore: number | null
+    bandName: string | null
+  } | null
+  noticeWritten: boolean
+  notifiedRaterCount: number
+  noticeError: string | null
+}
+
+/** 删除评价人（2026-12-05）：选错了人，行物理删除、静默无通知 */
+export interface PaRaterDeleteResult {
+  taskId: number
+  sheetId: number
+  raterId: number
+  raterResourceId: number
+  raterName: string | null
+  deletedRatingCount: number
+  taskStatusBefore: number
+  sheetAfter: {
+    sheetId: number
+    status: number
+    totalScore: number | null
+    bandName: string | null
+  } | null
+}
+
+/** 补加 360 测评人（2026-12-05）：漏选的人，按项指派并发邀请 */
+export interface PaRaterAddRequest {
+  resourceId: number
+  /** 指派给他的 360 能力项，至少 1 项 */
+  itemIds: number[]
+}
+
+export interface PaRaterAddResult {
+  taskId: number
+  sheetId: number
+  raterId: number
+  raterResourceId: number
+  raterName: string | null
+  itemCount: number
+  path: string
+  accessToken: string
+  noticeWritten: boolean
+  notifiedRaterCount: number
+  noticeError: string | null
 }
 
 export interface PaTaskRetryResult {

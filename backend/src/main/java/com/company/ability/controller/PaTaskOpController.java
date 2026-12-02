@@ -64,6 +64,56 @@ public class PaTaskOpController {
         return Result.success("任务已撤回，评价人链接已失效", r);
     }
 
+    /**
+     * 单人作废重评：只作废一位评价人的已提交评价（换新链接 + 通知本人重评），
+     * 其他评价人不动。已完成任务退回进行中，待该人重交后自动重算。
+     */
+    @Operation(summary = "单人作废重评（只作废该评价人的评价，其他评价人不动）")
+    @PostMapping("/{id}/raters/{raterId}/void")
+    public Result<PaTaskVO.RaterVoidResult> voidRater(@PathVariable Long id,
+                                                      @PathVariable Long raterId,
+                                                      @Valid @RequestBody PaTaskOpDTO.RaterVoidRequest req) {
+        PaTaskVO.RaterVoidResult r = opService.voidRater(id, raterId, req);
+        if (!Boolean.TRUE.equals(r.getNoticeWritten())) {
+            return Result.success(r.getNoticeError(), r);
+        } else if (r.getNoticeError() != null) {
+            return Result.success("已作废并通知本人。" + r.getNoticeError(), r);
+        }
+        return Result.success("已作废该评价人的评价，新评价链接已通知本人", r);
+    }
+
+    /**
+     * 删除评价人（2026-12-05）：当初选错了人，这个人不该参与本次测评。
+     * 物理删除该评价人行与按项指派行，已提交的评级一并清掉；静默不发通知。
+     */
+    @Operation(summary = "删除评价人（选错了人，行物理删除、静默无通知）")
+    @PostMapping("/{id}/raters/{raterId}/delete")
+    public Result<PaTaskVO.RaterDeleteResult> deleteRater(@PathVariable Long id,
+                                                          @PathVariable Long raterId) {
+        PaTaskVO.RaterDeleteResult r = opService.deleteRater(id, raterId);
+        if (r.getTaskStatusBefore() != null && r.getTaskStatusBefore() == 2) {
+            return Result.success("已删除该评价人，报告总得分已清空，任务退回评价中", r);
+        }
+        return Result.success("已删除该评价人", r);
+    }
+
+    /**
+     * 补加 360 测评人（2026-12-05）：发起时漏选了人。按项指派建行并发邀请，
+     * 与发起时的邀请文案一致；自评/直接上级不开放此操作。
+     */
+    @Operation(summary = "补加 360 测评人（漏选的人，按项指派并发邀请）")
+    @PostMapping("/{id}/raters")
+    public Result<PaTaskVO.RaterAddResult> addRater(@PathVariable Long id,
+                                                    @Valid @RequestBody PaTaskOpDTO.RaterAddRequest req) {
+        PaTaskVO.RaterAddResult r = opService.addRater(id, req);
+        if (!Boolean.TRUE.equals(r.getNoticeWritten())) {
+            return Result.success(r.getNoticeError(), r);
+        } else if (r.getNoticeError() != null) {
+            return Result.success("已添加并通知本人。" + r.getNoticeError(), r);
+        }
+        return Result.success("已添加 360 测评人，评价链接已通知本人", r);
+    }
+
     @Operation(summary = "补发撤回通知（仅已撤回任务）")
     @PostMapping("/{id}/void-notice")
     public Result<PaTaskVO.VoidResult> resendVoidNotice(@PathVariable Long id) {

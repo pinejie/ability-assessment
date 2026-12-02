@@ -20,6 +20,19 @@
           />
         </el-select>
         <ResourceAutocomplete v-model="query.resourceId" placeholder="搜索人员（姓名/拼音）" style="width: 220px" />
+        <!-- 树形下拉：部门是层级结构，直接平铺下拉会变成 371 个名字的滚动条 -->
+        <el-tree-select
+          v-model="query.departmentId"
+          :data="deptTree"
+          :props="deptTreeProps"
+          node-key="id"
+          check-strictly
+          filterable
+          clearable
+          placeholder="部门"
+          style="width: 200px"
+          @change="onFilterChange"
+        />
         <el-select v-model="query.status" placeholder="状态" clearable style="width: 140px" @change="onFilterChange">
           <el-option v-for="s in statusOptions" :key="s.value" :label="s.label" :value="s.value" />
         </el-select>
@@ -116,12 +129,14 @@ import { onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { getPaReport, listPaReports } from '@/api/paReport'
 import { listPeriods } from '@/api/assessPeriod'
+import { deptTreeProps, useDepartmentTree } from '@/composables/useDepartmentTree'
 import PaReportDrawer from '@/components/PaReportDrawer.vue'
 import ResourceAutocomplete from '@/components/ResourceAutocomplete.vue'
 import type { PeriodItem } from '@/types/common'
 import type { PaReportDetail, PaReportListItem } from '@/types/paReport'
 
 const periods = ref<PeriodItem[]>([])
+const { treeData: deptTree, load: loadDeptTree } = useDepartmentTree()
 const list = ref<PaReportListItem[]>([])
 const total = ref(0)
 const loading = ref(false)
@@ -135,6 +150,7 @@ const statusOptions = [
 const query = reactive({
   year: new Date().getFullYear(),
   resourceId: undefined as number | undefined,
+  departmentId: undefined as number | undefined,
   status: undefined as number | undefined,
   pageNum: 1,
   pageSize: 10,
@@ -241,6 +257,7 @@ const onSealChanged = async () => {
 
 onMounted(async () => {
   await loadPeriods()
+  loadDeptTree()
   loadList()
 })
 </script>

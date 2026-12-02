@@ -144,6 +144,13 @@ public class PaTaskServiceImpl implements PaTaskService {
         if (assign.raters.contains(req.getResourceId())) {
             throw new BusinessException(ERR_RATER_SELF, "被测人本人不能作为 360 测评人（自评是独立的链接）");
         }
+        // 直接上级已被固定生成一条 LEADER 链接（按岗位全量上级评价项），再勾成 360 会出第二条链接
+        // 且 360 项与 LEADER 项重叠，无法分配 —— 所以同样硬挡。
+        if (assign.raters.contains(leaderId)) {
+            throw new BusinessException(ERR_RATER_SELF, "「" + nameOfResource(leaderId)
+                    + "」是被测人的直接上级，已有一条上级评价链接，不能同时作为 360 测评人"
+                    + "（如需他评 360 项，请先调整组织关系或撤回重发）");
+        }
 
         // 4.1 被测人必须属于岗位所在部门（2026-11-22）：页面把 department_id 取自岗位，
         //     放行跨部门组合会生成「质量科的人 / 数字化推进办公室的岗位」这种报告，

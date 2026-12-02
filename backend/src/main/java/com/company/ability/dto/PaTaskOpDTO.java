@@ -3,6 +3,8 @@ package com.company.ability.dto;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotEmpty;
+import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import lombok.Data;
 
@@ -28,11 +30,40 @@ public class PaTaskOpDTO {
         private Boolean force;
     }
 
+    /**
+     * 单人作废重评请求（2026-12-05）。
+     *
+     * 与任务级撤回的 {@link VoidRequest} 同一套 reason 约束：会原样写进消息正文
+     * 发给该评价人本人，不是内部备注。
+     */
+    @Data
+    public static class RaterVoidRequest {
+        @NotBlank(message = "作废原因不能为空")
+        @Size(min = 5, max = 200, message = "作废原因需 5-200 字")
+        private String reason;
+    }
+
     /** 催办请求：不传则推全部未提交者 */
     @Data
     public static class RemindRequest {
         /** 指定只催某几人（可选）；为空则催全部未提交者 */
         private java.util.List<Long> raterResourceIds;
+    }
+
+    /**
+     * 补加 360 测评人请求（2026-12-05）。
+     *
+     * <p>与发起时同一套「按项指派」语义：一个人一条链接，被指派几项就评几项。
+     * itemIds 必须至少 1 项 —— 一个哪项都不评的人加进来没法填任何东西，纯属误操作。</p>
+     */
+    @Data
+    public static class RaterAddRequest {
+        @NotNull(message = "评价人不能为空")
+        private Long resourceId;
+
+        /** 指派给他的 360 能力项；必须至少 1 项且都属于该岗位已启用的 360 项 */
+        @NotEmpty(message = "请至少勾选 1 个能力项")
+        private java.util.List<Long> itemIds;
     }
 
     /** 任务列表查询条件 */

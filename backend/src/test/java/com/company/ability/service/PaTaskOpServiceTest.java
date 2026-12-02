@@ -207,6 +207,393 @@ class PaTaskOpServiceTest {
         assertNull(old.getItems(), "撤回后不返回任何能力项");
     }
 
+    // ================================================================ 单人作废重评
+
+    @Test
+    @DisplayName("单人作废：只清这个人的评级与状态，其他已提交者不动")
+    void voidRaterLeavesOthersAlone() {
+        submitAll();
+        int noticesBefore = pushCount();
+        long leaderRatingsBefore = count("SELECT COUNT(*) FROM uf_pa_rating WHERE sheet_id = " + sheetId
+                + " AND rater_type = 'LEADER'");
+
+        PaTaskVO.TaskDetail d = opService.detail(taskId);
+        long rater360RowId = d.getRaters().stream()
+                .filter(p -> "RATER360".equals(p.getRaterType()))
+                .findFirst().orElseThrow().getRaterId();
+
+        PaTaskVO.RaterVoidResult r = opService.voidRater(taskId, rater360RowId, raterVoidReq("360 评级选错档位"));
+
+        assertEquals(1, r.getVoidedRatingCount().intValue(), "360 只评了 1 项");
+        assertEquals(4, count("SELECT COUNT(*) FROM uf_pa_rating WHERE sheet_id = " + sheetId),
+                "上级 2 条 + 自评 2 条 = 4 条全部保留，删掉的只有 360 那 1 条");
+        assertEquals(leaderRatingsBefore,
+                count("SELECT COUNT(*) FROM uf_pa_rating WHERE sheet_id = " + sheetId
+                        + " AND rater_type = 'LEADER'"), "上级评级一条不动");
+        assertEquals(0, count("SELECT COUNT(*) FROM uf_assess_task_rater WHERE id = " + rater360RowId
+                + " AND status = 1"), "该行必须回到待评");
+        assertEquals(2, count("SELECT COUNT(*) FROM uf_assess_task_rater WHERE task_id = " + taskId
+                + " AND status = 1"), "其他两人（自评 + 上级）仍已提交");
+        assertEquals(0, taskStatus(), "已完成任务退回进行中");
+        assertNull(sheetScore(), "总得分清空");
+        assertEquals(0, count("SELECT COUNT(*) FROM uf_pa_sheet_item WHERE sheet_id = " + sheetId
+                + " AND item_score IS NOT NULL"), "明细行得分一并清空");
+
+        assertTrue(r.getNoticeWritten());
+        assertEquals(1, pushCount() - noticesBefore, "通知只发给被作废的人");
+    }
+
+    @Test
+    @DisplayName("单人作废：旧链接失效、新链接可正常填写")
+    void voidRaterRegeneratesToken() {
+        submitOthersOnly();
+        PaTaskVO.TaskDetail d = opService.detail(taskId);
+        long rater360RowId = d.getRaters().stream()
+                .filter(p -> "RATER360".equals(p.getRaterType()))
+                .findFirst().orElseThrow().getRaterId();
+
+        opService.voidRater(taskId, rater360RowId, raterVoidReq("评级有误需要重评"));
+
+        String newToken = jdbc.queryForObject(
+                "SELECT access_token FROM uf_assess_task_rater WHERE id = ?", String.class, rater360RowId);
+        assertNotEquals(raterToken, newToken, "必须换新 token");
+
+        // 旧 token 已被新 token 覆盖（行还在、token 换了），落在「链接无效」——
+        // 与任务级撤回不同：那条是行还在、status=3，能看到撤回提示页
+        BusinessException oldTok = assertThrows(BusinessException.class,
+                () -> fillService.page(raterToken));
+        assertEquals(40401, oldTok.getCode());
+        PaFillPageVO fresh = fillService.page(newToken);
+        assertEquals("FILLING", fresh.getStatus(), "新链接应可填写");
+        PaTestData.login(PaTestData.RATER_A);
+        fillService.submit(newToken, submitOne(item360Too, "优秀", "重评意见"));
+        assertEquals(1, count("SELECT COUNT(*) FROM uf_pa_rating WHERE sheet_id = " + sheetId
+                + " AND rater_resource_id = " + PaTestData.RATER_A + " AND rater_type = 'RATER360'"),
+                "新链接提交成功");
+    }
+
+    @Test
+    @DisplayName("单人作废后重交：全员齐备自动重算出分，任务回到已完成")
+    void voidRaterThenResubmitRecalculates() {
+        submitAll();
+        PaTaskVO.TaskDetail d = opService.detail(taskId);
+        long rater360RowId = d.getRaters().stream()
+                .filter(p -> "RATER360".equals(p.getRaterType()))
+                .findFirst().orElseThrow().getRaterId();
+
+        opService.voidRater(taskId, rater360RowId, raterVoidReq("360 意见不客观"));
+        assertEquals(0, taskStatus(), "退回进行中");
+
+        String newToken = jdbc.queryForObject(
+                "SELECT access_token FROM uf_assess_task_rater WHERE id = ?", String.class, rater360RowId);
+        PaTestData.login(PaTestData.RATER_A);
+        PaTaskVO.SubmitResult sub = fillService.submit(newToken, submitOne(item360Too, "待提升", "重评意见"));
+
+        assertTrue(sub.getCalculated(), "全员齐备应自动算分");
+        assertEquals(2, taskStatus(), "自动收口回已完成");
+        assertNotNull(sheetScore());
+        String comment = jdbc.queryForObject(
+                "SELECT comment_text FROM uf_pa_sheet WHERE id = ?", String.class, sheetId);
+        assertTrue(comment != null && comment.contains("重评意见"), "评语快照按重评后的内容重新合并");
+        assertFalse(comment.contains("360 意见"), "被作废的旧评语不留在合并快照里");
+    }
+
+    @Test
+    @DisplayName("单人作废：待评状态拒绝、任务已撤回拒绝")
+    void voidRaterRejectsInvalidStates() {
+        PaTaskVO.TaskDetail d = opService.detail(taskId);
+        long rater360RowId = d.getRaters().stream()
+                .filter(p -> "RATER360".equals(p.getRaterType()))
+                .findFirst().orElseThrow().getRaterId();
+
+        BusinessException e = assertThrows(BusinessException.class,
+                () -> opService.voidRater(taskId, rater360RowId, raterVoidReq("还没提交作废什么")));
+        assertEquals(40208, e.getCode());
+        assertTrue(e.getMessage().contains("尚未提交"), e.getMessage());
+
+        opService.voidTask(taskId, voidReq("整单撤回后再试", true));
+        BusinessException e2 = assertThrows(BusinessException.class,
+                () -> opService.voidRater(taskId, rater360RowId, raterVoidReq("已撤回任务上作废")));
+        assertEquals(40208, e2.getCode());
+        assertTrue(e2.getMessage().contains("已撤回"), e2.getMessage());
+    }
+
+    @Test
+    @DisplayName("单人作废：报告已封存拒绝（先解除封存）")
+    void voidRaterRejectsSealed() {
+        submitAll();
+        jdbc.update("UPDATE uf_pa_sheet SET seal_status = 1 WHERE id = ?", sheetId);
+        PaTaskVO.TaskDetail d = opService.detail(taskId);
+        long rater360RowId = d.getRaters().stream()
+                .filter(p -> "RATER360".equals(p.getRaterType()))
+                .findFirst().orElseThrow().getRaterId();
+
+        BusinessException e = assertThrows(BusinessException.class,
+                () -> opService.voidRater(taskId, rater360RowId, raterVoidReq("封存状态还想作废")));
+        assertEquals(40209, e.getCode());
+        assertTrue(e.getMessage().contains("封存"), e.getMessage());
+        assertEquals(2, taskStatus(), "被拒时任务状态不动");
+        assertEquals(1, count("SELECT COUNT(*) FROM uf_pa_rating WHERE sheet_id = " + sheetId
+                + " AND rater_type = 'RATER360'"), "被拒时评级不动");
+    }
+
+    @Test
+    @DisplayName("删除：报告已封存拒绝（先解除封存）")
+    void deleteRaterRejectsSealed() {
+        submitAll();
+        jdbc.update("UPDATE uf_pa_sheet SET seal_status = 1 WHERE id = ?", sheetId);
+        long rater360RowId = rater360RowId();
+
+        BusinessException e = assertThrows(BusinessException.class,
+                () -> opService.deleteRater(taskId, rater360RowId));
+        assertEquals(40209, e.getCode());
+        assertTrue(e.getMessage().contains("封存"), e.getMessage());
+        assertEquals(2, taskStatus(), "被拒时任务状态不动");
+        assertEquals(1, count("SELECT COUNT(*) FROM uf_pa_rating WHERE sheet_id = " + sheetId
+                + " AND rater_type = 'RATER360'"), "被拒时评级不动");
+        assertEquals(1, count("SELECT COUNT(*) FROM uf_assess_task_rater WHERE id = " + rater360RowId),
+                "被拒时评价人行不动");
+    }
+
+    @Test
+    @DisplayName("删除：已作废的评价人不再删一遍；任务已撤回拒绝")
+    void deleteRaterRejectsInvalidStates() {
+        // 已作废行：撤回后所有评价人 status=3，页面已提示撤回，行也该留给整单回溯
+        opService.voidTask(taskId, voidReq("整单撤回", true));
+        PaTaskVO.TaskDetail d = opService.detail(taskId);
+        long someRowId = d.getRaters().stream().findFirst().orElseThrow().getRaterId();
+        BusinessException e = assertThrows(BusinessException.class,
+                () -> opService.deleteRater(taskId, someRowId));
+        assertEquals(40208, e.getCode());
+        assertTrue(e.getMessage().contains("已撤回"), e.getMessage());
+        assertEquals(1, count("SELECT COUNT(*) FROM uf_assess_task_rater WHERE id = " + someRowId),
+                "已作废行不被删除");
+    }
+
+    @Test
+    @DisplayName("删除：自评与直接上级是固定角色，拒绝删除（只有 360 可删）")
+    void deleteRaterRejectsSelfAndLeader() {
+        PaTaskVO.TaskDetail d = opService.detail(taskId);
+        long selfRowId = d.getRaters().stream()
+                .filter(p -> "SELF".equals(p.getRaterType())).findFirst().orElseThrow().getRaterId();
+        long leaderRowId = d.getRaters().stream()
+                .filter(p -> "LEADER".equals(p.getRaterType())).findFirst().orElseThrow().getRaterId();
+
+        BusinessException eSelf = assertThrows(BusinessException.class,
+                () -> opService.deleteRater(taskId, selfRowId));
+        assertEquals(40207, eSelf.getCode());
+        assertTrue(eSelf.getMessage().contains("固定角色"), eSelf.getMessage());
+        BusinessException eLeader = assertThrows(BusinessException.class,
+                () -> opService.deleteRater(taskId, leaderRowId));
+        assertEquals(40207, eLeader.getCode());
+
+        assertEquals(3, count("SELECT COUNT(*) FROM uf_assess_task_rater WHERE task_id = " + taskId),
+                "三条评价人都还在");
+        assertEquals(0, taskStatus(), "任务状态不动");
+    }
+
+    // ================================================================ 补加 360 测评人
+
+    /** 该岗位唯一的 360 能力项 id */
+    private long item360Id() {
+        return item360Too;
+    }
+
+    @Test
+    @DisplayName("补加：按项指派建行、人数快照加一、邀请消息写入")
+    void addRaterCreatesRowAndInvites() {
+        int noticesBefore = pushCount();
+        PaTaskOpDTO.RaterAddRequest req = new PaTaskOpDTO.RaterAddRequest();
+        req.setResourceId(PaTestData.RATER_B);
+        req.setItemIds(List.of(item360Id()));
+
+        PaTaskVO.RaterAddResult r = opService.addRater(taskId, req);
+
+        assertEquals(1, r.getItemCount().intValue(), "只指派了 1 项");
+        assertTrue(r.getRaterId() > 0);
+        assertNotNull(r.getAccessToken());
+        assertTrue(r.getPath().endsWith(r.getAccessToken()));
+        assertEquals(1, count("SELECT COUNT(*) FROM uf_assess_task_rater WHERE task_id = " + taskId
+                + " AND rater_resource_id = " + PaTestData.RATER_B + " AND rater_type = 'RATER360'"),
+                "新评价人行已建立");
+        assertEquals(1, count("SELECT COUNT(*) FROM uf_assess_task_rater_item WHERE rater_id = "
+                + r.getRaterId() + " AND item_id = " + item360Id()), "按项指派行已落库");
+        assertEquals(2, jdbc.queryForObject(
+                "SELECT client_count FROM uf_assess_task WHERE id = ?", Integer.class, taskId),
+                "360 人数快照从 1（RATER_A）加到 2（+RATER_B）");
+        assertEquals(1, pushCount() - noticesBefore, "邀请消息已写入");
+        // 新链接可直接打开填写页（填写页按登录身份校验，换 RATER_B 自己的账号）
+        PaTestData.login(PaTestData.RATER_B);
+        PaFillPageVO page = fillService.page(r.getAccessToken());
+        assertEquals("FILLING", page.getStatus());
+    }
+
+    @Test
+    @DisplayName("补加：被测人本人、重复人员、空项列表、非 360 项均拒绝")
+    void addRaterRejectsInvalid() {
+        PaTaskOpDTO.RaterAddRequest self = new PaTaskOpDTO.RaterAddRequest();
+        self.setResourceId(PaTestData.TARGET);
+        self.setItemIds(List.of(item360Id()));
+        BusinessException eSelf = assertThrows(BusinessException.class, () -> opService.addRater(taskId, self));
+        assertTrue(eSelf.getMessage().contains("本人"), eSelf.getMessage());
+
+        PaTaskOpDTO.RaterAddRequest dup = new PaTaskOpDTO.RaterAddRequest();
+        dup.setResourceId(PaTestData.RATER_A);
+        dup.setItemIds(List.of(item360Id()));
+        BusinessException eDup = assertThrows(BusinessException.class, () -> opService.addRater(taskId, dup));
+        assertTrue(eDup.getMessage().contains("重复添加"), eDup.getMessage());
+
+        PaTaskOpDTO.RaterAddRequest noItem = new PaTaskOpDTO.RaterAddRequest();
+        noItem.setResourceId(PaTestData.RATER_B);
+        noItem.setItemIds(List.of());
+        BusinessException eEmpty = assertThrows(BusinessException.class, () -> opService.addRater(taskId, noItem));
+        assertTrue(eEmpty.getMessage().contains("至少勾选"), eEmpty.getMessage());
+
+        // 上级专属项不能指派给 360（该岗位的 360 项只有协作能力一项）
+        PaTaskOpDTO.RaterAddRequest wrongItem = new PaTaskOpDTO.RaterAddRequest();
+        wrongItem.setResourceId(PaTestData.RATER_B);
+        wrongItem.setItemIds(List.of(itemLeaderOnly));
+        BusinessException eItem = assertThrows(BusinessException.class, () -> opService.addRater(taskId, wrongItem));
+        assertTrue(eItem.getMessage().contains("360 能力项"), eItem.getMessage());
+
+        assertEquals(0, count("SELECT COUNT(*) FROM uf_assess_task_rater WHERE task_id = " + taskId
+                + " AND rater_resource_id = " + PaTestData.RATER_B), "全部被拒，没建任何行");
+    }
+
+    // ================================================================ 发起时挡「直接上级同时勾成 360」
+
+    @Test
+    @DisplayName("发起：直接上级不能同时作为 360 测评人（已固定生成 LEADER 链接）")
+    void createRejectsLeaderAs360() {
+        BusinessException e = assertThrows(BusinessException.class,
+                () -> taskService.create(createReq(PaTestData.TARGET, PaTestData.LEADER)));
+        assertEquals(40306, e.getCode());
+        assertTrue(e.getMessage().contains("直接上级"), e.getMessage());
+        assertTrue(e.getMessage().contains("360 测评人"), e.getMessage());
+
+        // 重新发起（撤回后 relaunch 走同一个 create）也走同一闸门：撤掉 setUp 建的任务，
+        // 再带同样错误的名单发起 —— 顺序应是「先撤回成功、再报 40306」。
+        opService.voidTask(taskId, voidReq("名单重选", false));
+        BusinessException e2 = assertThrows(BusinessException.class,
+                () -> taskService.create(createReq(PaTestData.TARGET, PaTestData.RATER_A, PaTestData.LEADER)));
+        assertEquals(40306, e2.getCode());
+    }
+
+    @Test
+    @DisplayName("发起：本人与直接上级都在 360 名单时，先报本人（检查顺序：自评在前）")
+    void createRejectsSelfBeforeLeader() {
+        // createReq(resourceId, rater360...) —— 把本人放在名单里，同时带上直接上级
+        BusinessException e = assertThrows(BusinessException.class,
+                () -> taskService.create(createReq(PaTestData.TARGET, PaTestData.TARGET, PaTestData.LEADER)));
+        assertEquals(40306, e.getCode());
+        assertTrue(e.getMessage().contains("被测人本人不能作为 360 测评人"), e.getMessage());
+    }
+
+    @Test
+    @DisplayName("补加：已完成任务加人退回进行中；封存拒绝")
+    void addRaterOnDoneAndSealed() {
+        submitAll();
+        assertEquals(2, taskStatus());
+
+        PaTaskOpDTO.RaterAddRequest req = new PaTaskOpDTO.RaterAddRequest();
+        req.setResourceId(PaTestData.RATER_B);
+        req.setItemIds(List.of(item360Id()));
+        opService.addRater(taskId, req);
+
+        assertEquals(0, taskStatus(), "新增了待评人，任务退回进行中");
+        assertNull(sheetScore(), "总得分清空，等新评价人提交后重算");
+        assertEquals(1, count("SELECT COUNT(*) FROM uf_assess_task_rater WHERE task_id = " + taskId
+                + " AND status = 0 AND rater_type = 'RATER360'"), "新人是唯一的待评 360");
+
+        // 封存后不再允许加人
+        opService.voidTask(taskId, voidReq("重新整理名单", true));
+        PaTaskVO.CreateResult created2 = taskService.create(createReq(PaTestData.TARGET, PaTestData.RATER_A));
+        long taskId2 = created2.getTaskId();
+        jdbc.update("UPDATE uf_pa_sheet SET seal_status = 1 WHERE id = ?", created2.getSheetId());
+        BusinessException e = assertThrows(BusinessException.class, () -> opService.addRater(taskId2, req));
+        assertEquals(40209, e.getCode());
+    }
+
+    private PaTaskOpDTO.RaterVoidRequest raterVoidReq(String reason) {
+        PaTaskOpDTO.RaterVoidRequest req = new PaTaskOpDTO.RaterVoidRequest();
+        req.setReason(reason);
+        return req;
+    }
+
+    // ================================================================ 删除评价人
+
+    private long rater360RowId() {
+        PaTaskVO.TaskDetail d = opService.detail(taskId);
+        return d.getRaters().stream()
+                .filter(p -> "RATER360".equals(p.getRaterType()))
+                .findFirst().orElseThrow().getRaterId();
+    }
+
+    @Test
+    @DisplayName("删除：待评评价人行连按项指派行一起物理删除，其他人不动")
+    void deleteRaterRemovesPendingRowCleanly() {
+        long rater360RowId = rater360RowId();
+        int itemsBefore = count("SELECT COUNT(*) FROM uf_assess_task_rater_item WHERE rater_id = " + rater360RowId);
+        assertTrue(itemsBefore > 0, "360 应有按项指派行");
+        assertEquals(0, taskStatus(), "进行中任务");
+        int pushesBefore = pushCount();
+
+        PaTaskVO.RaterDeleteResult r = opService.deleteRater(taskId, rater360RowId);
+
+        assertEquals(0, r.getDeletedRatingCount().intValue(), "没提交过，无评级可清");
+        assertEquals(PaTestData.RATER_A, r.getRaterResourceId().longValue());
+        assertEquals(0, count("SELECT COUNT(*) FROM uf_assess_task_rater WHERE id = " + rater360RowId),
+                "评价人行必须物理删除");
+        assertEquals(0, count("SELECT COUNT(*) FROM uf_assess_task_rater_item WHERE rater_id = " + rater360RowId),
+                "按项指派行一并删除");
+        assertEquals(2, count("SELECT COUNT(*) FROM uf_assess_task_rater WHERE task_id = " + taskId),
+                "只剩自评 + 上级两人");
+        assertEquals(0, taskStatus(), "任务仍是进行中（不该多出已完成之类的状态变化）");
+        assertEquals(pushesBefore, pushCount(), "静默操作，不发任何通知");
+        assertNotNull(r.getSheetAfter());
+    }
+
+    @Test
+    @DisplayName("删除：已提交者的评级一并清掉，页面按剩余评级立即重算收口")
+    void deleteRaterClearsSubmittedRatings() {
+        // 全员已交后删 360：分母少一人且再无待评人，结论直接按剩余评级重算 ——
+        // 不退回「评价中」空转（他不会再有重新提交来触发收口）
+        submitAll();
+        long rater360RowId = rater360RowId();
+
+        PaTaskVO.RaterDeleteResult r = opService.deleteRater(taskId, rater360RowId);
+
+        assertEquals(1, r.getDeletedRatingCount().intValue(), "360 只提交过 1 项评级");
+        assertEquals(0, count("SELECT COUNT(*) FROM uf_pa_rating WHERE sheet_id = " + sheetId
+                + " AND rater_resource_id = " + PaTestData.RATER_A + " AND rater_type = 'RATER360'"),
+                "该人的评级必须清掉");
+        assertEquals(4, count("SELECT COUNT(*) FROM uf_pa_rating WHERE sheet_id = " + sheetId),
+                "上级 2 + 自评 2 = 4 条保留");
+        assertEquals(2, r.getTaskStatusBefore().intValue(), "删除前任务已完成");
+        assertEquals(2, taskStatus(), "剩余待评人为 0，删除后立即重算收口（仍是已完成）");
+        assertNotNull(sheetScore(), "总得分按剩余评级重算");
+        assertEquals(0, count("SELECT COUNT(*) FROM uf_pa_sheet_item WHERE sheet_id = " + sheetId
+                + " AND item_score IS NULL"), "明细行得分已按剩余评级重填");
+    }
+
+    @Test
+    @DisplayName("删除后：分母少一人且再无待评人 → 立即重算收口；旧 token 链接无效")
+    void deleteRaterThenRemainingRatersFinishTask() {
+        // 全员已交 → 已完成 → 删掉 360：行没了，他不会再有「重新提交」来触发 finish，
+        // 必须删除动作自己收口，否则任务永远停在评价中
+        submitAll();
+        long rater360RowId = rater360RowId();
+        opService.deleteRater(taskId, rater360RowId);
+
+        assertEquals(2, taskStatus(), "剩余非自评待评人为 0，删除后立即重算收口回已完成");
+        assertNotNull(sheetScore(), "总得分按剩余评级重算");
+
+        // 评价人行已物理删除，旧 token 不指向任何行 → 链接无效（不能再用它提交）
+        BusinessException oldTok = assertThrows(BusinessException.class,
+                () -> fillService.page(raterToken));
+        assertEquals(40401, oldTok.getCode());
+    }
+
     // ================================================================ 催办
 
     @Test

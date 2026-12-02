@@ -25,6 +25,24 @@ public interface PaTaskOpService {
     /** 撤回：删评级 + 重置页面 + 作废评价人 + 通知已提交者。已完成任务需 force=true */
     PaTaskVO.VoidResult voidTask(Long taskId, PaTaskOpDTO.VoidRequest req);
 
+    /**
+     * 单人作废重评（2026-12-05）：只作废一位评价人的已提交评价，换新链接并通知本人，
+     * 其他评价人不动。已完成任务退回进行中，待该人重新提交后自动重算收口。
+     */
+    PaTaskVO.RaterVoidResult voidRater(Long taskId, Long raterId, PaTaskOpDTO.RaterVoidRequest req);
+
+    /**
+     * 删除评价人（选错了人，物理删除该评价人行与按项指派行，已提交的评级一并清掉）。
+     * 静默不发通知；页面结论作废、任务退回进行中，剩余评价人交齐后自动重算收口。
+     */
+    PaTaskVO.RaterDeleteResult deleteRater(Long taskId, Long raterId);
+
+    /**
+     * 补加 360 测评人（2026-12-05）：漏选了人，按项指派后建行、发邀请。
+     * 只对 360 开放 —— 自评/直接上级是任务固定角色，不能中途增删。
+     */
+    PaTaskVO.RaterAddResult addRater(Long taskId, PaTaskOpDTO.RaterAddRequest req);
+
     /** 补发撤回通知（仅已撤回任务可用，靠 void_notice_json 判重） */
     PaTaskVO.VoidResult resendVoidNotice(Long taskId);
 

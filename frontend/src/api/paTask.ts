@@ -19,6 +19,11 @@ import type {
   PaTaskRetryResult,
   PaTaskVoidRequest,
   PaTaskVoidResult,
+  PaRaterAddRequest,
+  PaRaterAddResult,
+  PaRaterDeleteResult,
+  PaRaterVoidRequest,
+  PaRaterVoidResult,
 } from '@/types/paTask'
 
 /**
@@ -95,6 +100,30 @@ export const voidPaTask = (id: number, data: PaTaskVoidRequest): Promise<PaTaskV
 /** 补发撤回通知（仅已撤回任务可用） */
 export const resendPaVoidNotice = (id: number): Promise<PaTaskVoidResult> =>
   request.post(`/pa/assess-tasks/${id}/void-notice`)
+
+/**
+ * 单人作废重评（2026-12-05）：只作废一位评价人的已提交评价，换新链接并通知本人。
+ * 已完成任务退回进行中，待该人重新提交后自动重算。
+ */
+export const voidPaRater = (
+  id: number,
+  raterId: number,
+  data: PaRaterVoidRequest
+): Promise<PaRaterVoidResult> => request.post(`/pa/assess-tasks/${id}/raters/${raterId}/void`, data)
+
+/**
+ * 删除评价人（2026-12-05）：当初选错了人。行物理删除（连按项指派行），
+ * 已提交的评级一并清掉；静默不发通知。已完成任务清结论退回评价中。
+ */
+export const deletePaRater = (id: number, raterId: number): Promise<PaRaterDeleteResult> =>
+  request.post(`/pa/assess-tasks/${id}/raters/${raterId}/delete`)
+
+/**
+ * 补加 360 测评人（2026-12-05）：发起时漏选了人。按项指派建行并发邀请，
+ * 邀请文案与发起时一致；自评/直接上级不开放。
+ */
+export const addPaRater = (id: number, data: PaRaterAddRequest): Promise<PaRaterAddResult> =>
+  request.post(`/pa/assess-tasks/${id}/raters`, data)
 
 /** 催办（只推未提交的人） */
 export const remindPaTask = (id: number, raterResourceIds?: number[]): Promise<PaTaskRemindResult> =>

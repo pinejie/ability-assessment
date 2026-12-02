@@ -30,6 +30,21 @@
             <el-option v-for="s in STATUS_OPTIONS" :key="s.value" :label="s.label" :value="s.value" />
           </el-select>
         </el-form-item>
+        <el-form-item label="部门">
+          <!-- 树形下拉：部门是层级结构，直接平铺下拉会变成 371 个名字的滚动条 -->
+          <el-tree-select
+            v-model="query.departmentId"
+            :data="deptTree"
+            :props="deptTreeProps"
+            node-key="id"
+            check-strictly
+            filterable
+            clearable
+            placeholder="全部"
+            style="width: 200px"
+            @change="reload"
+          />
+        </el-form-item>
         <el-form-item label="被测人">
           <el-input v-model="query.keyword" clearable placeholder="姓名或工号" style="width: 180px"
                     @input="onKeywordInput" @keyup.enter="reloadNow" @clear="reloadNow" />
@@ -178,8 +193,141 @@
       </template>
     </el-dialog>
 
+    <!--
+      单人作废重评对话框（2026-12-05）：入口在评价人进度表的行上，进来就带着人。
+      原因会外发给本人，和整单撤回同一套要求。已完成任务要额外警告总得分会被清空 ——
+      那不是「悄悄少一个人」的重算，而是先退回评价中，等他重新提交才重新出分。
+    -->
+    <el-dialog v-model="raterVoid.visible" title="作废重评" width="560px" :close-on-click-modal="false">
+      <div v-if="raterVoid.rater" class="void-body">
+        <el-alert type="warning" :closable="false" show-icon class="void-alert">
+          <template #title>只作废这一位评价人的评价</template>
+          <div class="alert-body">
+            <p>本次操作将：</p>
+            <ul>
+              <li>删除 <b>{{ raterVoid.rater.raterName }}</b>（{{ raterVoid.rater.raterTypeName }}）已提交的评级与评语</li>
+              <li>该人的旧评价链接立即失效，系统生成新链接并通知本人重新评价</li>
+              <li><b>其他已提交的评价不受影响</b></li>
+              <li v-if="detail?.data?.task.status === 2">
+                该任务已完成：总得分与等级说明将清空，任务退回「评价中」，
+                待本人重新提交后自动重新计算得分
+              </li>
+            </ul>
+          </div>
+        </el-alert>
+
+        <el-form label-position="top">
+          <el-form-item label="作废原因（必填，5–200 字）" required>
+            <el-input
+              v-model="raterVoid.reason"
+              type="textarea"
+              :rows="3"
+              maxlength="200"
+              show-word-limit
+              placeholder="例如：360 评级与实际表现明显不符，需重新评价"
+            />
+          </el-form-item>
+        </el-form>
+        <p class="void-warn">
+          ⚠ 该原因将随通知消息发送给本人，请使用客观、中性的表述。
+        </p>
+      </div>
+      <template #footer>
+        <el-button @click="raterVoid.visible = false">取消</el-button>
+        <el-button type="danger" :loading="raterVoid.submitting" @click="submitRaterVoid">确认作废</el-button>
+      </template>
+    </el-dialog>
+
+    <!--
+      删除评价人对话框（2026-12-05）：人选错了，从名单里彻底拿掉。与重评的本质
+      区别是目的——重评是「评错了重来」，删除是「这个人不该评」。行物理删除、
+      静默不发通知（选错的人本就不该收到测评消息），无需填原因。
+      已提交的也允许删：他的评级随行清掉，报告结论作废退回评价中。
+    -->
+    <el-dialog v-model="raterDelete.visible" title="删除评价人" width="520px" :close-on-click-modal="false" class="rater-op-dialog">
+      <el-alert v-if="raterDelete.rater" type="warning" :closable="false" show-icon class="void-alert">
+        <template #title>把这位评价人从任务中删除</template>
+        <div class="alert-body">
+          <p>本次操作将：</p>
+          <ul>
+            <li>把 <b>{{ raterDelete.rater.raterName }}</b>（{{ raterDelete.rater.raterTypeName }}）从评价名单中<b>彻底移除</b>，其评价链接立即失效</li>
+            <li v-if="raterDelete.rater.status === 1">删除他已提交的评级与评语</li>
+            <li>进度分母随之少一人，其余评价人不受影响</li>
+            <li v-if="detail?.data?.task.status === 2">
+              该任务已完成：总得分与等级说明将清空，任务退回「评价中」
+            </li>
+            <li><b>不发送任何通知</b>给该评价人</li>
+          </ul>
+        </div>
+      </el-alert>
+      <template #footer>
+        <el-button @click="raterDelete.visible = false">取消</el-button>
+        <el-button type="danger" :loading="raterDelete.submitting" @click="submitRaterDelete">确认删除</el-button>
+      </template>
+    </el-dialog>
+
+    <!--
+      补加 360 测评人对话框（2026-12-05）：发起时漏选了人。搜人用同一套自动补全组件，
+      能力项来自任务岗位的 360 项清单（getPaPost，与发起页同源）——
+      指派语义与发起时一致：一个人一条链接，勾几项评几项。
+    -->
+    <el-dialog v-model="raterAdd.visible" title="添加 360 测评人" width="560px" :close-on-click-modal="false" class="rater-op-dialog">
+      <el-form label-position="top" @submit.prevent>
+        <el-form-item label="评价人" required>
+          <ResourceAutocomplete
+            v-model="raterAdd.resourceId"
+            placeholder="搜索姓名选择 360 测评人"
+            reset-on-select
+            style="width: 100%"
+            @change="(_id, res) => { raterAdd.resourceName = res?.lastname ?? '' }"
+          />
+        </el-form-item>
+        <el-form-item label="指派能力项（至少选 1 项）" required>
+          <div v-if="raterAdd.itemsLoading" class="add-rater-hint">能力项加载中…</div>
+          <div v-else-if="raterAdd.itemOptions.length === 0" class="add-rater-hint">
+            该岗位没有需要 360 评价的能力项，无法添加 360 测评人
+          </div>
+          <el-checkbox-group v-else v-model="raterAdd.itemIds">
+            <div class="add-rater-items">
+              <el-checkbox
+                v-for="it in raterAdd.itemOptions"
+                :key="it.itemId"
+                :value="it.itemId"
+                class="add-rater-item"
+              >
+                {{ it.categoryName ? `【${it.categoryName}】` : '' }}{{ it.itemName }}
+                <span v-if="it.raterText" class="add-rater-ratertext">（{{ it.raterText }}）</span>
+              </el-checkbox>
+            </div>
+          </el-checkbox-group>
+        </el-form-item>
+      </el-form>
+      <el-alert type="info" :closable="false" show-icon class="void-alert">
+        <template #title>添加后会发生什么</template>
+        <div class="alert-body">
+          <ul>
+            <li>该评价人将收到<b>邀请消息</b>（含专属评价链接），勾了几项就评几项</li>
+            <li>任务进度分母加一人，待其提交后参与重算</li>
+            <li v-if="detail?.data?.task.status === 2">
+              该任务已完成：总得分与等级说明将清空，任务退回「评价中」，
+              待其提交后自动重新计算得分
+            </li>
+          </ul>
+        </div>
+      </el-alert>
+      <template #footer>
+        <el-button @click="raterAdd.visible = false">取消</el-button>
+        <el-button
+          type="primary"
+          :loading="raterAdd.submitting"
+          :disabled="!raterAdd.resourceId || raterAdd.itemIds.length === 0"
+          @click="submitRaterAdd"
+        >确认添加</el-button>
+      </template>
+    </el-dialog>
+
     <!-- 详情抽屉 -->
-    <el-drawer v-model="detail.visible" title="任务详情" size="720px">
+    <el-drawer v-model="detail.visible" title="任务详情" size="900px">
       <div v-if="detail.data" class="detail-body">
         <el-descriptions :column="2" border size="small">
           <el-descriptions-item label="被测人">{{ detail.data.task.targetName }}</el-descriptions-item>
@@ -205,32 +353,67 @@
           </el-descriptions-item>
         </el-descriptions>
 
-        <h3 class="detail-title">评价人进度</h3>
+        <h3 class="detail-title">
+          评价人进度
+          <!--
+            补加 360 测评人（2026-12-05）：发起时漏选了人。只对 360 开放 —— 自评/上级
+            是任务固定角色。进行中/已完成都可加；已完成会清结论退回评价中，弹窗里说明。
+          -->
+          <el-button
+            v-if="detail.data.task.status === 0 || detail.data.task.status === 2"
+            size="small"
+            type="primary"
+            link
+            @click="openRaterAdd"
+          >+ 添加 360 测评人</el-button>
+        </h3>
         <el-table :data="detail.data.raters" border size="small">
-          <el-table-column prop="raterTypeName" label="角色" width="110" />
-          <el-table-column prop="raterName" label="评价人" width="110" />
+          <el-table-column prop="raterTypeName" label="角色" width="90" />
+          <el-table-column prop="raterName" label="评价人" width="90" />
           <!--
             待评项数（2026-11-23）：360 按项指派后，同一个人只评分到他名下的那几项。
             不写这一列，HR 看到「4 个 360 测评人」会以为人人在评全套。
           -->
-          <el-table-column label="待评项数" width="100" align="right">
+          <el-table-column label="待评项数" width="85" align="right">
             <template #default="{ row }">
               {{ row.itemCount == null ? '全部项' : `${row.itemCount} 项` }}
             </template>
           </el-table-column>
-          <el-table-column label="状态" width="100">
+          <el-table-column label="状态" width="85">
             <template #default="{ row }">
               <el-tag :type="raterTagType(row.status)" size="small">{{ row.statusName }}</el-tag>
             </template>
           </el-table-column>
-          <el-table-column label="已填草稿" width="90" align="center">
+          <el-table-column label="已填草稿" width="80" align="center">
             <template #default="{ row }">{{ row.hasDraft ? '有' : '—' }}</template>
           </el-table-column>
-          <el-table-column prop="submitTime" label="提交时间" width="170">
+          <el-table-column prop="submitTime" label="提交时间" width="150">
             <template #default="{ row }">{{ row.submitTime || '—' }}</template>
           </el-table-column>
-          <el-table-column label="催办" width="90">
+          <el-table-column label="催办" width="70">
             <template #default="{ row }">{{ row.remindCount || 0 }} 次</template>
+          </el-table-column>
+          <!--
+            行级操作（2026-12-05）：重评 = 评错了，作废后让本人重来；删除 = 人选错了，
+            从名单里拿掉（仅 360 —— 自评/上级是任务固定角色，2026-12-05 收紧）。
+            fixed=right —— 明细列多，抽屉窄时会出横向滚动条，操作列钉在右缘保证按钮
+            永远可见，不用拉滚动条找。重评只对已提交的行出现；已作废行两个按钮都不给。
+          -->
+          <el-table-column label="操作" width="110" fixed="right">
+            <template #default="{ row }">
+              <el-button
+                v-if="row.status === 1"
+                link
+                type="danger"
+                @click="openRaterVoid(row)"
+              >重评</el-button>
+              <el-button
+                v-if="row.raterType === 'RATER360' && row.status !== 3"
+                link
+                type="danger"
+                @click="openRaterDelete(row)"
+              >删除</el-button>
+            </template>
           </el-table-column>
         </el-table>
 
@@ -248,16 +431,22 @@ import { onMounted, onUnmounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
+  addPaRater,
+  deletePaRater,
   deletePaTask,
+  getPaPost,
   getPaTaskDetail,
   listPaTasks,
   remindPaTask,
   resendPaVoidNotice,
   retryPaTask,
+  voidPaRater,
   voidPaTask,
 } from '@/api/paTask'
 import { listPeriods } from '@/api/assessPeriod'
-import type { PaTaskDetail, PaTaskItem } from '@/types/paTask'
+import { deptTreeProps, useDepartmentTree } from '@/composables/useDepartmentTree'
+import ResourceAutocomplete from '@/components/ResourceAutocomplete.vue'
+import type { PaRater360ItemBrief, PaTaskDetail, PaTaskItem } from '@/types/paTask'
 import type { PeriodItem } from '@/types/common'
 
 const STATUS_OPTIONS = [
@@ -269,6 +458,7 @@ const STATUS_OPTIONS = [
 ]
 
 const router = useRouter()
+const { treeData: deptTree, load: loadDeptTree } = useDepartmentTree()
 const periods = ref<PeriodItem[]>([])
 const items = ref<PaTaskItem[]>([])
 const total = ref(0)
@@ -279,6 +469,7 @@ const query = reactive({
   size: 20,
   year: null as number | null,
   status: null as number | null,
+  departmentId: null as number | null,
   keyword: '',
 })
 
@@ -293,6 +484,32 @@ const voidDialog = reactive({
 const detail = reactive({
   visible: false,
   data: null as PaTaskDetail | null,
+})
+
+const raterVoid = reactive({
+  visible: false,
+  submitting: false,
+  reason: '',
+  rater: null as PaTaskDetail['raters'][number] | null,
+})
+
+const raterDelete = reactive({
+  visible: false,
+  submitting: false,
+  rater: null as PaTaskDetail['raters'][number] | null,
+})
+
+const raterAdd = reactive({
+  visible: false,
+  submitting: false,
+  itemsLoading: false,
+  /** ResourceAutocomplete 的 v-model 语义是 undefined（未选），不用 null */
+  resourceId: undefined as number | undefined,
+  /** 选中人的姓名（change 事件带回），二次确认弹窗要用 */
+  resourceName: '',
+  /** 该岗位可指派的 360 能力项（来自发起页同一接口） */
+  itemOptions: [] as PaRater360ItemBrief[],
+  itemIds: [] as number[],
 })
 
 const statusTagType = (status: number): 'primary' | 'success' | 'warning' | 'info' | 'danger' => {
@@ -320,6 +537,7 @@ const load = async () => {
       size: query.size,
       year: query.year,
       status: query.status,
+      departmentId: query.departmentId,
       keyword: query.keyword || null,
     })
     items.value = page.items
@@ -372,6 +590,7 @@ const reset = () => {
   }
   query.year = null
   query.status = null
+  query.departmentId = null
   query.keyword = ''
   reload()
 }
@@ -496,6 +715,167 @@ const openVoid = (row: PaTaskItem) => {
   voidDialog.visible = true
 }
 
+/** 行上点进来：这个人就是本次要作废的对象，弹窗里不再选人 */
+const openRaterVoid = (rater: PaTaskDetail['raters'][number]) => {
+  raterVoid.rater = rater
+  raterVoid.reason = ''
+  raterVoid.visible = true
+}
+
+const openRaterDelete = (rater: PaTaskDetail['raters'][number]) => {
+  raterDelete.rater = rater
+  raterDelete.visible = true
+}
+
+/**
+ * 打开补加弹窗：按任务岗位拉 360 能力项清单（与发起页同一接口）。
+ * 项清单每次打开都重拉 —— 岗位模型中途可能被调整，缓存会让弹窗里勾的项
+ * 和提交时指派的项对不上。
+ */
+const openRaterAdd = async () => {
+  if (!detail.data) {
+    return
+  }
+  raterAdd.resourceId = undefined
+  raterAdd.resourceName = ''
+  raterAdd.itemIds = []
+  raterAdd.itemOptions = []
+  raterAdd.visible = true
+  raterAdd.itemsLoading = true
+  try {
+    const postId = detail.data.task.postId
+    if (!postId) {
+      throw new Error('missing postId')
+    }
+    const post = await getPaPost(postId)
+    raterAdd.itemOptions = post.rater360Items ?? []
+  } catch {
+    ElMessage.error('加载岗位能力项失败，请关闭后重试')
+  } finally {
+    raterAdd.itemsLoading = false
+  }
+}
+
+const submitRaterAdd = async () => {
+  if (!detail.data || !raterAdd.resourceId) {
+    return
+  }
+  if (raterAdd.itemIds.length === 0) {
+    ElMessage.warning('请至少勾选 1 个能力项')
+    return
+  }
+  // 二次确认：弹窗里的说明是静态的，这层提示带人选的人与项数，点完才发现选错就晚了
+  const addName = raterAdd.resourceName || '所选人员'
+  try {
+    await ElMessageBox.confirm(
+      `将为 ${addName} 指派 ${raterAdd.itemIds.length} 个能力项，并向其发送邀请消息。\n\n` +
+      '· 勾了几项就评几项，邀请含专属评价链接\n' +
+      '· 任务进度分母加一人\n' +
+      (detail.data.task.status === 2
+        ? '· ⚠️ 该任务已完成：报告总得分将清空，任务退回「评价中」\n'
+        : '') +
+      '· 如选错了人，可在添加后用「删除」移除',
+      '确认添加 360 测评人',
+      { type: 'info', confirmButtonText: '确认添加', cancelButtonText: '再想想' }
+    )
+  } catch {
+    return
+  }
+  raterAdd.submitting = true
+  try {
+    const r = await addPaRater(detail.data.task.taskId, {
+      resourceId: raterAdd.resourceId,
+      itemIds: [...raterAdd.itemIds],
+    })
+    raterAdd.visible = false
+    // 与发起同一套「让操作人看到发生了什么」：通知失败必须明说
+    if (!r.noticeWritten) {
+      ElMessage.warning(r.noticeError || '已添加，但邀请发送失败，请手工转达评价链接')
+    } else if (r.noticeError) {
+      ElMessage.warning(`已添加并通知本人。${r.noticeError}`)
+    } else {
+      ElMessage.success('已添加 360 测评人，评价链接已通知本人')
+    }
+    detail.data = await getPaTaskDetail(detail.data.task.taskId)
+    load()
+  } catch {
+    // 统一提示
+  } finally {
+    raterAdd.submitting = false
+  }
+}
+
+const submitRaterDelete = async () => {
+  if (!detail.data || !raterDelete.rater) {
+    return
+  }
+  // 二次确认：删除是物理删除、不可恢复，弹窗里的说明读不完就该再拦一道
+  try {
+    await ElMessageBox.confirm(
+      `确定删除 ${raterDelete.rater.raterName}（${raterDelete.rater.raterTypeName}）吗？\n\n` +
+      '· 其评价链接立即失效，且无法恢复\n' +
+      (raterDelete.rater.status === 1 ? '· 他已提交的评级与评语将一并删除\n' : '') +
+      (detail.data.task.status === 2
+        ? '· ⚠️ 该任务已完成：报告总得分将清空，任务退回「评价中」\n'
+        : '') +
+      '· 不会向其发送任何通知',
+      '确认删除评价人',
+      { type: 'warning', confirmButtonText: '确认删除', cancelButtonText: '再想想' }
+    )
+  } catch {
+    return
+  }
+  raterDelete.submitting = true
+  try {
+    const r = await deletePaRater(detail.data.task.taskId, raterDelete.rater.raterId)
+    raterDelete.visible = false
+    // 静默操作没有通知环节要确认；唯一要交代的是「已完成任务被拉回评价中」
+    if (r.taskStatusBefore === 2) {
+      ElMessage.warning('已删除该评价人，报告总得分已清空，任务退回评价中')
+    } else {
+      ElMessage.success('已删除该评价人')
+    }
+    // 详情（这行要从表里消失）与列表（进度/得分列要变）都要重拉
+    detail.data = await getPaTaskDetail(detail.data.task.taskId)
+    load()
+  } catch {
+    // 统一提示
+  } finally {
+    raterDelete.submitting = false
+  }
+}
+
+const submitRaterVoid = async () => {
+  if (!detail.data || !raterVoid.rater) {
+    return
+  }
+  const reason = raterVoid.reason.trim()
+  if (reason.length < 5 || reason.length > 200) {
+    ElMessage.warning('作废原因需 5–200 字')
+    return
+  }
+  raterVoid.submitting = true
+  try {
+    const r = await voidPaRater(detail.data.task.taskId, raterVoid.rater.raterId, { reason })
+    raterVoid.visible = false
+    // 与整单撤回同一套「让操作人看到发生了什么」：通知失败必须明说，不能静默
+    if (!r.noticeWritten) {
+      ElMessage.warning(r.noticeError || '作废成功，但通知发送失败，请手工转达新评价链接')
+    } else if (r.noticeError) {
+      ElMessage.warning(`已作废并通知本人。${r.noticeError}`)
+    } else {
+      ElMessage.success('已作废该评价人的评价，新评价链接已通知本人重新评价')
+    }
+    // 详情（这行状态要变回待评）与列表（进度/得分列要变）都要重拉
+    detail.data = await getPaTaskDetail(detail.data.task.taskId)
+    load()
+  } catch {
+    // 统一提示
+  } finally {
+    raterVoid.submitting = false
+  }
+}
+
 const submitVoid = async () => {
   if (!voidDialog.task) {
     return
@@ -560,6 +940,7 @@ onMounted(async () => {
   } catch {
     periods.value = []
   }
+  loadDeptTree()
   load()
 })
 
@@ -648,11 +1029,22 @@ onUnmounted(() => {
   margin: 0;
   font-size: 15px;
   font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
 }
 
 .detail-actions {
   display: flex;
   align-items: center;
   gap: 12px;
+}
+</style>
+
+<!-- 非 scoped：el-dialog 默认 teleport 到 body，scoped 样式够不着它 -->
+<style>
+.rater-op-dialog .el-dialog__body {
+  height: 420px;
+  overflow-y: auto;
 }
 </style>

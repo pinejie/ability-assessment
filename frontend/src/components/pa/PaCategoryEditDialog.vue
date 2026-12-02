@@ -5,6 +5,7 @@
     width="520px"
     :close-on-click-modal="false"
     destroy-on-close
+    class="pa-edit-dialog"
     @update:model-value="emit('update:modelValue', $event)"
   >
     <el-form ref="formRef" :model="form" :rules="rules" label-width="92px">
@@ -127,3 +128,11 @@ const handleSubmit = async () => {
   }
 }
 </script>
+
+<!-- 非 scoped：el-dialog 默认 teleport 到 body，scoped 样式够不着它 -->
+<style>
+.pa-edit-dialog .el-dialog__body {
+  height: 60vh;
+  overflow-y: auto;
+}
+</style>

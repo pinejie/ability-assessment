@@ -193,6 +193,8 @@ public class PaTaskVO {
         private Long sheetId;
         private Integer year;
         private Long resourceId;
+        /** 岗位 id（2026-12-05 补加 360 测评人弹窗按它拉能力项清单） */
+        private Long postId;
         private String targetName;
         private String deptName;
         /** 岗位名（部门+岗位），列表里一眼看出按哪套尺子评 */
@@ -366,6 +368,69 @@ public class PaTaskVO {
         private Integer sheetStatus;
         private java.math.BigDecimal totalScore;
         private String bandName;
+    }
+
+    /**
+     * 单人作废重评结果（2026-12-05）。
+     *
+     * <p>与任务级撤回的 {@link VoidResult} 分开：这里只动一个评价人，页面不是清空
+     * 而是清「这一轮的结论」—— 总分 / 等级 / 评语快照删掉、明细分清空、任务退回进行中，
+     * 等该人重新提交后由提交链路自动重新算分收口。sheetAfter 回给操作人核对回退结果。</p>
+     */
+    @Data
+    public static class RaterVoidResult {
+        private Long taskId;
+        private Long sheetId;
+        /** 被作废的 uf_assess_task_rater 行 id（新链接在这行上） */
+        private Long raterId;
+        /** 该评价人的 resourceId */
+        private Long raterResourceId;
+        /** 删掉的评级条数 */
+        private Integer voidedRatingCount;
+        /** 作废前任务状态（2=已完成 说明这次连带清了总得分） */
+        private Integer taskStatusBefore;
+        private SheetAfter sheetAfter;
+        private Boolean noticeWritten;
+        private Integer notifiedRaterCount;
+        private String noticeError;
+    }
+
+    /** 单个评价人删除结果（2026-12-05）：行已物理删除，静默无通知 */
+    @Data
+    public static class RaterDeleteResult {
+        private Long taskId;
+        private Long sheetId;
+        /** 已删除的 uf_assess_task_rater 行 id */
+        private Long raterId;
+        private Long raterResourceId;
+        private String raterName;
+        /** 删掉的评级条数（未提交为 0） */
+        private Integer deletedRatingCount;
+        /** 删除前任务状态（2=已完成 说明这次连带清了总得分） */
+        private Integer taskStatusBefore;
+        private SheetAfter sheetAfter;
+    }
+
+    /**
+     * 补加 360 测评人结果（2026-12-05）：一条新链接 + 他名下的项数。
+     * 通知写入与否照实回传 —— 没收到的人 HR 要手工转达链接。
+     */
+    @Data
+    public static class RaterAddResult {
+        private Long taskId;
+        private Long sheetId;
+        /** 新建的 uf_assess_task_rater 行 id */
+        private Long raterId;
+        private Long raterResourceId;
+        private String raterName;
+        /** 指派到他名下的能力项数（消息文案用它说「共 N 个能力项」） */
+        private Integer itemCount;
+        /** 评价链接的相对路径（前端拼域名；通知失败时给操作人手工转达用） */
+        private String path;
+        private String accessToken;
+        private Boolean noticeWritten;
+        private Integer notifiedRaterCount;
+        private String noticeError;
     }
 
     /** 删除结果：只删任务与评价人，测评页保留 */

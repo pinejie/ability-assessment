@@ -3,9 +3,13 @@ package com.company.ability.service.impl;
 import com.company.ability.context.DimensionContext;
 import com.company.ability.dto.PaTaskDTO;
 import com.company.ability.dto.PaTaskOpDTO;
+import com.company.ability.entity.AssessTaskRater;
+import com.company.ability.entity.AssessTaskRaterItem;
 import com.company.ability.entity.PaItem;
 import com.company.ability.entity.PaPost;
 import com.company.ability.exception.BusinessException;
+import com.company.ability.mapper.AssessTaskRaterItemMapper;
+import com.company.ability.mapper.AssessTaskRaterMapper;
 import com.company.ability.mapper.PaItemMapper;
 import com.company.ability.mapper.PaPostMapper;
 import com.company.ability.security.LoginUser;
@@ -14,6 +18,7 @@ import com.company.ability.service.AssessPushService;
 import com.company.ability.service.PaScoreService;
 import com.company.ability.service.PaTaskOpService;
 import com.company.ability.service.PaTaskService;
+import com.company.ability.service.RaterEligibilityService;
 import com.company.ability.vo.PaTaskVO;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -24,6 +29,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.security.SecureRandom;
+import java.util.Base64;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -62,11 +69,14 @@ public class PaTaskOpServiceImpl implements PaTaskOpService {
     private static final int TASK_VOIDED = 4;
 
     /** uf_assess_task_rater.status */
+    private static final int RATER_PENDING = 0;
     private static final int RATER_SUBMITTED = 1;
     private static final int RATER_VOIDED = 3;
 
     /** uf_pa_sheet.status（无评价） */
     private static final int SHEET_INIT = 0;
+    /** uf_pa_sheet.status（评价中 / 部分提交，PaScoreServiceImpl.SHEET_PARTIAL 同值） */
+    private static final int SHEET_PARTIAL_SCORE = 1;
 
     private static final Map<Integer, String> STATUS_NAMES = Map.of(
             TASK_RUNNING, "进行中", TASK_DONE, "已完成",
@@ -79,6 +89,11 @@ public class PaTaskOpServiceImpl implements PaTaskOpService {
     private final AssessPushService pushService;
     private final PaScoreService scoreService;
     private final ObjectMapper objectMapper;
+    /** 补加 360 测评人：建行 + 落按项指派行，与发起侧同一套实体写入 */
+    private final AssessTaskRaterMapper raterMapper;
+    private final AssessTaskRaterItemMapper raterItemMapper;
+    /** 补加 360 测评人前的可登录性校验，与发起侧同一套标准 */
+    private final RaterEligibilityService eligibility;
     /** 重新发起要复用发起侧的全部校验（重复发起 / 人员可登录性 / 部门一致性），不另写一份 */
     private final PaTaskService taskService;
     /** 岗位是否还可用（重新发起预填时要判断原岗位有没有被停用） */
@@ -152,6 +167,375 @@ public class PaTaskOpServiceImpl implements PaTaskOpService {
         log.info("撤回任务 taskId={}, sheetId={}, 删评级 {} 条, 作废评价人 {} 位, 通知 {} 人",
                 taskId, head.sheetId, ratings, raters, result.getNotifiedRaterCount());
         return result;
+    }
+
+    // ================================================================ 单人作废重评
+
+    /**
+     * 单人作废重评（2026-12-05）：任务级撤回的对粒度补充。
+     *
+     * <p>任务级撤回是把整份评价推倒重来（删全部评级、作废全部链接）—— 名单选错才用得起。
+     * 这里处理的是另一种场景：某个测评人评得不对（选错档位、评语不当），只需要他一个人
+     * 重评，其他已提交的评价是有价值的，不应该被陪葬。</p>
+     *
+     * <p><b>口径（用户 2026-12-05 拍板）</b>：</p>
+     * <ul>
+     *   <li>B 方案：已完成任务不立即重算（少一个人的分数没有意义），而是总分 / 等级 /
+     *       评语快照作废、任务退回「进行中」、页面回「评价中」，等该人重新提交后
+     *       由提交链路 {@code pendingCount()==0} 自动重算收口 —— 与全员齐备才出分的
+     *       既有口径一致，不需要新写一条算分路径。</li>
+     *   <li>报告已封存禁止操作：封存快照 = 定稿，绕过它改分数等于让「已封存」
+     *       和库里真实数据分叉（与任务级撤回共用 {@link #requireNotSealed}）。</li>
+     *   <li>范围是所有角色：自评 / 直接上级 / 360 一视同仁。自评不参与算分，
+     *       作废它只是清展示数据，但「退回进行中」仍然执行 —— 否则自评重交时
+     *       任务已是已完成状态，会被 {@code assertSubmittable} 拦住，重评根本提交不了。</li>
+     *   <li>链接重新生成：旧 token 立即失效（防止被作废的人继续用旧链接提交），
+     *       新 token 随通知推给本人。</li>
+     * </ul>
+     *
+     * <p><b>为什么其他已提交评级留在库里</b>：doRecalculate 按「库里现有评级」算平均，
+     * 留着它们等该人重交后一起参与重算，正是「只影响这一个人」的语义；
+     * 若把它们也删了，就和任务级撤回没有区别。</p>
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public PaTaskVO.RaterVoidResult voidRater(Long taskId, Long raterId, PaTaskOpDTO.RaterVoidRequest req) {
+        TaskHead head = loadTask(taskId);
+        requireOperable(head);
+        requireNotSealed(head.sheetId);
+        if (head.status != TASK_RUNNING && head.status != TASK_DONE) {
+            throw new BusinessException(ERR_STATE_INVALID, "任务" + STATUS_NAMES.get(head.status) + "，无需作废单条评价");
+        }
+        // 年度关闭后数据已冻结，与任务级撤回同一道闸
+        Integer periodStatus = jdbc.queryForObject(
+                "SELECT status FROM uf_assess_period WHERE id = ?", Integer.class, head.periodId);
+        if (periodStatus != null && periodStatus == 1) {
+            throw new BusinessException(ERR_PERIOD_CLOSED, "年度已关闭，请先重新开启年度再操作");
+        }
+
+        Map<String, Object> rater = jdbc.queryForMap(
+                "SELECT r.id, r.rater_resource_id, r.rater_type, r.status, h.lastname AS rater_name" +
+                " FROM uf_assess_task_rater r LEFT JOIN HrmResource h ON h.id = r.rater_resource_id" +
+                " WHERE r.id = ? AND r.task_id = ?", raterId, taskId);
+        int raterStatus = intOf(rater.get("status"));
+        if (raterStatus == RATER_PENDING) {
+            throw new BusinessException(ERR_STATE_INVALID, "该评价人尚未提交，无需作废（可直接催办）");
+        }
+        if (raterStatus == RATER_VOIDED) {
+            throw new BusinessException(ERR_STATE_INVALID, "该评价人此前已被作废，不能再作废");
+        }
+
+        PaTaskVO.RaterVoidResult result = new PaTaskVO.RaterVoidResult();
+        result.setTaskId(taskId);
+        result.setSheetId(head.sheetId);
+        result.setRaterId(raterId);
+        result.setRaterResourceId(num(rater.get("rater_resource_id")));
+        result.setTaskStatusBefore(head.status);
+
+        // ① 删该人的评级：只删他一个人的，其他人的评级是有效结果，留着参与重算
+        int ratings = jdbc.update(
+                "DELETE FROM uf_pa_rating WHERE sheet_id = ? AND rater_resource_id = ? AND rater_type = ?",
+                head.sheetId, num(rater.get("rater_resource_id")), str(rater.get("rater_type")));
+        result.setVoidedRatingCount(ratings);
+
+        // ② 该行回到待评、清草稿与评语、换新 token（旧链接立即失效）
+        jdbc.update("UPDATE uf_assess_task_rater SET status = ?, draft_json = NULL, draft_time = NULL," +
+                        " draft_version = draft_version + 1, submit_time = NULL, comment = NULL," +
+                        " access_token = ? WHERE id = ?",
+                RATER_PENDING, newToken(), raterId);
+
+        // ③ 页面结论作废 + 任务退回进行中（B 方案）。clearPartialSheet 同时处理「任务未完成
+        //    但页面可能已有部分分数」的情况 —— 作废总是把页面打回重算，覆盖所有起始状态。
+        jdbc.update("UPDATE uf_pa_sheet SET total_score = NULL, band_name = NULL, comment_text = NULL," +
+                        " snapshot_json = NULL, status = ?, update_time = SYSDATETIME() WHERE id = ?",
+                SHEET_PARTIAL_SCORE, head.sheetId);
+        jdbc.update("UPDATE uf_pa_sheet_item SET leader_score = NULL, rater360_score = NULL," +
+                        " self_score = NULL, item_score = NULL, item_level_name = NULL, rater360_count = 0" +
+                        " WHERE sheet_id = ?", head.sheetId);
+        jdbc.update("UPDATE uf_assess_task SET status = ?, update_time = SYSDATETIME() WHERE id = ?",
+                TASK_RUNNING, taskId);
+
+        result.setSheetAfter(sheetAfter(head.sheetId));
+
+        // ④ 通知本人（新链接在 token 里，随消息推给他）。推送失败不回滚作废本身。
+        writeRaterVoidNotice(taskId, taskId == 0 ? null : str(rater.get("rater_name")),
+                (String) rater.get("rater_type"), num(rater.get("rater_resource_id")),
+                req.getReason(), result);
+        log.info("单人作废重评 taskId={}, raterId={}, 类型={}, 删评级 {} 条, 任务 {} -> 进行中",
+                taskId, raterId, rater.get("rater_type"), ratings,
+                head.status == TASK_DONE ? "已完成" : "进行中");
+        return result;
+    }
+
+    /**
+     * 单人作废通知：只发给被作废的人。新链接随消息带出 —— 旧链接已失效，
+     * 不重新生成的话他连重评的入口都没有。
+     */
+    private void writeRaterVoidNotice(long taskId, String raterName, String raterType,
+                                      long raterResourceId, String reason,
+                                      PaTaskVO.RaterVoidResult result) {
+        try {
+            Map<String, Object> row = taskHeadRow(taskId);
+            String token = jdbc.queryForObject(
+                    "SELECT access_token FROM uf_assess_task_rater WHERE id = ?", String.class,
+                    result.getRaterId());
+            AssessPushService.PushOutcome outcome = pushService.writeRaterVoid(
+                    raterResourceId, raterName, raterType, str(row.get("target_name")),
+                    intOf(row.get("year")), reason, token);
+            result.setNoticeWritten(true);
+            result.setNotifiedRaterCount(outcome.written());
+            result.setNoticeError(outcome.warningText());
+        } catch (Exception e) {
+            log.error("单人作废通知写入失败 taskId={}, raterId={}", taskId, result.getRaterId(), e);
+            result.setNoticeWritten(false);
+            result.setNotifiedRaterCount(0);
+            result.setNoticeError("通知消息写入失败：" + e.getMessage() + "，请手工转达新链接");
+        }
+    }
+
+    // ================================================================ 删除评价人
+
+    /**
+     * 删除评价人（2026-12-05）：当初选错了人，这个人根本不该出现在名单里。
+     *
+     * <p>与 {@link #voidRater}（作废重评）的差别是目的：重评是「评错了，让他重来」；
+     * 删除是「这个人就不该评」。所以评价人行**物理删除**（连 360 按项指派行一起），
+     * 进度分母随之少一人，剩下的人交齐就能出分 —— 不会被一个永远不交的幽灵待评人卡住。</p>
+     *
+     * <p><b>静默不发通知</b>（用户拍板）：选错的人本就不该收到任何测评消息，
+     * 删除他等于纠正一个不该存在的指派，不是对他做了什么需要解释的事。</p>
+     *
+     * <p><b>已提交的也允许删</b>：他已交的评级一并清掉（那些分数不该留在报告里）。
+     * 页面结论作废 + 任务退回进行中与重评同一逻辑 —— 剩余评价人交齐后自动重算收口。</p>
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public PaTaskVO.RaterDeleteResult deleteRater(Long taskId, Long raterId) {
+        TaskHead head = loadTask(taskId);
+        requireOperable(head);
+        requireNotSealed(head.sheetId);
+        if (head.status != TASK_RUNNING && head.status != TASK_DONE) {
+            throw new BusinessException(ERR_STATE_INVALID, "任务" + STATUS_NAMES.get(head.status) + "，无需删除评价人");
+        }
+        Integer periodStatus = jdbc.queryForObject(
+                "SELECT status FROM uf_assess_period WHERE id = ?", Integer.class, head.periodId);
+        if (periodStatus != null && periodStatus == 1) {
+            throw new BusinessException(ERR_PERIOD_CLOSED, "年度已关闭，请先重新开启年度再操作");
+        }
+
+        Map<String, Object> rater = jdbc.queryForMap(
+                "SELECT r.id, r.rater_resource_id, r.rater_type, r.status, r.access_token, h.lastname AS rater_name" +
+                " FROM uf_assess_task_rater r LEFT JOIN HrmResource h ON h.id = r.rater_resource_id" +
+                " WHERE r.id = ? AND r.task_id = ?", raterId, taskId);
+
+        // 只对 360 开放（2026-12-05 用户拍板）：自评/直接上级是任务的结构骨架，
+        // 发起时一人固定一条链接；中途删掉他们的唯一方式是撤回整单重发。
+        // 半途删掉「上级」这类角色会让报告失去归属，也没有「重新加回来」的入口。
+        if (!"RATER360".equals(str(rater.get("rater_type")))) {
+            throw new BusinessException(ERR_FORBIDDEN,
+                    RATER_TYPE_NAMES.getOrDefault(str(rater.get("rater_type")), "该角色")
+                            + "是任务固定角色，不能删除；如需调整请撤回任务后重新发起");
+        }
+
+        PaTaskVO.RaterDeleteResult result = new PaTaskVO.RaterDeleteResult();
+        result.setTaskId(taskId);
+        result.setSheetId(head.sheetId);
+        result.setRaterId(raterId);
+        result.setRaterResourceId(num(rater.get("rater_resource_id")));
+        result.setRaterName(str(rater.get("rater_name")));
+        result.setTaskStatusBefore(head.status);
+
+        // ① 已提交的先清评级：删行以后按 (sheet, rater_resource_id, rater_type) 还能定位，
+        //    但趁行还在先删，日志里能对上「删了谁、清了几条」
+        int ratings = 0;
+        if (intOf(rater.get("status")) == RATER_SUBMITTED) {
+            ratings = jdbc.update(
+                    "DELETE FROM uf_pa_rating WHERE sheet_id = ? AND rater_resource_id = ? AND rater_type = ?",
+                    head.sheetId, num(rater.get("rater_resource_id")), str(rater.get("rater_type")));
+        }
+        result.setDeletedRatingCount(ratings);
+
+        // ② 按项指派行 + 评价人行一起物理删除（唯一索引按 task+type+resource 定位的行没了，
+        //    旧 token 随行消失 —— 不存在「旧链接还活着」的问题）
+        jdbc.update("DELETE FROM uf_assess_task_rater_item WHERE rater_id = ?", raterId);
+        jdbc.update("DELETE FROM uf_assess_task_rater WHERE id = ?", raterId);
+
+        // ③ 页面结论作废 + 任务退回进行中：与作废重评同一段（B 方案）。
+        //    先打回「评价中」，再判断是否要立即收口 —— 删行不同于作废重评：
+        //    被删的人不会再有「重新提交」这个事件，若他恰是最后一位非自评待评人，
+        //    不会有人替这次删除触发 finish，任务会永远停在评价中。
+        jdbc.update("UPDATE uf_pa_sheet SET total_score = NULL, band_name = NULL, comment_text = NULL," +
+                        " snapshot_json = NULL, status = ?, update_time = SYSDATETIME() WHERE id = ?",
+                SHEET_PARTIAL_SCORE, head.sheetId);
+        jdbc.update("UPDATE uf_pa_sheet_item SET leader_score = NULL, rater360_score = NULL," +
+                        " self_score = NULL, item_score = NULL, item_level_name = NULL, rater360_count = 0" +
+                        " WHERE sheet_id = ?", head.sheetId);
+        jdbc.update("UPDATE uf_assess_task SET status = ?, update_time = SYSDATETIME() WHERE id = ?",
+                TASK_RUNNING, taskId);
+
+        // ④ 分母已少一人：剩余非自评待评人为 0 就立即按现有评级重算收口
+        //    （口径 #13 不含自评，与提交侧 pendingCount / 手工重算 retry 同一口径）
+        Integer pending = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM uf_assess_task_rater WHERE task_id = ? AND status = ?" +
+                        " AND rater_type <> 'SELF'",
+                Integer.class, taskId, RATER_PENDING);
+        if (pending != null && pending == 0) {
+            scoreService.finish(taskId);
+        }
+
+        result.setSheetAfter(sheetAfter(head.sheetId));
+        log.info("删除评价人 taskId={}, raterId={}, 类型={}, 清评级 {} 条, 任务 {} -> 进行中{}, 剩余待评 {}",
+                taskId, raterId, rater.get("rater_type"), ratings,
+                head.status == TASK_DONE ? "已完成" : "进行中",
+                (pending != null && pending == 0) ? "(立即重算收口)" : "", pending);
+        return result;
+    }
+
+    // ================================================================ 补加 360 测评人
+
+    /**
+     * 补加 360 测评人（2026-12-05）：发起时漏选了人，或中途发现某项还该有一个人评。
+     *
+     * <p>与发起时同一套「按项指派」：建 rater 行（新 token）→ 落指派行 → 更新
+     * {@code client_count} 快照 → 发邀请消息。发起时是整批人一起入队（{@code writeInvites}），
+     * 这里只有一条链接要发，单条入队 —— 但文案、引导语、按收件人维度分流与发起完全一致，
+     * 不能出现「发起时收到的消息和补加时收到的长得不一样」。</p>
+     *
+     * <p><b>只对 360 开放</b>（用户拍板）：自评/直接上级一人固定一条，中途加会破坏
+     * 「任务只有一个上级」的结构；360 本来就是 N 个，加人是自然的。</p>
+     *
+     * <p><b>已完成任务也允许加</b>：加的人是新的待评人，任务退回进行中、页面结论
+     * 作废与删除/重评同一逻辑；他交完后由提交链路自动重算收口。</p>
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public PaTaskVO.RaterAddResult addRater(Long taskId, PaTaskOpDTO.RaterAddRequest req) {
+        TaskHead head = loadTask(taskId);
+        requireOperable(head);
+        requireNotSealed(head.sheetId);
+        if (head.status != TASK_RUNNING && head.status != TASK_DONE) {
+            throw new BusinessException(ERR_STATE_INVALID,
+                    "任务" + STATUS_NAMES.get(head.status) + "，不能添加评价人");
+        }
+        Integer periodStatus = jdbc.queryForObject(
+                "SELECT status FROM uf_assess_period WHERE id = ?", Integer.class, head.periodId);
+        if (periodStatus != null && periodStatus == 1) {
+            throw new BusinessException(ERR_PERIOD_CLOSED, "年度已关闭，请先重新开启年度再操作");
+        }
+
+        // ① 项校验：必须都属于该页面岗位的「启用 + 配了 360 主体」能力项，且至少 1 项
+        //    （@NotEmpty 只挡 null/空列表；全 null 的元素在这里挡）
+        long postId = jdbc.queryForObject(
+                "SELECT post_id FROM uf_pa_sheet WHERE id = ?", Long.class, head.sheetId);
+        Map<Long, PaItem> allowed = itemMapper.selectList(new LambdaQueryWrapper<PaItem>()
+                        .eq(PaItem::getPostId, postId)
+                        .eq(PaItem::getStatus, 1)
+                        .eq(PaItem::getRater360, 1))
+                .stream().collect(Collectors.toMap(PaItem::getId, i -> i));
+        List<Long> itemIds = req.getItemIds() == null ? List.of()
+                : req.getItemIds().stream().filter(Objects::nonNull).distinct().toList();
+        if (itemIds.isEmpty()) {
+            throw new BusinessException(ERR_STATE_INVALID, "请至少勾选 1 个能力项");
+        }
+        for (Long itemId : itemIds) {
+            PaItem item = allowed.get(itemId);
+            if (item == null) {
+                throw new BusinessException(ERR_STATE_INVALID,
+                        "能力项 " + itemId + " 不是该岗位可指派的 360 能力项，请重新勾选");
+            }
+        }
+
+        // ② 人校验：不能是被测人本人、不能与现有评价人重复（UQ_tr 唯一索引兜底）、能登录
+        long resourceId = req.getResourceId();
+        Long targetId = jdbc.queryForObject(
+                "SELECT resource_id FROM uf_assess_task WHERE id = ?", Long.class, taskId);
+        if (targetId != null && targetId == resourceId) {
+            throw new BusinessException(ERR_STATE_INVALID, "被测人本人不能作为 360 测评人（自评是独立的链接）");
+        }
+        Integer dup = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM uf_assess_task_rater WHERE task_id = ? AND rater_resource_id = ?",
+                Integer.class, taskId, resourceId);
+        if (dup != null && dup > 0) {
+            throw new BusinessException(ERR_STATE_INVALID,
+                    "「" + nameOf(resourceId) + "」已是本任务的评价人，不能重复添加");
+        }
+        RaterEligibilityService.Verdict problem = eligibility.problems(
+                List.of(resourceId), Map.of(resourceId, "360 测评人")).stream().findFirst().orElse(null);
+        if (problem != null) {
+            throw new BusinessException(ERR_STATE_INVALID,
+                    "「" + display(problem) + "」" + problem.message());
+        }
+
+        // ③ 建评价人行（新 token）+ 按项指派行。
+        //    已完成的任务先作废页面结论、退回进行中 —— 新人是待评人，结论必然要重算；
+        //    与删除/重评同一段（B 方案），他交完后由提交链路自动收口。
+        if (head.status == TASK_DONE) {
+            jdbc.update("UPDATE uf_pa_sheet SET total_score = NULL, band_name = NULL, comment_text = NULL," +
+                            " snapshot_json = NULL, status = ?, update_time = SYSDATETIME() WHERE id = ?",
+                    SHEET_PARTIAL_SCORE, head.sheetId);
+            jdbc.update("UPDATE uf_pa_sheet_item SET leader_score = NULL, rater360_score = NULL," +
+                            " self_score = NULL, item_score = NULL, item_level_name = NULL, rater360_count = 0" +
+                            " WHERE sheet_id = ?", head.sheetId);
+        }
+        AssessTaskRater rater = new AssessTaskRater();
+        rater.setTaskId(taskId);
+        rater.setRaterType("RATER360");
+        rater.setRaterResourceId(resourceId);
+        rater.setStatus(RATER_PENDING);
+        rater.setDraftVersion(0);
+        rater.setRemindCount(0);
+        rater.setAccessToken(newToken());
+        raterMapper.insert(rater);
+        for (Long itemId : itemIds) {
+            AssessTaskRaterItem ri = new AssessTaskRaterItem();
+            ri.setTaskId(taskId);
+            ri.setRaterId(rater.getId());
+            ri.setItemId(itemId);
+            raterItemMapper.insert(ri);
+        }
+        // 360 人数快照跟着动：列表页「360 测评人 N 人」读的就是这一列
+        jdbc.update("UPDATE uf_assess_task SET client_count = client_count + 1, status = ?," +
+                " update_time = SYSDATETIME() WHERE id = ?", TASK_RUNNING, taskId);
+
+        // ④ 邀请消息（文案与发起时同一套，项数说「他名下的几项」）
+        Map<String, Object> row = taskHeadRow(taskId);
+        String raterName = nameOf(resourceId);
+        PaTaskVO.RaterAddResult result = new PaTaskVO.RaterAddResult();
+        result.setTaskId(taskId);
+        result.setSheetId(head.sheetId);
+        result.setRaterId(rater.getId());
+        result.setRaterResourceId(resourceId);
+        result.setRaterName(raterName);
+        result.setItemCount(itemIds.size());
+        result.setPath("/pa/assess-fill/" + rater.getAccessToken());
+        result.setAccessToken(rater.getAccessToken());
+        try {
+            AssessPushService.PushOutcome outcome = pushService.writeRaterInvite(resourceId, raterName,
+                    str(row.get("target_name")), intOf(row.get("year")), itemIds.size(),
+                    rater.getAccessToken());
+            result.setNoticeWritten(true);
+            result.setNotifiedRaterCount(outcome.written());
+            result.setNoticeError(outcome.warningText());
+        } catch (Exception e) {
+            log.error("补加评价人邀请写入失败 taskId={}, raterId={}", taskId, rater.getId(), e);
+            result.setNoticeWritten(false);
+            result.setNotifiedRaterCount(0);
+            result.setNoticeError("邀请消息写入失败：" + e.getMessage() + "，请手工转达评价链接");
+        }
+        log.info("补加 360 测评人 taskId={}, raterId={}, resourceId={}, 指派 {} 项, 邀请 {}",
+                taskId, rater.getId(), resourceId, itemIds.size(),
+                Boolean.TRUE.equals(result.getNoticeWritten()) ? "已写入" : "未写入");
+        return result;
+    }
+
+    private String nameOf(long resourceId) {
+        List<String> names = jdbc.queryForList(
+                "SELECT lastname FROM HrmResource WHERE id = ?", String.class, resourceId);
+        return names.isEmpty() ? "ID " + resourceId : names.get(0);
+    }
+
+    private static String display(RaterEligibilityService.Verdict v) {
+        return v.name() == null || v.name().isBlank() ? "ID " + v.resourceId() : v.name();
     }
 
     @Override
@@ -709,7 +1093,7 @@ public class PaTaskOpServiceImpl implements PaTaskOpService {
                 "       t.leader_resource_id, t.remark, t.void_reason, t.create_time," +
                 "       p.year, d.dimension_name, h.lastname AS target_name," +
                 "       dept.departmentname AS dept_name, lh.lastname AS leader_name," +
-                "       s.post_name, s.total_score, s.band_name," +
+                "       s.post_id, s.post_name, s.total_score, s.band_name," +
                 "       (SELECT COUNT(*) FROM uf_assess_task_rater r WHERE r.task_id = t.id) AS rater_total," +
                 "       (SELECT COUNT(*) FROM uf_assess_task_rater r WHERE r.task_id = t.id AND r.status = 1) AS submitted_count," +
                 "       (SELECT COUNT(*) FROM uf_assess_task_rater r WHERE r.task_id = t.id" +
@@ -842,7 +1226,7 @@ public class PaTaskOpServiceImpl implements PaTaskOpService {
                 "       t.leader_resource_id, t.remark, t.void_reason, t.create_time," +
                 "       p.year, d.dimension_name, h.lastname AS target_name," +
                 "       dept.departmentname AS dept_name, lh.lastname AS leader_name," +
-                "       s.post_name, s.total_score, s.band_name," +
+                "       s.post_id, s.post_name, s.total_score, s.band_name," +
                 "       (SELECT COUNT(*) FROM uf_assess_task_rater r WHERE r.task_id = t.id) AS rater_total," +
                 "       (SELECT COUNT(*) FROM uf_assess_task_rater r WHERE r.task_id = t.id AND r.status = 1) AS submitted_count," +
                 "       (SELECT COUNT(*) FROM uf_assess_task_rater r WHERE r.task_id = t.id" +
@@ -874,6 +1258,8 @@ public class PaTaskOpServiceImpl implements PaTaskOpService {
         item.setSheetId(r.get("sheet_id") == null ? null : num(r.get("sheet_id")));
         item.setYear(intOf(r.get("year")));
         item.setResourceId(num(r.get("resource_id")));
+        /** 岗位 id（补加 360 测评人弹窗按它拉能力项清单；2026-12-05） */
+        item.setPostId(r.get("post_id") == null ? null : num(r.get("post_id")));
         item.setTargetName(str(r.get("target_name")));
         item.setDeptName(str(r.get("dept_name")));
         item.setPostName(str(r.get("post_name")));
@@ -1005,6 +1391,16 @@ public class PaTaskOpServiceImpl implements PaTaskOpService {
     }
 
     /** 任务头字段（避免 detail/list 反复查同一批列） */
+    /** 与 PaTaskServiceImpl.newToken 同规格：32 字节 SecureRandom → Base64URL 无填充 */
+    private static final int TOKEN_BYTES = 32;
+    private static final SecureRandom TOKEN_RANDOM = new SecureRandom();
+
+    private static String newToken() {
+        byte[] buf = new byte[TOKEN_BYTES];
+        TOKEN_RANDOM.nextBytes(buf);
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(buf);
+    }
+
     private static class TaskHead {
         long taskId;
         long sheetId;

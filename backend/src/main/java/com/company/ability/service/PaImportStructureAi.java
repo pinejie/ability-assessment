@@ -5,6 +5,7 @@ import com.company.ability.dto.PaExcelRaw;
 import com.company.ability.dto.PaImportColumnMap;
 import com.company.ability.dto.PaImportOverview;
 import com.company.ability.dto.PaImportStructure;
+import com.company.ability.exception.PaImportCancelledException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -120,6 +121,11 @@ public class PaImportStructureAi {
             log.info("文件总览完成：{} 张 sheet，IMPORT {} 张", parsed.getSheets().size(),
                     parsed.getSheets().stream().filter(s -> "IMPORT".equalsIgnoreCase(s.getAction())).count());
             return parsed;
+        } catch (PaImportCancelledException e) {
+            // 取消不是「识别失败」：继续往上抛，让异步任务停下来。
+            // 这里若按降级处理（返回 null），调用方会以为模型不可用、转手工映射继续跑，
+            // 用户点了取消反而要等更久
+            throw e;
         } catch (Exception e) {
             log.warn("文件总览失败，降级为手工勾选：{}", e.getMessage());
             return null;
@@ -147,6 +153,8 @@ public class PaImportStructureAi {
                     parsed.getSheets() == null ? 0 : parsed.getSheets().size(),
                     parsed.getNotes() == null ? 0 : parsed.getNotes().size());
             return parsed;
+        } catch (PaImportCancelledException e) {
+            throw e;
         } catch (Exception e) {
             log.warn("列映射识别失败：{}", e.getMessage());
             return null;
@@ -175,6 +183,8 @@ public class PaImportStructureAi {
                     parsed.getSheets() == null ? 0 : parsed.getSheets().size(),
                     parsed.getNotes() == null ? 0 : parsed.getNotes().size());
             return parsed;
+        } catch (PaImportCancelledException e) {
+            throw e;
         } catch (Exception e) {
             log.warn("结构识别失败，降级为手工映射：{}", e.getMessage());
             return null;

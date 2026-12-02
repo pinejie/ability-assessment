@@ -10,7 +10,16 @@
       </div>
       <div class="header-actions">
         <el-tag v-if="state" :type="statusTagType" size="large">{{ state.statusText }}</el-tag>
-        <el-button v-if="state && !state.busy" @click="handleAbandon">放弃本次导入</el-button>
+        <!-- 取消/放弃必须常驻：忙的时候（模型读表最长可到 6 分钟）以前这里直接隐藏，
+             用户唯一能做的就是等，连重新上传都会被后端以「上一次还在处理中」拦下 -->
+        <el-button
+          v-if="state"
+          :disabled="state.status === 'APPLYING' || abandoning"
+          :loading="abandoning"
+          @click="handleAbandon"
+        >
+          {{ state.busy ? '取消本次导入' : '放弃本次导入' }}
+        </el-button>
       </div>
     </div>
 
@@ -71,12 +80,20 @@
       <el-card v-if="state.busy" shadow="never" class="progress-card">
         <div class="progress-head">
           <span class="progress-stage">{{ state.stage || state.statusText }}</span>
-          <span class="progress-file">{{ state.fileName }}</span>
+          <span class="progress-file">
+            {{ elapsedText }}
+          </span>
         </div>
         <el-progress :percentage="state.progress || 0" :stroke-width="10" striped striped-flow />
-        <p class="progress-hint">
-          这一步由模型读表，单张表大约 20 秒。可以切到别的页面，回来自动接着看。
-        </p>
+        <div class="progress-foot">
+          <p class="progress-hint">
+            这一步由模型读表，单张表大约 20 秒；网关慢的时候会自动重试，最长可能几分钟。
+            可以切到别的页面，回来自动接着看。
+          </p>
+          <el-button size="small" :loading="abandoning" @click="handleAbandon">
+            取消本次导入
+          </el-button>
+        </div>
       </el-card>
 
       <!-- 失败 / 过期 -->
@@ -244,11 +261,19 @@
           <div v-if="deptPostNames.length" class="dept-posts">
             这次导入的岗位：{{ deptPostNames.join('、') }}
           </div>
-          <!-- 全公司通用：勾上就不选部门。用勾选框而不是部门树里加一个「通用」节点 ——
-               树节点必须是真实部门 id，塞假节点会让写库拿去查 HrmDepartment 然后报错 -->
-          <el-checkbox v-model="genericDepartment" class="dept-generic">
-            全公司通用（不绑定部门，所有部门共用这一套）
-          </el-checkbox>
+          <!-- 落点二选一，不预选任何一项。
+               以前这里是个「全公司通用」勾选框，默认不勾 —— 看起来等价，实际差很多：
+               勾选框的「不勾」既表示「我要指定部门」也表示「我还没管这一项」，
+               用户搜了部门名却没点中节点就直接提交时，两次含义混在一起，
+               后端只能按「这轮没答部门」处理，再由文件里的部门名或模型兜底，
+               页面上没有任何提示（2026-12-01 线上实测：选了部门，导入出来却是全公司通用）。
+               改成显式单选后，没选就是没选，提交时会被拦下。
+               也不用在部门树里加一个「通用」假节点 —— 树节点必须是真实部门 id，
+               塞假节点会让写库拿去查 HrmDepartment 然后报错 -->
+          <el-radio-group v-model="deptMode" class="dept-mode">
+            <el-radio value="dept">指定部门</el-radio>
+            <el-radio value="generic">全公司通用（不绑定部门，所有部门共用这一套）</el-radio>
+          </el-radio-group>
           <el-tree-select
             v-model="pickedDepartmentId"
             :data="treeData"
@@ -257,8 +282,9 @@
             check-strictly
             filterable
             :disabled="genericDepartment"
-            :placeholder="genericDepartment ? '已选全公司通用' : '选择部门'"
+            :placeholder="genericDepartment ? '已选全公司通用' : '搜索或点选部门'"
             style="width: 320px"
+            @change="onPickDepartment"
           />
         </div>
 
@@ -316,6 +342,18 @@
             下面是写入后每个岗位的变化。核对无误再点最下方的「确认导入」——
             写入是一个事务，中途失败会全部回滚。
           </p>
+
+          <!-- 落点摘要：部门在下面的表里只是一列小字，通用岗位更是整列重复同一个词，
+               扫一眼很容易划过去（2026-12-01 线上：整批建成了全公司通用岗位）。
+               这里把「这批岗位落到哪」单独拎出来，通用时用警示色。 -->
+          <el-alert
+            v-if="deptLanding"
+            :type="deptLanding.generic ? 'warning' : 'info'"
+            :title="deptLanding.text"
+            :closable="false"
+            show-icon
+            class="landing-alert"
+          />
 
           <el-table :data="state.preview?.posts || []" border size="small" row-key="sheetName">
             <el-table-column prop="postName" label="岗位" min-width="160" show-overflow-tooltip />
@@ -566,7 +604,11 @@ const { treeData, load: loadDeptTree } = useDepartmentTree()
 const state = ref<PaImportSessionVO | null>(null)
 const submitting = ref(false)
 const applying = ref(false)
+/** 取消/放弃请求进行中：按钮要转圈，否则用户会以为没点上又连点几次 */
+const abandoning = ref(false)
 const showDialog = ref(true)
+/** 「现在」的时间戳，只为了让 elapsedText 每分钟自己走一格（见下面的定时器） */
+const nowTick = ref(Date.now())
 
 /** 回答：slot → 值 */
 const answers = reactive<Record<string, string>>({})
@@ -574,9 +616,16 @@ const answers = reactive<Record<string, string>>({})
 const freeText = ref('')
 /** 选的部门 */
 const pickedDepartmentId = ref<number | undefined>()
+/**
+ * 部门落点：'dept' = 指定部门，'generic' = 全公司通用，'' = 还没选。
+ *
+ * 空串是刻意存在的第三种状态：只有它能区分「我要指定部门但还没点中节点」
+ * 和「我要通用」。见模板里 dept-mode 的说明。
+ */
+const deptMode = ref<'' | 'dept' | 'generic'>('')
 /** 选了「全公司通用」：岗位不绑部门，此时部门树被禁用 */
-const genericDepartment = ref(false)
-/** 部门槽位：走部门树/通用勾选框，不进 answers（见 handleAnswer 里的说明） */
+const genericDepartment = computed(() => deptMode.value === 'generic')
+/** 部门槽位：走部门树/通用单选，不进 answers（见 handleAnswer 里的说明） */
 const DEPT_SLOT = 'dept'
 /** 选的 sheet */
 const pickedSheets = ref<string[]>([])
@@ -597,6 +646,8 @@ const planForm = reactive<PaImportPlan>({
 let stopPolling: (() => void) | null = null
 /** 当前订阅的是哪个会话：避免重复起轮询 */
 let polledKey: string | null = null
+/** 走秒的定时器：让「已用时 2 分 13 秒」真的在走，而不是停在进页面那一刻 */
+let tickTimer: number | undefined
 
 // ---------------------------------------------------------------- 计算属性
 
@@ -630,6 +681,46 @@ const statusTagType = computed(() => {
   if (s === 'READY') return 'warning'
   return 'primary'
 })
+
+/**
+ * 这一步已经跑了多久。
+ *
+ * <p>轮询每 1.5 秒会换一次 state 对象，所以光靠 state 也能走秒；但忙的时候
+ * 前端每 1.5 秒重算一次也够用 —— 这里仍用 nowTick 是因为「后端没更新、页面也不动」
+ * 的那几分钟最像卡死，得让它自己走，用户才信后台还活着。</p>
+ *
+ * <p>基准取 updateTime：后端每次推进阶段都会更新它，于是这个数会<b>归零重来</b>，
+ * 表示「当前这一步」的用时。算不出（缺字段、格式不认识）就不显示，不硬编一个 0。</p>
+ */
+const elapsedText = computed(() => {
+  const started = parseBackendTime(state.value?.updateTime)
+  if (started == null) return ''
+  const seconds = Math.max(0, Math.floor((nowTick.value - started) / 1000))
+  if (seconds < 60) return `已用时 ${seconds} 秒`
+  const m = Math.floor(seconds / 60)
+  const s = seconds % 60
+  return `已用时 ${m} 分 ${s} 秒`
+})
+
+/**
+ * 后端时间字符串 → 毫秒。
+ *
+ * 后端的 LocalDateTime 统一序列化成 `yyyy-MM-dd HH:mm:ss`（JacksonConfig），
+ * 不带时区，`new Date(str)` 在 Safari 上会直接 NaN，所以逐段解析后按本地时区组装。
+ */
+function parseBackendTime(text?: string): number | null {
+  if (!text) return null
+  const m = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2}):(\d{2})/.exec(text)
+  if (!m) return null
+  return new Date(
+    Number(m[1]),
+    Number(m[2]) - 1,
+    Number(m[3]),
+    Number(m[4]),
+    Number(m[5]),
+    Number(m[6]),
+  ).getTime()
+}
 
 /**
  * MANUAL 有两种成因，标题不能写死。
@@ -686,6 +777,29 @@ const overwrittenCount = computed(
 )
 const regenerateCount = computed(() => (planForm.regenerateFrozen ? frozenPreview.value.length : 0))
 
+/**
+ * 这批岗位最终落到哪个部门 —— 预览页和「确认导入」弹窗都用它。
+ *
+ * 取预览里第一个岗位的落点：一次导入只指定一个部门，所以整批同落点。
+ * 部门的权威值以后端预览返回的 departmentId 为准（null = 全公司通用），
+ * 不看前端的 pickedDepartmentId —— 用户可能刷新过页面、也可能这轮根本没走选择器。
+ */
+const deptLanding = computed<{ generic: boolean; text: string } | null>(() => {
+  const posts = state.value?.preview?.posts || []
+  if (!posts.length) return null
+  const generic = posts[0].departmentId == null
+  if (generic) {
+    return {
+      generic: true,
+      text: '这批岗位将导入为「全公司通用」：不绑定任何部门，所有部门共用同一套能力模型',
+    }
+  }
+  return {
+    generic: false,
+    text: `导入目录的部门：${posts[0].departmentName || '未命名部门'}`,
+  }
+})
+
 const resultSummary = computed(() => {
   const r = state.value?.result
   if (!r) return ''
@@ -699,6 +813,11 @@ const resultSummary = computed(() => {
 // ---------------------------------------------------------------- 生命周期
 
 onMounted(async () => {
+  // 每秒走一格让「已用时」动起来。1 秒而不是 1.5 秒（跟轮询同频）：两者错开才不会出现
+  // 「秒数跳两下才变一次」的忽快忽慢观感
+  tickTimer = window.setInterval(() => {
+    nowTick.value = Date.now()
+  }, 1000)
   loadDeptTree()
   try {
     const session = await getCurrentSession()
@@ -713,6 +832,10 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   stopPoll()
+  if (tickTimer !== undefined) {
+    window.clearInterval(tickTimer)
+    tickTimer = undefined
+  }
 })
 
 // ---------------------------------------------------------------- 状态
@@ -856,7 +979,7 @@ async function handleAnswer(): Promise<void> {
   if (!state.value) return
   const values: Record<string, string> = {}
   blockingQuestions.value.forEach((q) => {
-    // dept 不进 values：它走部门树 / 通用勾选框两个独立字段。
+    // dept 不进 values：它走部门树 / 通用单选两个独立字段。
     // 混进 values 的话，一个看不见的残留值就能把用户选的部门顶掉
     if (q.slot === DEPT_SLOT) return
     const v = answers[q.slot]
@@ -864,10 +987,36 @@ async function handleAnswer(): Promise<void> {
       values[q.slot] = v.trim()
     }
   })
+  // 部门必须明确落一次。三个分支各自对应一种「不能提交」：
+  // 一项都没选、选了「指定部门」但没点中节点（filterable 搜索后直接回车最容易这样）、
+  // 选了通用但还要用户再确认一次「这批岗位真的不绑部门」。
+  if (needDepartment.value) {
+    if (!deptMode.value) {
+      ElMessage.warning('请先选「指定部门」或「全公司通用」')
+      return
+    }
+    if (deptMode.value === 'dept' && !pickedDepartmentId.value) {
+      ElMessage.warning('部门还没选上：请在部门树里点选一个部门（只输入搜索词不算选中）')
+      return
+    }
+  }
   if (!Object.keys(values).length && !freeText.value.trim()
       && !pickedDepartmentId.value && !genericDepartment.value) {
     ElMessage.warning('还没有填写任何确认内容')
     return
+  }
+  // 通用是不可逆的落点（岗位建出来就没有部门，之后只能删了重建），
+  // 而它在预览表里只是一列小字，容易被顺手划过去。这里单独确认一次。
+  if (genericDepartment.value) {
+    try {
+      await ElMessageBox.confirm(
+        '这批岗位将不绑定任何部门，全公司共用一套能力模型。之后要改成某个部门，只能删掉重建。',
+        '确认导入为全公司通用岗位',
+        { confirmButtonText: '确认通用', cancelButtonText: '我去选部门', type: 'warning' },
+      )
+    } catch {
+      return
+    }
   }
   submitting.value = true
   try {
@@ -879,13 +1028,32 @@ async function handleAnswer(): Promise<void> {
       genericDepartment: genericDepartment.value || undefined,
     })
     freeText.value = ''
-    pickedDepartmentId.value = undefined
-    genericDepartment.value = false
+    resetDepartmentChoice()
     applyState(next)
     ensurePolling()
   } catch {
     submitting.value = false
   }
+}
+
+/**
+ * 点了部门树里的节点。
+ *
+ * 单选组和树是两个控件，用户可能先点「指定部门」再点树（正常顺序），
+ * 也可能跳过来直接点树 —— 那种情况下要把单选组跟着切到「指定部门」，
+ * 否则 node 有了值、deptMode 还是空串，提交时被「请先选」拦下来，
+ * 用户看着树上明明有名字，会以为系统坏了。
+ */
+function onPickDepartment(val: number | undefined): void {
+  if (val != null) {
+    deptMode.value = 'dept'
+  }
+}
+
+/** 清掉部门落点：提交成功后、或重新上传文件时都要清，避免上一次的选择残留到下一份文件 */
+function resetDepartmentChoice(): void {
+  deptMode.value = ''
+  pickedDepartmentId.value = undefined
 }
 
 /**
@@ -917,6 +1085,11 @@ async function handleApply(): Promise<void> {
   if (!state.value) return
   const impact = state.value.preview?.impact
   const lines: string[] = []
+  // 落点放第一句：这份弹窗里其它几行都是「动不动历史数据」，
+  // 只有这一行决定「新建出来的岗位挂在哪儿」，而它一旦错了只能删了重建
+  if (deptLanding.value) {
+    lines.push(deptLanding.value.text)
+  }
   if (impact?.runningCount) {
     lines.push(
       planForm.voidRunning
@@ -957,23 +1130,46 @@ async function handleApply(): Promise<void> {
   }
 }
 
+/**
+ * 放弃 / 取消。
+ *
+ * <p>两种状态本来就该给不同的话：不忙时是「放弃这次结果」，忙时是「让后台停下来」——
+ * 后者才是用户真正在意的（等 6 分钟没结果时，他最怕的是点了没反应）。</p>
+ */
 async function handleAbandon(): Promise<void> {
-  if (!state.value) return
+  const current = state.value
+  if (!current) return
+  if (current.status === 'APPLYING') {
+    ElMessage.warning('正在写入数据库，这一步不能中断，请等它写完')
+    return
+  }
+  const busy = current.busy
   try {
-    await ElMessageBox.confirm('放弃后这次识别结果不会保留，下次要重新上传文件。', '放弃本次导入', {
-      confirmButtonText: '放弃',
-      cancelButtonText: '继续导入',
-      type: 'warning',
-    })
+    await ElMessageBox.confirm(
+      busy
+        ? '后台正在识别这份文件，取消后它会立刻停下来，这次识别结果不会保留。下次要重新上传文件。'
+        : '放弃后这次识别结果不会保留，下次要重新上传文件。',
+      busy ? '取消本次导入' : '放弃本次导入',
+      {
+        confirmButtonText: busy ? '取消导入' : '放弃',
+        cancelButtonText: busy ? '继续等' : '继续导入',
+        type: 'warning',
+      },
+    )
   } catch {
     return
   }
+  abandoning.value = true
   try {
-    await abandonImport(state.value.sessionKey)
+    await abandonImport(current.sessionKey)
+    // reset 里会 stopPoll：会话行已经删了，继续轮询只会一直报「会话不存在」，
+    // 而这个报错会被拦截器弹成红字，看起来像取消失败了
     reset()
-    ElMessage.success('已放弃')
+    ElMessage.success('已取消，可以重新上传文件')
   } catch {
     /* 拦截器已提示 */
+  } finally {
+    abandoning.value = false
   }
 }
 
@@ -981,7 +1177,9 @@ function reset(): void {
   stopPoll()
   state.value = null
   pickedSheets.value = []
-  pickedDepartmentId.value = undefined
+  // 部门的三个状态必须一起清：原来只清了 id，勾选框留着，
+  // 放弃会话后不刷新页面再传下一份文件，会带着上次的「通用」直接提交
+  resetDepartmentChoice()
   freeText.value = ''
   Object.keys(answers).forEach((k) => delete answers[k])
 }
@@ -1130,9 +1328,16 @@ function formatWeight(weight: number): string {
   color: #909399;
 }
 .progress-hint {
-  margin: 10px 0 0;
+  margin: 0;
   font-size: 12px;
   color: #909399;
+}
+.progress-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-top: 10px;
 }
 
 .result-alert {
@@ -1221,9 +1426,15 @@ function formatWeight(weight: number): string {
   margin-bottom: 8px;
   line-height: 1.6;
 }
-.dept-generic {
-  display: block;
+.dept-mode {
+  display: flex;
   margin-bottom: 8px;
+}
+.dept-mode :deep(.el-radio) {
+  margin-right: 20px;
+}
+.landing-alert {
+  margin-bottom: 12px;
 }
 .question-item {
   padding: 12px 0;

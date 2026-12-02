@@ -157,6 +157,11 @@ CREATE TABLE IF NOT EXISTS uf_push_msg (
     mobile_url VARCHAR(500),
     status TINYINT NOT NULL DEFAULT 0,
     channel VARCHAR(32) NOT NULL DEFAULT 'weaver',
+    -- sql/75：自投递渠道（后端自己 POST）需要的四列。泛微那批行用不上，但同表共存。
+    target VARCHAR(64),
+    extra_json NVARCHAR(4000),
+    retry_count INT NOT NULL DEFAULT 0,
+    next_retry_time TIMESTAMP,
     last_error NVARCHAR(500),
     create_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     sent_time TIMESTAMP
@@ -168,7 +173,9 @@ CREATE TABLE IF NOT EXISTS uf_assess_dimension_integration (
     sso_enabled BIT NOT NULL DEFAULT 1,
     sso_provider_type VARCHAR(32) NOT NULL,
     sso_client_id VARCHAR(128) NOT NULL,
-    sso_client_secret VARCHAR(512) NOT NULL,
+    -- 允许 NULL（sql/69）：新接的维度可以先建行、后写密钥。密钥为空时该维度
+    -- 被视为「未配置」，不影响其它维度登录；配置页也据此显示「尚未配置」。
+    sso_client_secret VARCHAR(512),
     sso_base_url VARCHAR(500),
     sso_authorize_url VARCHAR(500),
     sso_token_url VARCHAR(500),
@@ -179,12 +186,11 @@ CREATE TABLE IF NOT EXISTS uf_assess_dimension_integration (
     sso_token_method VARCHAR(8),
     sso_profile_method VARCHAR(8),
     sso_access_token_field VARCHAR(64),
-    sso_match_field VARCHAR(32) NOT NULL,
     sso_redirect_path VARCHAR(200),
     push_enabled BIT NOT NULL DEFAULT 1,
     push_channel VARCHAR(32) NOT NULL,
-    push_agent_id VARCHAR(64),
-    push_secret VARCHAR(512),
+    -- 推送目标名（sql/72）；连接信息在部署配置里，不进这张表
+    push_target VARCHAR(64),
     push_extra_json VARCHAR(4000),
     update_by BIGINT,
     update_time TIMESTAMP

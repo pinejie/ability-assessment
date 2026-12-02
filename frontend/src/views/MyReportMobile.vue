@@ -1,7 +1,8 @@
 <template>
   <div class="m-report">
     <header class="m-report-header">
-      <PaBackLink :label="isSub ? '下属报告' : '我参与的测评'" @click="goBack" />
+      <!-- 下属报告的返回落点是 ?tab=subs，与本链路不同；不写出来人会以为回到自己的列表 -->
+      <PaBackLink :label="isSub ? '下属报告' : '返回'" @click="goBack" />
       <h1 class="m-report-title">{{ isSub ? '下属测评报告' : '测评报告' }}</h1>
     </header>
 

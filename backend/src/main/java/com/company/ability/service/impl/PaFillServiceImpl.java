@@ -42,7 +42,7 @@ import java.util.stream.Collectors;
  *   <li>评的是<b>等级 ID</b>而不是等级号 —— 等级是每个能力项自己的一套，可增删、无 level_no。</li>
  *   <li>评级直接写 {@code uf_pa_rating}（不再走 {@code usp_assess_rate} 存储过程）。</li>
  *   <li>算分走 {@link PaScoreService}，单人提交<b>不出分</b>，全员齐备才收敛终态。</li>
- *   <li>评语：直接上级与 360 必填、自评不要求（口径 #14）。</li>
+ *   <li>评语：直接上级必填、360 选填、自评不要求（口径 #14，2026-11-28 调整）。</li>
  * </ul>
  */
 @Slf4j
@@ -77,8 +77,20 @@ public class PaFillServiceImpl implements PaFillService {
     private static final Map<String, String> RATER_TYPE_NAMES = Map.of(
             "SELF", "自评", "LEADER", "直接上级", "RATER360", "360 测评人");
 
-    /** 需要写评价意见的身份：自评不写，上级 / 360 必填（口径 #14） */
+    /**
+     * 页面上有「评价意见」这一步的身份：自评没有，上级与 360 有（口径 #14）。
+     * <b>有这一步 ≠ 必须填</b> —— 必须填的只有下面的 {@link #COMMENT_REQUIRED_RATER_TYPES}。
+     */
     private static final Set<String> COMMENT_RATER_TYPES = Set.of("LEADER", "RATER360");
+
+    /**
+     * 评价意见必须非空的身份：仅直接上级（2026-11-28 调整）。
+     *
+     * <p>360 测评人改成选填：他们是平级/协作方，只评「看得到的项」，
+     * 强制写一段文字大概率得到「挺好」「无」这类敷衍内容，对报告没价值。
+     * 不写就不出现在报告里（评语查询本来就过滤空串），比逼出废话好。</p>
+     */
+    private static final Set<String> COMMENT_REQUIRED_RATER_TYPES = Set.of("LEADER");
 
     /** 评价意见最大长度，与 uf_assess_task_rater.comment NVARCHAR(1000) 一致 */
     private static final int COMMENT_MAX_LEN = 1000;
@@ -134,7 +146,8 @@ public class PaFillServiceImpl implements PaFillService {
         page.setPostName(ctx.postName);
         page.setDraftVersion(ctx.draftVersion);
         page.setComment(ctx.comment);
-        page.setCommentRequired(COMMENT_RATER_TYPES.contains(ctx.raterType));
+        page.setCommentEnabled(COMMENT_RATER_TYPES.contains(ctx.raterType));
+        page.setCommentRequired(COMMENT_REQUIRED_RATER_TYPES.contains(ctx.raterType));
         page.setItems(items(ctx.sheetId, ctx.raterType, ctx.raterId));
         page.setWeightTotal(weightTotal(ctx.sheetId));
         page.setDraft(parseDraft(ctx.draftJson));
@@ -202,13 +215,14 @@ public class PaFillServiceImpl implements PaFillService {
         assertSubmittable(ctx);
         assertNotSubmitted(ctx);
 
-        // 1. 评价意见：上级 / 360 必填，自评不写。
+        // 1. 评价意见：上级必填，360 选填，自评不写。
         //    评语和评级一样是报告的组成部分，缺了报告「评价意见」就是空栏，
-        //    所以要挡在写入前，而不是提交成功后再让 HR 去催。
+        //    所以上级的这道闸门要挡在写入前，而不是提交成功后再让 HR 去催。
+        //    360 是选填：写了就存、不写也不挡提交（见 COMMENT_REQUIRED_RATER_TYPES）。
         String comment = null;
         if (COMMENT_RATER_TYPES.contains(ctx.raterType)) {
             comment = normalizeComment(req.getComment());
-            if (comment == null) {
+            if (comment == null && COMMENT_REQUIRED_RATER_TYPES.contains(ctx.raterType)) {
                 throw new BusinessException(ERR_COMMENT_REQUIRED, "请填写评价意见后再提交");
             }
         }

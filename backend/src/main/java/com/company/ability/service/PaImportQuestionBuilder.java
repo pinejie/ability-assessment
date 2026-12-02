@@ -146,11 +146,36 @@ public class PaImportQuestionBuilder {
             // ④ 每个能力项：评级主体 + 等级
             for (PaImportDraft.ItemDraft item : post.getItems()) {
                 String slotRater = slotRater(post, item);
-                if ((item.getRaterLeader() < 0 || item.getRater360() < 0) && !done.containsKey(slotRater)) {
+                boolean raterUnresolved = item.getRaterLeader() < 0 || item.getRater360() < 0;
+                // 只看草稿里的实际值，不看 resolved：resolved 里「答过了」不等于「值落进草稿了」。
+                // 等级类踩过这个坑（答案只销问题、不改数据），评价主体同源，一并按值判。
+                if (raterUnresolved) {
                     PaImportQuestion q = q(PaImportQuestion.UNKNOWN_VOCAB, slotRater, post.getSheetName(),
-                            "「" + label(item) + "」的评级主体认不出来（系统只认「直接上级」「360 测评人」或两者）", true);
+                            "「" + label(item) + "」的评级主体认不出来（原文："
+                                    + nz(item.getRaterText()) + "）。"
+                                    + "系统除「直接上级」外一律算 360 评价，这一句连上级都没认出来，"
+                                    + "需要你指定由谁评", true);
                     q.getCandidates().addAll(List.of("直接上级", "360 测评人", "两者都要"));
                     out.add(q);
+                } else {
+                    // 认出来了，但原文里可能藏着系统表达不了的东西。这类只提醒、不阻断 ——
+                    // 判定按「除上级外都算 360」走，用户看到提示后自己决定要不要去表格里改。
+                    if (PaImportDraftAssembler.raterHasExtraLeader(item.getRaterText())) {
+                        out.add(q(PaImportQuestion.SUSPECT, slotRater + ".extraLeader", post.getSheetName(),
+                                "「" + label(item) + "」的评价主体是「" + nz(item.getRaterText())
+                                        + "」，里面有两个上级层级。系统只取 OA 里的直接上级，"
+                                        + "按规则把另一个层级算作 360 评价 —— "
+                                        + "如果这一项不该由别人打分，请到「岗位能力模型」页面手工改", false));
+                    }
+                    // 数据源类（考试/绩效/系统数据）同样按规则算 360，但让用户知道
+                    // 它真正依赖的不是「某个人打分」，免得为它随手挑个测评人交差。
+                    if (PaImportDraftAssembler.raterDependsOnDataSource(item.getRaterText())) {
+                        out.add(q(PaImportQuestion.SUSPECT, slotRater + ".dataSource", post.getSheetName(),
+                                "「" + label(item) + "」的评价主体是「" + nz(item.getRaterText())
+                                        + "」，依赖的是考试/绩效/系统数据，不是人打分。"
+                                        + "系统按规则把它算作 360 评价，发起测评时需要为它指定测评人；"
+                                        + "也可以把它当作外部数据项，只保留上级评分", false));
+                    }
                 }
                 String slotLevel = slotLevels(post, item);
                 // 等级类问题<b>不看 resolved</b>：它问的是「文件里读出几档」，答案只能靠草稿里的等级变多，

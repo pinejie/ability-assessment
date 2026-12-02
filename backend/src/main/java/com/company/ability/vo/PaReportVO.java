@@ -56,6 +56,21 @@ public class PaReportVO {
         private Integer sealStatus;
         private String sealTime;
         private String sealByName;
+
+        /**
+         * 评价建议汇总（2026-12-01）：该页已提交评语按「测评人1：…／测评人2：…」拼成一段。
+         *
+         * <p>只有下属报告列表填（{@code subordinateReports}），其余列表恒为 null ——
+         * 管理端列表和「我的测评报告」都不展示文字评语，给它们也算一遍是白查一次库。</p>
+         *
+         * <p>拼的是<b>全部已提交评语</b>（上级 + 各 360，业务确认方案 A），编号规则
+         * 与报告明细列头、评论区完全一致（上级=测评人1，360 按名单顺序从 2 起）。
+         * 之所以在列表这一层就拼好、而不是让前端逐条调详情：这个列表一行一次详情请求，
+         * 10 个下属就是 10 次；而列表本身就带 sheet_id，一次批量查完即可。</p>
+         *
+         * <p>没有人写评语时为 null（不是空串）—— 前端据此区分「未填写」和「写了但内容为空」。</p>
+         */
+        private String suggestion;
     }
 
     /** 「我的测评」年度下拉的一项（跨维度去重后的一年） */
@@ -239,6 +254,19 @@ public class PaReportVO {
          * <p>没出分、岗位没配档位、分值命中不到任何区间时为 null（页面只显示分数）。</p>
          */
         private String itemBandName;
+
+        /**
+         * 自评得分落在这页岗位分值区间上的档位名（2026-12-01）。
+         *
+         * <p>口径与 {@link #itemBandName} 完全一致，只是判的是自评那一格的分值。
+         * 为什么自评也要档位名：页面上「自评」「测评人1」「测评人N」「综合得分」四类格子
+         * 现在统一渲染成「分数 · 档位」（2026-12-01 需求），同一个数在页面上只能有一种长相。
+         * 自评不参与计算这一点靠列的灰调区分，不靠写法区分。</p>
+         */
+        private String selfBandName;
+
+        /** 直接上级得分落在岗位分值区间上的档位名；口径同 {@link #itemBandName} */
+        private String leaderBandName;
     }
 
     /** 单个 360 测评人对某能力项的评级（报告明细列，一人一个） */
@@ -251,6 +279,14 @@ public class PaReportVO {
         private String levelName;
         /** 该等级的分值；没评为 null */
         private BigDecimal score;
+        /**
+         * 该分值落在这页岗位分值区间上的档位名（2026-12-01），如「高手」。
+         *
+         * <p>页面把自评 / 各测评人的格子统一成「分数 · 档位」写法（与综合得分同款），
+         * 档位走 {@code uf_pa_band}；{@link #levelName}（「4分 · 引领/高手」）仍是
+         * 悬浮提示里的完整等级名 —— 那是该能力项自己的刻度，两者不能互相替代。</p>
+         */
+        private String bandName;
         /**
          * 这一项是否指派给了此人（sql/60 起 360 按项指派）。
          *

@@ -189,13 +189,14 @@ public class StandardOAuthProvider implements IdentityProvider {
 
         String field = require("用户标识字段（sso_userinfo_field）",
                 config.userinfoField(), config.dimensionId());
-        String identity = response.path(field).asText(null);
-        if (identity == null || identity.isBlank()) {
+        // 支持点号路径：OIDC 等协议的 claim 常收在嵌套对象里（如 user_info.sub）
+        String identity = JsonFieldPath.text(response, field);
+        if (identity == null) {
             throw new BusinessException(401, "认证中心返回的用户信息里没有字段 " + field
                     + "，实际字段：" + fieldNames(response) + "，请检查「用户标识字段」配置");
         }
         // 前导零是身份值的一部分（00123 与 123 是两个不同的人），只去前后空白
-        return identity.trim();
+        return identity;
     }
 
     // ==================== 发请求 ====================

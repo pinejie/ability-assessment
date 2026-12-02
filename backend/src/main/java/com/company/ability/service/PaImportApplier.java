@@ -493,9 +493,14 @@ public class PaImportApplier {
             // ③ 通知已提交过的评价人（待评者不受影响：他们会收到新邀请）
             if (!submitted.isEmpty()) {
                 try {
-                    int written = pushService.writeVoids(rt.getTaskId(), rt.getResourceName(),
-                            rt.getYear(), reason, submitted);
-                    result.setVoidNoticeWritten(result.getVoidNoticeWritten() + written);
+                    AssessPushService.PushOutcome outcome = pushService.writeVoids(rt.getTaskId(),
+                            rt.getResourceName(), rt.getYear(), reason, submitted);
+                    result.setVoidNoticeWritten(result.getVoidNoticeWritten() + outcome.written());
+                    // 批量导入一次动几十条任务，漏发的人必须进 warnings —— 这个列表会整批回给操作人
+                    String warning = outcome.warningText();
+                    if (warning != null) {
+                        result.getWarnings().add("「" + rt.getResourceName() + "」" + warning);
+                    }
                 } catch (Exception e) {
                     log.warn("撤回通知写入失败 taskId={}: {}", rt.getTaskId(), e.getMessage());
                     result.getWarnings().add("「" + rt.getResourceName() + "」的撤回通知未发出（"

@@ -22,13 +22,11 @@ import java.util.Map;
  * 关闭原进行中年度；激活某年度时自动关闭其他进行中年度。先关闭其他、再打开目标，
  * 兼容 sql/24 筛选唯一索引。
  *
- * <h3>谁能改（2026-11-23 方案 B）</h3>
+ * <h3>谁能改（2026-12-01 方案 C）</h3>
  *
- * <p>年度不是全局设置，它挂在维度上（uk 里有 dimension_id），所以维护权也按维度给：
- * <b>该维度的维度管理员</b>（{@code uf_assess_dimension_auth} 里 auth_type=2 的人员）
- * 与系统管理员可新增/关闭年度；只靠分部授权进来看数据的普通用户只读。
- * 读（列表）对任何通过维度过滤的人开放 —— 发起测评、测评报告、任务列表三页都要拿年度下拉，
- * 那些页面的使用者大多不是维度管理员，把读也锁上等于把功能一起锁死。</p>
+ * <p>不再区分维度管理员与普通用户：<b>能看到这个页面就能用</b>。写操作只要求登录，
+ * 未登录 401；维度隔离仍由每条 SQL 的 dimension_id 条件保证 —— 隔离是数据边界，
+ * 不是权限。</p>
  */
 @Slf4j
 @Service
@@ -36,15 +34,13 @@ import java.util.Map;
 public class AssessPeriodService {
 
     private final JdbcTemplate jdbc;
-    private final AdminService adminService;
-    private final AssessDimensionService dimensionService;
 
     @Value("${assess.company-id:1}")
     private long companyId;
 
     @Transactional
     public void create(int year) {
-        requireWritePermission();
+        requireLogin();
         if (year < 2000 || year > 2100) {
             throw new BusinessException("年度不合法，应在 2000–2100 之间");
         }
@@ -67,7 +63,7 @@ public class AssessPeriodService {
      */
     @Transactional
     public void changeStatus(long id, int status) {
-        requireWritePermission();
+        requireLogin();
         if (status != 0 && status != 1) {
             throw new BusinessException("状态不合法");
         }
@@ -120,39 +116,18 @@ public class AssessPeriodService {
     }
 
     /**
-     * 当前登录人能不能维护当前维度的年度。
+     * 写操作前置：只要求登录（2026-12-01 方案 C）。
      *
-     * <p>前端只用它来决定「新增年度 / 关闭年度 / 重新开启」这几个按钮是亮的还是灰的；
-     * 权威拦截在 {@link #requireWritePermission()}，绕开前端直接打接口一样会 403。</p>
-     */
-    public boolean canWrite() {
-        LoginUser user = UserContext.currentOrNull();
-        if (user == null || user.resourceId() == null) {
-            return false;
-        }
-        if (adminService.isAdmin(user.loginid())) {
-            return true;
-        }
-        return dimensionService.isDimensionAdmin(DimensionContext.getOrDefault(), user.resourceId());
-    }
-
-    /**
-     * 写操作闸门：系统管理员，或当前维度的维度管理员。
+     * <p>不再判维度管理员，也不再有 403 —— 能看到这个页面的人就能新增/开关年度。
+     * 维度隔离不靠这里：create/changeStatus 的每条 SQL 都带 dimension_id 条件，
+     * 拿别的维度的年度 ID 一样改不动。</p>
      *
-     * <p>未登录给 401、无权限给 403，与 {@code AdminService.requireAdmin()} 保持同一套状态码 ——
-     * 前端拦截器按业务码 403 走「温和提示」，不会弹红色报错。</p>
+     * <p>未登录给 401，与 {@code AdminService.requireAdmin()} 同一套业务码。</p>
      */
-    private void requireWritePermission() {
+    private void requireLogin() {
         LoginUser user = UserContext.currentOrNull();
         if (user == null || user.resourceId() == null) {
             throw new BusinessException(401, "请先登录");
-        }
-        if (adminService.isAdmin(user.loginid())) {
-            return;
-        }
-        long dimensionId = DimensionContext.getOrDefault();
-        if (!dimensionService.isDimensionAdmin(dimensionId, user.resourceId())) {
-            throw new BusinessException(403, "年度由该维度的管理员维护，你当前只有查看权限");
         }
     }
 

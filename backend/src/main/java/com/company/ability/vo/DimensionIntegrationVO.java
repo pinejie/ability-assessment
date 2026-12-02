@@ -5,10 +5,9 @@ import lombok.Data;
 /**
  * 维度集成配置（登录 + 推送）的读模型。
  *
- * <p><b>密钥永远不回显</b>：{@code clientSecret} / {@code pushSecret} 两个字段
- * 在这个 VO 里只承载「有没有配」这一个信息 —— 有值时写 {@link #SECRET_MASK}，
- * 没配时为 null。把密文或明文吐给前端等于把密钥暴露在浏览器历史、代理日志、
- * 开发者工具里，而这些地方都不该有它。</p>
+ * <p><b>密钥永远不回显</b>：{@code clientSecret} 在这个 VO 里只承载「有没有配」这一个信息 ——
+ * 有值时写 {@link #SECRET_MASK}，没配时为 null。把密文或明文吐给前端等于把密钥暴露在
+ * 浏览器历史、代理日志、开发者工具里，而这些地方都不该有它。</p>
  *
  * <p>保存时前端把 {@link #SECRET_MASK} 原样传回来，表示「不修改」——
  * 与「清空」是两个不同的意思。详见 {@code DimensionIntegrationSaveDTO}。</p>
@@ -42,8 +41,6 @@ public class DimensionIntegrationVO {
     private String ssoProfileMethod;
     /** 兑换响应里取票据的字段名；库里没配就是 null */
     private String ssoAccessTokenField;
-    /** loginid / workcode */
-    private String ssoMatchField;
     private String ssoRedirectPath;
 
     // ===== 协议固定路径（只读，仅供「用根地址重新填」这个按钮代填） =====
@@ -82,10 +79,17 @@ public class DimensionIntegrationVO {
     // ===== 推送 =====
     private Boolean pushEnabled;
     private String pushChannel;
-    private String pushAgentId;
-    /** 已配置时恒为 {@link #SECRET_MASK}，未配置为 null */
-    private String pushSecret;
+    /** 推送目标名（部署里配好的，如 oa-8080）；null＝用该渠道默认目标 */
+    private String pushTarget;
     private String pushExtraJson;
+
+    /**
+     * 当前渠道在配置页上的形态：要哪几个框、有哪些可选目标、能不能用。
+     *
+     * <p>页面照着它渲染推送块，不按渠道名写死。拿不到时（渠道未实现）页面显示
+     * 「该渠道没有实现」，而不是留一个能保存的假表单。</p>
+     */
+    private com.company.ability.push.PushShape pushShape;
 
     /** 该维度是否已有配置行；false 时页面提示「尚未配置，点击填写」 */
     private Boolean configured;

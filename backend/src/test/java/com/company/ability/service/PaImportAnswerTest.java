@@ -49,6 +49,8 @@ class PaImportAnswerTest {
     private static final long DIM = 1L;
     private static final long DEPT = 602L;
     private static final long RESOURCE = 902L;
+    /** 部门 602 在「不限范围」用例里挂的所属分部（不参与授权） */
+    private static final long DIM_SCOPE_SUB = 800L;
 
     @Autowired
     private PaImportService importService;
@@ -61,7 +63,8 @@ class PaImportAnswerTest {
     void setUp() {
         for (String t : List.of("uf_pa_rating", "uf_pa_sheet_item", "uf_pa_sheet", "uf_assess_task_rater",
                 "uf_assess_task", "uf_assess_period", "uf_pa_band", "uf_pa_item_level", "uf_pa_item",
-                "uf_pa_category", "uf_pa_post", "uf_pa_import_session", "HrmResource", "HrmDepartment")) {
+                "uf_pa_category", "uf_pa_post", "uf_pa_import_session", "HrmResource", "HrmDepartment",
+                "HrmSubCompany", "uf_assess_dimension_auth", "uf_assess_dimension")) {
             jdbc.update("DELETE FROM " + t);
         }
         jdbc.update("INSERT INTO HrmDepartment (id, departmentname, departmentmark, canceled)" +
@@ -230,6 +233,79 @@ class PaImportAnswerTest {
                 "要用独立的上下文标记告诉前端渲染通用勾选项");
     }
 
+    @Test
+    @DisplayName("外分部的部门不能落值：授权范围内才允许（越权入口）")
+    void departmentOutsideDimensionScopeIsRejected() {
+        // 维度配了授权分部 900，但部门 602 属于分部 800 —— 602 不在范围内
+        seedDimensionWithScope(900L, 800L);
+
+        PaImportDraft draft = twoPostsWithoutDepartment();
+        List<PaImportQuestion> asked = new PaImportQuestionBuilder()
+                .build(draft, PaImportQuestionBuilder.none());
+
+        Map<String, String> problems = importService.applyAnswers(draft, new LinkedHashMap<>(),
+                Map.of("dept", "数字化推进办公室"), asked);
+
+        assertNotNull(problems.get("dept"), "授权范围外的部门必须报问题，不能悄悄落值");
+        for (PaImportDraft.PostDraft post : draft.getPosts()) {
+            assertNull(post.getDepartmentId(), "范围外的部门不能被回填到岗位");
+        }
+    }
+
+    @Test
+    @DisplayName("Excel 里写的部门在授权范围外 → 不自动解析，留给用户选")
+    void departmentFromFileOutsideScopeIsNotResolved() {
+        seedDimensionWithScope(900L, 800L);
+
+        PaImportDraft draft = twoPostsWithoutDepartment();
+        for (PaImportDraft.PostDraft post : draft.getPosts()) {
+            post.setDepartmentFromFile(true);
+            post.setDepartmentName("数字化推进办公室");
+        }
+
+        Map<String, String> resolved = new LinkedHashMap<>();
+        importService.resolveFileDepartments(draft, resolved);
+
+        for (PaImportDraft.PostDraft post : draft.getPosts()) {
+            assertNull(post.getDepartmentId(), "范围外的部门名不能自动落成 id");
+        }
+        assertFalse(resolved.containsKey("dept"), "没解析成功就不能写 resolved，否则部门问题会消失");
+    }
+
+    @Test
+    @DisplayName("授权范围内的部门照常落值（不因为加了校验就把正常路径挡掉）")
+    void departmentInsideDimensionScopeResolves() {
+        // 部门所属分部 == 维度授权分部 → 在范围内
+        seedDimensionWithScope(DIM_SCOPE_SUB, DIM_SCOPE_SUB);
+
+        PaImportDraft draft = twoPostsWithoutDepartment();
+        Map<String, String> problems = importService.applyAnswers(draft, new LinkedHashMap<>(),
+                Map.of("dept", "数字化推进办公室"),
+                new PaImportQuestionBuilder().build(draft, PaImportQuestionBuilder.none()));
+
+        assertTrue(problems.isEmpty(), "范围内的部门应该能采用：" + problems);
+        assertEquals(DEPT, draft.getPosts().get(0).getDepartmentId());
+    }
+
+    /**
+     * 造一份「维度 → 授权分部 → 部门」的授权链。
+     *
+     * @param grantedSub 维度授权的分部
+     * @param deptSub    部门 602 实际所属的分部
+     */
+    private void seedDimensionWithScope(long grantedSub, long deptSub) {
+        jdbc.update("INSERT INTO uf_assess_dimension (id, dimension_name, status, deleted)" +
+                " VALUES (?, ?, 1, 0)", DIM, "测试维度");
+        // 主键撞了就不重复建（grantedSub 与 deptSub 相同时是同一个分部）
+        for (long sub : new java.util.LinkedHashSet<>(List.of(grantedSub, deptSub))) {
+            jdbc.update("INSERT INTO HrmSubCompany (id, subcompanyname, supsubcomid, canceled)" +
+                    " VALUES (?, ?, 0, '0')", sub, "分部" + sub);
+        }
+        jdbc.update("UPDATE HrmDepartment SET subcompanyid1 = ? WHERE id = ?", deptSub, DEPT);
+        jdbc.update("INSERT INTO uf_assess_dimension_auth (dimension_id, auth_type, auth_id)" +
+                " VALUES (?, 1, ?)", DIM, grantedSub);
+    }
+
     // ------------------------------------------------------------------ 造数据
 
     private PaImportDraft twoPostsWithoutDepartment() {
@@ -297,5 +373,67 @@ class PaImportAnswerTest {
         session.setExpireTime(java.time.LocalDateTime.now().plusMinutes(30));
         sessionMapper.insert(session);
         return session;
+    }
+
+    // ------------------------------------------------------------------ 评价主体
+
+    /**
+     * 2026-12-02 修的洞：评价主体的回答原来只写进 resolved，不写草稿。
+     *
+     * <p>后果是一条完整的坏链路：用户答「两者都要」→ 问题按 resolved 判定消失 →
+     * 页面显示可以导入 → 草稿里仍是 -1 → 写库撞 {@code CHECK (leader=1 OR 360=1)}，
+     * 用户看到的是数据库约束报错。这里锁住「答完草稿真的变了」。</p>
+     */
+    @Test
+    @DisplayName("评价主体回答要写进草稿，不是只销问题")
+    void raterAnswerIsWrittenIntoDraft() {
+        PaImportDraft draft = new PaImportDraft();
+        PaImportDraft.PostDraft post = post("技术人员", "T1", "技术能力");
+        PaImportDraft.ItemDraft item = post.getItems().get(0);
+        item.setRaterText("按公司惯例");
+        item.setRaterLeader(-1);
+        item.setRater360(-1);
+        draft.getPosts().add(post);
+
+        String slot = PaImportQuestionBuilder.slotRater(post, item);
+        List<PaImportQuestion> asked = new PaImportQuestionBuilder()
+                .build(draft, PaImportQuestionBuilder.none());
+        assertTrue(asked.stream().anyMatch(q -> slot.equals(q.getSlot()) && q.isBlocking()),
+                "认不出的评价主体必须是阻断项");
+
+        Map<String, String> resolved = new LinkedHashMap<>();
+        Map<String, String> problems = importService.applyAnswers(draft, resolved,
+                Map.of(slot, "两者都要"), asked);
+
+        assertTrue(problems.isEmpty(), "「两者都要」是合法回答：" + problems);
+        assertEquals(1, item.getRaterLeader(), "回答必须真的写回草稿");
+        assertEquals(1, item.getRater360());
+
+        // 再算一次问题：草稿已变，问题要消失（否则用户被反复问同一件事）
+        List<PaImportQuestion> after = new PaImportQuestionBuilder().build(draft, resolved);
+        assertTrue(after.stream().noneMatch(q -> slot.equals(q.getSlot())),
+                "草稿里已经有结论，不应再问");
+    }
+
+    @Test
+    @DisplayName("答非所问：报问题、草稿不动、问题留着继续问")
+    void garbageRaterAnswerChangesNothing() {
+        PaImportDraft draft = new PaImportDraft();
+        PaImportDraft.PostDraft post = post("技术人员", "T1", "技术能力");
+        PaImportDraft.ItemDraft item = post.getItems().get(0);
+        item.setRaterText("按公司惯例");
+        item.setRaterLeader(-1);
+        item.setRater360(-1);
+        draft.getPosts().add(post);
+
+        String slot = PaImportQuestionBuilder.slotRater(post, item);
+        Map<String, String> resolved = new LinkedHashMap<>();
+        Map<String, String> problems = importService.applyAnswers(draft, resolved,
+                Map.of(slot, "随便吧"), new PaImportQuestionBuilder()
+                        .build(draft, PaImportQuestionBuilder.none()));
+
+        assertNotNull(problems.get(slot), "看不懂的回答要报问题");
+        assertEquals(-1, item.getRaterLeader(), "认不出就保持 -1，不能退回默认值");
+        assertFalse(resolved.containsKey(slot), "没落值就不能记成已解决");
     }
 }

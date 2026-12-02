@@ -417,7 +417,12 @@ const doRemind = async (row: PaTaskItem) => {
   }
   try {
     const r = await remindPaTask(row.taskId)
-    ElMessage.success(r.message)
+    // 有人被跳过的说明由后端拼进 message（含姓名与原因），此时用 warning 而不是 success
+    if (r.pushedCount < r.pendingRaterCount) {
+      ElMessage.warning(r.message)
+    } else {
+      ElMessage.success(r.message)
+    }
     load()
   } catch {
     // 错误提示由请求拦截器统一处理
@@ -516,11 +521,14 @@ const submitVoid = async () => {
     if (r.voidedRatingCount > 0) cleared.push(`评级 ${r.voidedRatingCount} 条`)
     if (r.voidedCommentCount > 0) cleared.push(`评语 ${r.voidedCommentCount} 条`)
     const clearedText = cleared.length > 0 ? `，并清除${cleared.join('、')}` : ''
-    if (r.noticeWritten) {
-      ElMessage.success(`已撤回${clearedText}，${r.notifiedRaterCount} 位评价人已收到通知`)
-    } else {
+    if (!r.noticeWritten) {
       // 通知失败必须让操作人知道，不能静默
       ElMessage.warning(r.noticeError || '撤回成功，但通知发送失败，请在详情页补发')
+    } else if (r.noticeError) {
+      // 有通知发全了、也有人因为算不出所属维度被跳过：不能说「都已收到」
+      ElMessage.warning(`已撤回${clearedText}，${r.notifiedRaterCount} 位已收到通知。${r.noticeError}`)
+    } else {
+      ElMessage.success(`已撤回${clearedText}，${r.notifiedRaterCount} 位评价人已收到通知`)
     }
     load()
   } catch {

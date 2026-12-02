@@ -4,6 +4,10 @@ import com.company.ability.dto.DimensionIntegrationSaveDTO;
 import com.company.ability.dto.Result;
 import com.company.ability.dto.SecretRevealDTO;
 import com.company.ability.exception.BusinessException;
+import com.company.ability.push.PushChannel;
+import com.company.ability.push.PushChannelRegistry;
+import com.company.ability.push.PushField;
+import com.company.ability.push.PushShape;
 import com.company.ability.security.LoginUser;
 import com.company.ability.security.SecretCipher;
 import com.company.ability.security.UserContext;
@@ -37,8 +41,13 @@ import java.util.Set;
  * 维度集成配置：每个维度接哪套单点登录、消息往哪个渠道推。
  *
  * <p><b>为什么独立一个控制器而不是塞进 {@code AssessDimensionController}</b>：
- * 权限级别不同。维度本身的增删改是「管理员」，而这里存着各系统的 client_secret，
- * 一旦泄露等于对方系统的账号被人拿走 —— 只有超级管理员能看能改。</p>
+ * 权限级别不同。这里存着各系统的 client_secret，一旦泄露等于对方系统的账号被人拿走，
+ * 所以密钥明文的读取与任何写操作都只有超级管理员能做。</p>
+ *
+ * <p><b>2026-11-27 起配置页是只读的</b>：读接口放宽到「管理员」—— 排查登录/推送问题时，
+ * 系统管理员需要能看到这个维度接了哪套系统、地址是什么；但页面不再提供保存入口，
+ * 配置变更走改代码/改库发版，写接口因此仍然只有超级管理员可调（不跟着放宽，
+ * 前端藏了按钮不等于接口可以裸奔）。</p>
  *
  * <p><b>密钥不回显</b>：读接口把已配置的密钥替换成占位符，保存时前端把占位符原样传回
  * 表示「不修改」。三种语义（占位符/空串/新值）在 {@link DimensionIntegrationSaveDTO} 里有说明。</p>
@@ -49,7 +58,7 @@ import java.util.Set;
  * 详见 {@link #validateByProviderShape}。</p>
  */
 @Slf4j
-@Tag(name = "维度集成配置", description = "单点登录与消息推送的逐维度配置（仅超管）")
+@Tag(name = "维度集成配置", description = "单点登录与消息推送的逐维度配置（读：管理员；写：仅超管）")
 @RestController
 @RequestMapping("/api/v1/assess-dimensions")
 @RequiredArgsConstructor
@@ -57,14 +66,18 @@ public class DimensionIntegrationController {
 
     private final DimensionIntegrationService integrationService;
     private final IdentityProviderRegistry providerRegistry;
+    private final PushChannelRegistry channelRegistry;
     private final AdminService adminService;
     private final SecretCipher secretCipher;
     private final JdbcTemplate jdbc;
 
-    @Operation(summary = "读取某维度的集成配置（仅超管，密钥以占位符返回）")
+    @Operation(summary = "读取某维度的集成配置（管理员可读，密钥以占位符返回）")
     @GetMapping("/{id}/integration")
     public Result<DimensionIntegrationVO> get(@PathVariable Long id) {
-        adminService.requireSuperAdmin();
+        // 2026-11-27 放宽到管理员：配置页改成只读后，系统管理员要能打开来看
+        // 「这个维度接的是哪套系统、地址对不对」来排查登录问题。
+        // 密钥仍然只回占位符，明文要另走 reveal（那条仍限超管）。
+        adminService.requireAdmin();
         String dimensionName = dimensionNameOf(id);
         IntegrationRow row = integrationService.find(id);
         if (row == null) {
@@ -92,35 +105,54 @@ public class DimensionIntegrationController {
             if (shapeType != null) {
                 applyProviderShape(blank, shapeType);
             }
-            // 推送渠道是维度级开关，与登录无关，仍给一个可用值
-            blank.setPushChannel("weaver");
+            // 推送：渠道与形态都取第一个已实现的渠道 —— 页面需要它来渲染推送块。
+            // 不预填目标名：目标由部署决定，让人自己选一次，别给他一个「看起来配好了」的下拉值。
+            PushChannel defaultChannel = firstChannel();
+            if (defaultChannel != null) {
+                blank.setPushChannel(defaultChannel.channelType());
+                blank.setPushShape(defaultChannel.shape());
+            }
             return Result.success(blank);
         }
         return Result.success(toVO(row, dimensionName));
     }
 
-    @Operation(summary = "可用选项（协议类型 / 匹配字段 / 推送渠道）")
+    @Operation(summary = "可用选项（协议类型 / 推送渠道及其形态，管理员可读）")
     @GetMapping("/integration-options")
     public Result<Map<String, Object>> options() {
-        adminService.requireSuperAdmin();
+        // 与读配置同一个门：页面要靠它渲染表单结构，管理员打不开这份选项就看不到字段
+        adminService.requireAdmin();
         // 每个协议各自的形态一次全给：用户在下拉框里换协议时页面要立刻变样，
         // 而重新读维度配置拿到的是「库里存的」协议，不是刚选的那个。
         Map<String, ProviderOption> providers = new java.util.LinkedHashMap<>();
         for (String type : providerRegistry.supportedTypes()) {
             providers.put(type, ProviderOption.of(providerRegistry.get(type)));
         }
-        return Result.success(Map.of(
-                "providerTypes", providerRegistry.supportedTypes(),
-                "providerOptions", providers,
-                "matchFields", List.of("loginid", "workcode"),
-                "pushChannels", List.of("weaver", "wecom", "dingtalk", "email", "sms"),
-                // 密钥功能是否可用：没配主密钥时保存密钥会失败，页面据此提前提示
-                "secretCipherReady", secretCipher.isConfigured()));
+        // 推送同理：每个渠道的形态一次全给。2026-11-27 起下拉里只列<b>已实现</b>的渠道 ——
+        // 老页面列了五个，其中四个没有任何消费端，选了下场是「配置看着好好的，消息永远不发」。
+        Map<String, PushShape> pushShapes = new java.util.LinkedHashMap<>();
+        for (Map.Entry<String, PushChannel> e : channelRegistry.all().entrySet()) {
+            pushShapes.put(e.getKey(), e.getValue().shape());
+        }
+        Map<String, Object> body = new java.util.LinkedHashMap<>();
+        body.put("providerTypes", providerRegistry.supportedTypes());
+        body.put("providerOptions", providers);
+        // 2026-11-26 删掉了 matchFields（loginid / workcode 二选一）：
+        // 认人一律按工号，没有可选项，页面也就没有这个单选组。
+        body.put("pushChannels", channelRegistry.supportedTypes());
+        body.put("pushShapes", pushShapes);
+        // 密钥功能是否可用：没配主密钥时保存密钥会失败，页面据此提前提示
+        body.put("secretCipherReady", secretCipher.isConfigured());
+        return Result.success(body);
     }
 
-    @Operation(summary = "保存某维度的集成配置（仅超管）")
+    @Operation(summary = "保存某维度的集成配置（仅超管；页面上已不提供入口）")
     @PutMapping("/{id}/integration")
     public Result<Void> save(@PathVariable Long id, @Valid @RequestBody DimensionIntegrationSaveDTO dto) {
+        // 2026-11-27：页面上已经没有保存按钮了（配置页只读，变更走改代码/改库）。
+        // 这个接口没有跟着删，也没有放宽到管理员 —— 留着是为了应急时超管能直接调，
+        // 而前端藏按钮不等于接口可以裸奔：放宽到管理员等于把「谁能改生产登录配置」
+        // 悄悄扩大了一圈，而这件事本来就该由发版来管。
         adminService.requireSuperAdmin();
         if (!id.equals(dto.getDimensionId())) {
             throw new BusinessException(400, "路径维度 ID 与请求体不一致");
@@ -135,9 +167,7 @@ public class DimensionIntegrationController {
         // 取「库里原始密文」而不是 find() 里那份已解密的行：
         // 用户没改密钥时要把原密文原样写回，拿明文回写等于把密钥降级成明文存库。
         String clientSecret = resolveSecret(dto.getSsoClientSecret(),
-                integrationService.rawSecret(id, "sso_client_secret"), "client_secret");
-        String pushSecret = resolveSecret(dto.getPushSecret(),
-                integrationService.rawSecret(id, "push_secret"), "push_secret");
+                integrationService.rawClientSecret(id), "client_secret");
         // 密钥填了就代表这个维度的单点登录是可用的 —— 校验也只在「填了密钥」时做：
         // 清空密钥＝这个维度不提供单点登录，这时允许地址留空（否则一个配了一半的维度
         // 会既关不掉、也清不干净）
@@ -166,6 +196,17 @@ public class DimensionIntegrationController {
         String profileUrl = profileFieldUsed
                 ? trimOrNull(dto.getSsoProfileUrl())
                 : (existingRow == null ? null : existingRow.ssoProfileUrl());
+        // 用户标识字段同理，但判据换成「本协议有没有把身份字段固定下来」：
+        // 泛微固定 attributes.workcode（见 WeaverProvider.WORKCODE_PATH），页面上没有这个框，
+        // 这里就必须把库里的值写回去 —— 存量行里可能还是 id，那是改造前的登录名口径。
+        // 若原样写回 id，虽然 WeaverProvider 已经不读它，但下次有人翻库会以为配置仍生效。
+        // 所以：固定字段的协议直接写协议值；不固定的协议才采纳页面值。
+        String fixedIdentityField = providerRegistry.get(dto.getSsoProviderType().trim())
+                .fixedIdentityField();
+        String userinfoField = fixedIdentityField != null
+                ? fixedIdentityField
+                : trimOrNull(dto.getSsoUserinfoField());
+        String pushChannel = validatePushTarget(dto);
         integrationService.save(new IntegrationRow(
                 id,
                 // sso_enabled 列留着（老链接、老数据还在读它），但页面已经没有这个开关：
@@ -182,19 +223,61 @@ public class DimensionIntegrationController {
                 trimOrNull(dto.getSsoAuthorizeUrl()),
                 trimOrNull(dto.getSsoTokenUrl()),
                 profileUrl,
-                trimOrNull(dto.getSsoUserinfoField()),
+                userinfoField,
                 trimOrNull(dto.getSsoCallbackParam()),
                 trimOrNull(dto.getSsoTokenMethod()),
                 trimOrNull(dto.getSsoProfileMethod()),
                 trimOrNull(dto.getSsoAccessTokenField()),
-                dto.getSsoMatchField().trim(),
                 redirectPath,
                 Boolean.TRUE.equals(dto.getPushEnabled()),
-                dto.getPushChannel().trim(),
-                dto.getPushAgentId(),
-                pushSecret,
+                pushChannel,
+                trimOrNull(dto.getPushTarget()),
                 dto.getPushExtraJson()));
         return Result.success("保存成功", null);
+    }
+
+    /**
+     * 推送渠道/目标的保存校验。
+     *
+     * <p>两条都必须挡：<b>渠道没有实现</b>和<b>目标名不在部署里</b>。
+     * 两者存进库都不会报错，表现都是「配置页看着配好了，消息一条不发」——
+     * 而排查时最先怀疑的是业务代码，实际原因却在这里，所以宁可在保存这一刻挡住。</p>
+     *
+     * <p>目标名可以为空（＝用该渠道默认目标），但填了就必须是部署里已就绪的那个。</p>
+     *
+     * @return 规范化后的渠道名
+     */
+    private String validatePushTarget(DimensionIntegrationSaveDTO dto) {
+        String type = dto.getPushChannel().trim();
+        PushChannel channel = channelRegistry.find(type);
+        if (channel == null) {
+            throw new BusinessException(400, "推送渠道 [" + type + "] 没有实现，可选："
+                    + channelRegistry.supportedTypes()
+                    + "。选一个没有消费端的渠道，消息永远不会被发出去。");
+        }
+        PushShape shape = channel.shape();
+        String targetName = trimOrNull(dto.getPushTarget());
+        if (targetName != null && !shape.targets().contains(targetName)) {
+            throw new BusinessException(400, "推送目标 [" + targetName + "] 不在本服务器的可用列表里（"
+                    + (shape.targets().isEmpty() ? "一个都没配" : String.join("、", shape.targets()))
+                    + "）。连接信息属于部署配置，页面上只能选，不能填。");
+        }
+        // 渠道明确配了目标下拉的，就必须选一个：留空回落到默认目标这种「隐式行为」在
+        // 两套泛微并存时最危险 —— 不选的人会以为消息发到新泛微，实际发到了老泛微
+        PushField targetField = shape.field("pushTarget");
+        if (targetField != null && targetField.required() && targetName == null) {
+            throw new BusinessException(400, "请选择「" + targetField.label() + "」。"
+                    + "两套泛微的人员 id 不通用，选错会把消息发给另一个人。");
+        }
+        return type;
+    }
+
+    /** 第一个已实现的渠道，用于给「还没配置」的空壳挑一个可渲染的形态 */
+    private PushChannel firstChannel() {
+        for (PushChannel c : channelRegistry.all().values()) {
+            return c;
+        }
+        return null;
     }
 
     /**
@@ -207,12 +290,12 @@ public class DimensionIntegrationController {
      * <p>每次调用都记一条日志（谁、哪个维度、哪个字段），<b>不记值</b>。
      * 密钥被谁看过这件事本身是可审计信息，但密钥内容进日志等于把它又泄露一遍。</p>
      */
-    @Operation(summary = "查看已保存的密钥明文（仅超管，每次调用留痕）")
+    @Operation(summary = "查看已保存的 client_secret 明文（仅超管，每次调用留痕）")
     @PostMapping("/{id}/integration/secret")
     public Result<String> reveal(@PathVariable Long id, @Valid @RequestBody SecretRevealDTO dto) {
         adminService.requireSuperAdmin();
         String field = dto.getField();
-        String value = integrationService.revealSecret(id, field);
+        String value = integrationService.revealClientSecret(id);
         LoginUser user = UserContext.currentOrNull();
         log.warn("查看集成密钥 dimension={} field={} operator={} resourceId={}",
                 id, field,
@@ -299,7 +382,10 @@ public class DimensionIntegrationController {
         if (trimOrNull(dto.getSsoCallbackParam()) == null) {
             missing.add("回调票据参数名");
         }
-        if (trimOrNull(dto.getSsoUserinfoField()) == null) {
+        // 用户标识字段只在协议没把它固定下来时才必填：泛微固定 attributes.workcode，
+        // 页面上没有这个框，要求填写等于让正确配置存不进去。
+        if (provider.fixedIdentityField() == null
+                && trimOrNull(dto.getSsoUserinfoField()) == null) {
             missing.add("用户标识字段");
         }
         if (trimOrNull(dto.getSsoTokenMethod()) == null) {
@@ -358,13 +444,12 @@ public class DimensionIntegrationController {
         vo.setSsoTokenMethod(row.ssoTokenMethod());
         vo.setSsoProfileMethod(row.ssoProfileMethod());
         vo.setSsoAccessTokenField(row.ssoAccessTokenField());
-        vo.setSsoMatchField(row.ssoMatchField());
         vo.setSsoRedirectPath(row.ssoRedirectPath());
         vo.setPushEnabled(row.pushEnabled());
         vo.setPushChannel(row.pushChannel());
-        vo.setPushAgentId(row.pushAgentId());
-        vo.setPushSecret(maskIfPresent(row.pushSecretOrNull()));
+        vo.setPushTarget(row.pushTarget());
         vo.setPushExtraJson(row.pushExtraJson());
+        applyPushShape(vo, row.pushChannel());
         applyProviderShape(vo, row.ssoProviderType());
         expandUrls(vo);
         return vo;
@@ -418,6 +503,19 @@ public class DimensionIntegrationController {
 
     private static String maskIfPresent(String secret) {
         return secret == null || secret.isBlank() ? null : DimensionIntegrationVO.SECRET_MASK;
+    }
+
+    /**
+     * 把「本渠道在页面上长什么样」装进 VO。
+     *
+     * <p>渠道没实现时留 null —— 页面据此明确显示「这个渠道没有实现」，
+     * 而不是渲染一份能保存的假表单。老维度配过 dingtalk 之类就会走到这条路径。</p>
+     */
+    private void applyPushShape(DimensionIntegrationVO vo, String channelType) {
+        PushChannel channel = channelRegistry.find(channelType);
+        if (channel != null) {
+            vo.setPushShape(channel.shape());
+        }
     }
 
     private String dimensionNameOf(Long dimensionId) {

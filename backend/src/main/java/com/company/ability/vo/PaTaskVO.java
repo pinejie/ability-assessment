@@ -31,6 +31,23 @@ public class PaTaskVO {
         /** 邀请消息写入条数（0 表示未写入或全部失败） */
         private Integer noticeCount;
         private String noticeError;
+        /**
+         * 没收到消息的评价人及原因（2026-12-02）。
+         *
+         * <p>推送改成按收件人所属维度分流后，「算不出维度」的人不推（B 方案）。
+         * 只给一句 {@link #noticeError} 的话，页面无法在链接表格里标出是哪一行 ——
+         * 而人恰恰是照着表格逐行复制链接去手工转达的。</p>
+         */
+        private List<SkippedNotice> skipped;
+    }
+
+    /** 一条「没发出去」的记录 */
+    @Data
+    public static class SkippedNotice {
+        private Long receiverId;
+        private String name;
+        /** 直接展示给操作人看的原因 */
+        private String reason;
     }
 
     /** 单个评价人的链接与身份 */

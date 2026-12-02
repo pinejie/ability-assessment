@@ -3,6 +3,7 @@ package com.company.ability.service;
 import com.company.ability.dto.PaExcelRaw;
 import com.company.ability.dto.PaImportColumnMap;
 import com.company.ability.dto.PaImportDraft;
+import com.company.ability.dto.PaImportQuestion;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -228,14 +229,14 @@ class PaImportColumnAssemblerTest {
     }
 
     @Test
-    @DisplayName("评价主体认不出来时记对账、不猜默认值")
+    @DisplayName("评价主体彻底读不出时记对账、不猜默认值")
     void unknownRaterIsNotGuessed() {
         PaExcelRaw.Sheet sheet = standardSheet();
-        // 加一列 K 当评价主体，取值是一句看不懂的话
+        // 加一列 K 当评价主体，取值是一片占位符（不含任何评价方信息）
         sheet.setLastColumn("K");
         sheet.getRows().get(2).put("K", "评价主体");
         for (int r = 3; r <= 4; r++) {
-            sheet.getRows().get(r).put("K", "按公司惯例");
+            sheet.getRows().get(r).put("K", "——");
         }
         PaImportColumnMap.SheetMap sm = standardMap(sheet.getName());
         sm.getColumns().setRater("K");
@@ -245,9 +246,41 @@ class PaImportColumnAssemblerTest {
 
         assertEquals(-1, item.getRaterLeader(), "认不出来就标 -1，不能默认成上级");
         assertEquals(-1, item.getRater360());
-        assertEquals("按公司惯例", item.getRaterText(),
+        assertEquals("——", item.getRaterText(),
                 "认不出来也要把原文留着，否则用户看不出到底是哪句话没认出来");
-        assertFalse(draft.getReconciles().isEmpty(), "认不出来的评价主体要留一条对账，让用户看到");
+        // 提示只能由「能力主体」那条阻断问题给，不能再记一条对账：
+        // 对账槽位（reconcile.*）没有回答分支，记了会一直阻断、用户答完也到不了 READY。
+        assertTrue(draft.getReconciles().stream().noneMatch(r -> "rater".equals(r.getField())),
+                "评价主体认不出不该记对账（对账槽位答不掉）：" + draft.getReconciles());
+        PaImportQuestion q = new PaImportQuestionBuilder()
+                .build(draft, PaImportQuestionBuilder.none())
+                .stream().filter(x -> x.getSlot() != null && x.getSlot().endsWith(".rater"))
+                .findFirst().orElse(null);
+        assertNotNull(q, "要有一条阻断问题把「这一项由谁来评」问出来");
+        assertTrue(q.isBlocking(), "评价主体是写库的必填项，必须阻断");
+    }
+
+    @Test
+    @DisplayName("「直接上级+同级」不能被压成只有上级（2026-12-01 报的 bug）")
+    void combinedRaterKeepsSecondEvaluator() {
+        PaExcelRaw.Sheet sheet = standardSheet();
+        sheet.setLastColumn("K");
+        sheet.getRows().get(2).put("K", "评价主体");
+        sheet.getRows().get(3).put("K", "直接上级+同级");
+        sheet.getRows().get(4).put("K", "直接上级+绩效数据");
+        PaImportColumnMap.SheetMap sm = standardMap(sheet.getName());
+        sm.getColumns().setRater("K");
+
+        PaImportDraft draft = assembler.assembleColumns(rawOf(sheet), mapOf(sm));
+        List<PaImportDraft.ItemDraft> items = draft.getPosts().get(0).getItems();
+
+        // 旧实现认出了「上级」就收工，后半截静默丢弃 —— 这一项从此没人评
+        assertEquals(1, items.get(0).getRaterLeader());
+        assertEquals(1, items.get(0).getRater360(), "「同级」是第二个评价方，必须算 360");
+        assertEquals(1, items.get(1).getRaterLeader());
+        assertEquals(1, items.get(1).getRater360(), "「绩效数据」同样不能丢");
+        assertTrue(draft.getReconciles().isEmpty(),
+                "新口径能干净解析的值不该再刷对账噪音：" + draft.getReconciles());
     }
 
     @Test

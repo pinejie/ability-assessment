@@ -1,8 +1,5 @@
 package com.company.ability.service;
 
-import com.company.ability.context.DimensionContext;
-import lombok.RequiredArgsConstructor;
-import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
 import java.util.Map;
@@ -16,18 +13,20 @@ import java.util.Set;
  * （登录时查人）、OA 侧 {@code PushMsgJob}（发送前查接收人）。三处一旦不一致，
  * 就会出现「发起时说能登、实际登不进」或「消息发了但没人能看到」这类静默事故。</p>
  *
- * <p><b>接入多系统后判据必须参数化</b>：泛微维度的人靠 {@code loginid} 登录，
- * 其它系统的人靠 {@code workcode}（工号）登录。同一个人可能在这套系统有账号、
- * 在那套没有，所以「有没有身份」要按<b>该维度配置的匹配字段</b>来看，
- * 不能一概而论。</p>
+ * <p><b>判据只有一条：在岗，且有工号。</b>（2026-11-26 定稿）</p>
  *
- * <p><b>本步保持行为不变</b>：种子数据里所有维度都配 {@code loginid}，
- * 所以 1531 个没有泛微账号的人照旧被拒 —— 他们要到第二步把某个维度改成
- * {@code workcode} 之后才放开。这样改造与放开是两件独立的事，出问题好定位。</p>
+ * <p>原来这里按维度的 {@code sso_match_field} 在 loginid / workcode 之间切 ——
+ * 泛微维度看登录名、其它系统看工号。那样做的后果是「能不能登录」取决于
+ * 那一段时间配置页上选了什么，而实测 164 人的登录名与工号不同，选错一栏
+ * 就是一批人静默登不进来。现在全系统只有工号一个口径：工号是人事数据里
+ * 覆盖最全的标识（老库在岗 2309 人 100% 有工号，登录名只有 773 人有），
+ * 所以「有工号」既是最宽松的、也是唯一不会配错的门槛。</p>
+ *
+ * <p><b>为什么这个类不再依赖任何 Service</b>：判据里已经没有「按维度查配置」这回事，
+ * 原先注入的 {@code DimensionIntegrationService} 随之去掉 —— 一个纯函数不给测试留
+ * 打桩的余地，反而更容易验证。</p>
  */
-@Slf4j
 @Component
-@RequiredArgsConstructor
 public class PersonStatusPolicy {
 
     /**
@@ -42,43 +41,27 @@ public class PersonStatusPolicy {
     /** 与上面的集合同源的 SQL 片段，供原生查询直接拼 */
     public static final String ACTIVE_STATUSES_SQL = "0,1,2,3";
 
-    /** 配置缺省时的匹配字段：泛微返回登录名，这是历史行为 */
-    public static final String DEFAULT_MATCH_FIELD = "loginid";
+    /** 认人的那一列。全系统唯一，不再是配置项 */
+    public static final String IDENTITY_FIELD = "workcode";
 
-    private final DimensionIntegrationService integrationService;
-
-    /** 当前维度配置的匹配字段；未配置时按泛微口径（loginid） */
-    public String matchField() {
-        return matchFieldOf(DimensionContext.getOrDefault());
-    }
-
-    /** 指定维度的匹配字段；未配置时按泛微口径 */
-    public String matchFieldOf(Long dimensionId) {
-        String field = integrationService.matchFieldOf(dimensionId);
-        return field == null || field.isBlank() ? DEFAULT_MATCH_FIELD : field;
-    }
+    /** 这个人在提示语里的中文说法（含前面的空格，供直接拼接） */
+    public static final String IDENTITY_LABEL = " 工号";
 
     /**
-     * 这个人有没有可用于登录的身份值。
+     * 这个人有没有可用于登录的身份值（＝有没有工号）。
      *
-     * @param row        人员行（必须包含 matchField 对应的列）
-     * @param matchField {@code loginid} 或 {@code workcode}
+     * @param row 人员行，必须包含 {@code workcode} 列
      */
-    public boolean hasIdentity(Map<String, Object> row, String matchField) {
+    public boolean hasIdentity(Map<String, Object> row) {
         if (row == null) {
             return false;
         }
-        Object value = row.get(matchField);
+        Object value = row.get(IDENTITY_FIELD);
         return value != null && !String.valueOf(value).trim().isEmpty();
     }
 
     /** 是否在岗 */
     public boolean isActive(Object status) {
         return status instanceof Number n && ACTIVE_STATUSES.contains(n.intValue());
-    }
-
-    /** 该匹配字段在提示语里的中文说法（含前面的空格，供直接拼接） */
-    public static String fieldLabel(String matchField) {
-        return "workcode".equals(matchField) ? " 工号" : " OA 登录名";
     }
 }

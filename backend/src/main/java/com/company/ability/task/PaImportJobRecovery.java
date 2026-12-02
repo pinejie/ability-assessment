@@ -1,6 +1,7 @@
 package com.company.ability.task;
 
 import com.company.ability.entity.PaImportSession;
+import com.company.ability.service.PaImportCancels;
 import com.company.ability.service.PaImportService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
@@ -30,9 +31,14 @@ import java.util.List;
 public class PaImportJobRecovery {
 
     private final PaImportService importService;
+    private final PaImportCancels cancels;
 
-    public PaImportJobRecovery(PaImportService importService) {
+    /** 取消标记的存活上限：超过这个时长还没人消费的标记直接丢掉 */
+    private static final long CANCEL_FLAG_TTL_MS = 30 * 60 * 1000L;
+
+    public PaImportJobRecovery(PaImportService importService, PaImportCancels cancels) {
         this.importService = importService;
+        this.cancels = cancels;
     }
 
     /** 启动兜底：把上次进程留下的「忙」状态一次性清掉 */
@@ -59,6 +65,12 @@ public class PaImportJobRecovery {
             int cleaned = importService.cleanExpired();
             if (cleaned > 0) {
                 log.info("导入会话过期清理：{} 个", cleaned);
+            }
+            // 顺带清取消标记：正常路径由异步任务自己撤，残留只出现在
+            // 「任务早跑完、用户才点取消」这种没人消费的时序上
+            int purged = cancels.purge(CANCEL_FLAG_TTL_MS);
+            if (purged > 0) {
+                log.info("导入取消标记清理：{} 个", purged);
             }
         } catch (Exception e) {
             log.error("导入会话过期清理失败", e);

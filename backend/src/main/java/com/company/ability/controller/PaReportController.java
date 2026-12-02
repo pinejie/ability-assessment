@@ -3,6 +3,8 @@ package com.company.ability.controller;
 import com.company.ability.dto.PageResult;
 import com.company.ability.dto.Result;
 import com.company.ability.service.PaReportService;
+import com.company.ability.service.PaReportStatsService;
+import com.company.ability.vo.PaReportStatsVO;
 import com.company.ability.vo.PaReportVO;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -30,6 +32,7 @@ import java.util.List;
 public class PaReportController {
 
     private final PaReportService reportService;
+    private final PaReportStatsService reportStatsService;
 
     @Operation(summary = "个人测评报告列表（分页）")
     @GetMapping
@@ -126,5 +129,24 @@ public class PaReportController {
     @GetMapping("/sub-reports/{sheetId}")
     public Result<PaReportVO.Detail> subordinateDetail(@PathVariable Long sheetId) {
         return Result.success(reportService.subordinateDetail(sheetId));
+    }
+
+    // ==================== 测评报表（2026-12-02） ====================
+
+    /**
+     * 报表页：维度 × 当前激活年度下的等级分布。
+     *
+     * <p>为什么不复用上面的 {@code page} 再在前端聚合：那个接口按维度 + 年度 + 各种筛选分页，
+     * 前端要拿到全量数据得先翻完所有页；且「只算已封存」与它的口径不同
+     * （管理端报告页要看未封存的草稿）。口径写在 {@code PaReportStatsService} 里。</p>
+     *
+     * <p>不含年度参数是有意的：年度固定取该维度当前激活的那一个，
+     * 报表读的是「现在这一年的结论」，不是年度分析。</p>
+     */
+    @Operation(summary = "测评报表：等级人数 / 部门 × 等级人数（仅当前激活年度的已封存报告）")
+    @GetMapping("/stats")
+    public Result<PaReportStatsVO> stats(
+            @RequestParam(required = false, defaultValue = "band") String mode) {
+        return Result.success(reportStatsService.stats(mode));
     }
 }

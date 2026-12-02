@@ -24,13 +24,14 @@ import java.util.Set;
  *
  * 判据必须与 {@code SsoLoginServiceImpl.loadActiveResource} 对齐：
  * <pre>
- *   SELECT ... FROM HrmResource WHERE &lt;match_field&gt; = ? AND status IN (0,1,2,3)
+ *   SELECT ... FROM HrmResource WHERE workcode = ? AND status IN (0,1,2,3)
  * </pre>
- * 也就是说，一个「可评价的人」= <b>在岗（status 0/1/2/3）且该维度的匹配字段非空</b>。
+ * 也就是说，一个「可评价的人」= <b>在岗（status 0/1/2/3）且有工号</b>。
  *
- * <p><b>2026-11-24 起匹配字段取自维度配置</b>（{@link PersonStatusPolicy}）：
- * 泛微维度是 {@code loginid}，其它系统是 {@code workcode}。种子数据当前全配
- * {@code loginid}，所以行为与改造前一致；某维度改成工号后，那个人群自动放开。</p>
+ * <p><b>2026-11-26 起匹配字段固定为工号</b>（{@link PersonStatusPolicy}）：
+ * 原来按维度配置在 loginid / workcode 之间切，等于让「能不能登录」取决于
+ * 配置页上选了哪一栏；实测 164 人的登录名与工号不同，选错就是这批人静默登不进来。
+ * 现在只有工号一个口径，登录与发起校验读的是同一个常量，想不一致都难。</p>
  *
  * <p>两处历史口径都错过：</p>
  * <ul>
@@ -71,13 +72,12 @@ public class RaterEligibilityService {
         }
 
         String placeholders = String.join(",", Collections.nCopies(ids.size(), "?"));
-        // 判据来自当前维度的集成配置：泛微维度比 loginid，其它系统比 workcode。
-        // 两列都查回来，判定时按配置挑一列看，省得为不同维度写两套 SQL。
+        // 判据只有一条：在岗且有工号。两列都查回来，
+        // 工号用于判定，登录名只用于在提示语里能报出具体是谁。
         List<Map<String, Object>> rows = jdbc.queryForList(
                 "SELECT id, lastname, status, loginid, workcode FROM HrmResource WHERE id IN ("
                         + placeholders + ")",
                 ids.toArray());
-        String matchField = personStatusPolicy.matchField();
 
         Map<Long, Map<String, Object>> byId = new LinkedHashMap<>();
         for (Map<String, Object> row : rows) {
@@ -88,7 +88,7 @@ public class RaterEligibilityService {
         for (Long id : ids) {
             Map<String, Object> row = byId.get(id);
             String role = roleLabels == null ? null : roleLabels.get(id);
-            result.add(judge(id, row, role, matchField));
+            result.add(judge(id, row, role));
         }
         return result;
     }
@@ -106,12 +106,10 @@ public class RaterEligibilityService {
     }
 
     /**
-     * 单人判定。判据只有一条：status 属于在岗四态之一 且 该维度的匹配字段非空。
+     * 单人判定。判据只有一条：status 属于在岗四态之一 且 有工号。
      * 其余分支都是为了给出**可操作的**原因，而不是笼统的「不可用」。
-     *
-     * @param matchField 本维度用哪个字段认人（{@code loginid} 或 {@code workcode}）
      */
-    private Verdict judge(long id, Map<String, Object> row, String role, String matchField) {
+    private Verdict judge(long id, Map<String, Object> row, String role) {
         if (row == null) {
             return new Verdict(id, null, role, false, Reason.NOT_FOUND,
                     "人员不存在（HrmResource 无此 ID）");
@@ -120,10 +118,9 @@ public class RaterEligibilityService {
         int status = (int) num(row.get("status"));
 
         if (ACTIVE_STATUSES.contains(status)) {
-            if (!personStatusPolicy.hasIdentity(row, matchField)) {
-                // 提示语要说清缺的是哪一列：泛微维度缺登录名、工号维度缺工号，处理方式不同
+            if (!personStatusPolicy.hasIdentity(row)) {
                 return new Verdict(id, name, role, false, Reason.NO_LOGINID,
-                        "在岗但没有" + PersonStatusPolicy.fieldLabel(matchField)
+                        "在岗但没有" + PersonStatusPolicy.IDENTITY_LABEL
                                 + "，无法登录系统，请先在泛微中补齐");
             }
             return new Verdict(id, name, role, true, Reason.OK, null);
@@ -178,6 +175,10 @@ public class RaterEligibilityService {
     public enum Reason {
         OK,
         NOT_FOUND,
+        /**
+         * 在岗但没有工号。码名沿用旧称（前端按这个码渲染图标与提示），
+         * 2026-11-26 起固定判工号，不再判登录名。
+         */
         NO_LOGINID,
         /** @deprecated 试用期已放行，不再产生该码 */
         @Deprecated

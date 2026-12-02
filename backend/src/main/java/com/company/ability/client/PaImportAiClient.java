@@ -2,6 +2,8 @@ package com.company.ability.client;
 
 import com.company.ability.config.PaImportAiProperties;
 import com.company.ability.exception.BusinessException;
+import com.company.ability.exception.PaImportCancelledException;
+import com.company.ability.service.PaImportCancels;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
@@ -44,10 +46,12 @@ public class PaImportAiClient {
     private final PaImportAiProperties props;
     private final ObjectMapper json;
     private final RestTemplate http;
+    private final PaImportCancels cancels;
 
-    public PaImportAiClient(PaImportAiProperties props, ObjectMapper json) {
+    public PaImportAiClient(PaImportAiProperties props, ObjectMapper json, PaImportCancels cancels) {
         this.props = props;
         this.json = json;
+        this.cancels = cancels;
         SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
         factory.setConnectTimeout(Duration.ofSeconds(Math.max(3, props.getConnectTimeoutSeconds())));
         factory.setReadTimeout(Duration.ofSeconds(Math.max(10, props.getTimeoutSeconds())));
@@ -83,6 +87,9 @@ public class PaImportAiClient {
         String url = stripTrailingSlash(props.getBaseUrl()) + "/v1/messages";
         BusinessException last = null;
         for (int attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+            // 每次尝试前先看有没有被取消：重试之间的退避（2s + 5s）和 120 秒读超时
+            // 是「取消点了没反应」的主要来源，这里不查，用户就得等满一轮
+            cancels.checkRunning();
             try {
                 String raw = http.postForObject(url, new HttpEntity<>(body, headers), String.class);
                 return extractText(raw);
@@ -96,6 +103,9 @@ public class PaImportAiClient {
             } catch (BusinessException e) {
                 // 输出截断/解析失败属于内容问题，重试同一请求没有意义。
                 throw e;
+            } catch (PaImportCancelledException e) {
+                // 取消不是失败：直接往外抛，不能被下面的「其它异常重试」吞掉
+                throw e;
             } catch (Exception e) {
                 last = new BusinessException("AI 网关调用失败：" + e.getMessage());
                 if (attempt == MAX_ATTEMPTS) {
@@ -103,7 +113,7 @@ public class PaImportAiClient {
                 }
                 log.warn("AI 网关调用异常（{}，第 {}/{} 次），稍后重试", e.getMessage(), attempt, MAX_ATTEMPTS);
             }
-            backoff(attempt);
+            backoff(attempt, cancels);
         }
         throw last;
     }
@@ -153,11 +163,23 @@ public class PaImportAiClient {
     }
 
     /** 2s → 5s：足够跨过网关的瞬时抖动，又不会把异步任务拖太久。 */
-    private static void backoff(int attempt) {
-        try {
-            Thread.sleep(attempt == 1 ? 2000L : 5000L);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
+    /**
+     * 重试退避。切成 500 毫秒一跳而不是整段 sleep：
+     * 用户点了取消，最多半秒就能中断，不用等满 2 秒 / 5 秒。
+     */
+    private static void backoff(int attempt, PaImportCancels cancels) {
+        long total = attempt == 1 ? 2000L : 5000L;
+        long slept = 0;
+        while (slept < total) {
+            cancels.checkRunning();
+            long step = Math.min(500L, total - slept);
+            try {
+                Thread.sleep(step);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+            slept += step;
         }
     }
 

@@ -9,6 +9,7 @@ import java.util.Map;
 import com.cloudstore.dev.api.bean.MessageBean;
 import com.cloudstore.dev.api.bean.MessageType;
 import com.cloudstore.dev.api.util.Util_Message;
+import com.engine.rj.common.util.CleanTablesCacheUtils;
 
 import weaver.conn.RecordSet;
 import weaver.interfaces.schedule.BaseCronJob;
@@ -20,50 +21,63 @@ import weaver.integration.logging.LoggerFactory;
  *
  * <p>轮询 {@code uf_push_msg}，把未发送的消息推到泛微消息中心（PC + 移动端）。
  * <b>本类不含任何业务语义</b> —— 它不知道什么是测评、合同、报销。任何系统想发提醒，
- * 往那张表插一行即可。这一点是 2026-11-13 重构的结论：初版把「任务是否已撤回 /
- * 评价人是否已提交」写进了任务里，那 100 行换一个业务就全部作废。</p>
+ * 往那张表插一行即可。</p>
  *
- * <p><b>职责边界</b></p>
- * <ul>
- *   <li>任务负责：取未发记录 → 验证接收人还能不能收 → 发出去 → 回写状态</li>
- *   <li>入队侧负责：这条消息<b>该不该插</b>（业务状态判断都在这里）</li>
- * </ul>
- * <p>唯一的例外是接收人状态校验，它留在任务里：查 {@code HrmResource} 是 OA 通用能力，
- * 不属于任何业务 —— 人已离职、没有登录名，消息发出去也没人能看到。</p>
+ * <p><b>职责边界</b>：任务负责「取未发 → 验证接收人 → 发出去 → 回写状态」；
+ * 入队侧负责「这条消息该不该插」。唯一留在任务里的业务判断是接收人状态校验，
+ * 因为查 {@code HrmResource} 是 OA 通用能力 —— 人已离职、没有登录名，推过去也没人看得到。</p>
  *
  * <p><b>至少发送一次</b>：取 {@code status=0} → 发送 → 直接置 1，不做「认领」中间态。
- * 进程中途被杀则该行仍为 0，下轮重发。极端情况会重复一条提醒，但<b>不会丢</b>。
- * 对提醒类消息，重复的代价远小于静默丢失。</p>
+ * 进程中途被杀则该行仍为 0，下轮重发。重复的代价远小于静默丢失。</p>
  *
- * <p><b>三个必须自己补、否则消息静默丢弃或推送走偏的字段</b>（与 U8PactPushJob 同源）：</p>
- * <ul>
- *   <li>{@code enablePC} / {@code enableEM}：无默认值，两个都为 null 时 MessageTask
- *       跳过全部处理器，但 {@code sendMessage()} 仍返回 true；</li>
- *   <li>{@code messageGroupType}：取 {@code ECOLOGY_BIZ_MOBILE_CONFIG.ID}。移动端推送前
- *       {@code MsgECToEM.insureMessageType()} 会用它去查 EM 应用 agentid，为 null 时查不到，
- *       推送链路会走偏。</li>
- * </ul>
+ * <p><b>三个必须自己补、否则静默丢弃的字段</b>：{@code enablePC} / {@code enableEM}
+ * （都为 null 时 MessageTask 跳过全部处理器，但 {@code sendMessage()} 仍返回 true）、
+ * {@code messageGroupType}（移动端推送前要用它查 EM 应用 agentid）。</p>
  *
- * <p><b>不能用返回值判断发送成功。</b>{@code Util_Message.sendMessage} 在
- * {@code if (isInnerEnable())} 之外直接 {@code return true}，开关没开时消息被静默丢弃
- * 却仍返回 true。所以任务启动先自检开关，开关关闭时<b>什么都不做</b>（保持 status=0 堆积），
- * 而不是标成已发。</p>
+ * <p><b>不能用返回值判断发送成功</b>：{@code Util_Message.sendMessage} 在
+ * {@code if (isInnerEnable())} 之外直接 {@code return true}。所以任务先自检开关，
+ * 关闭时什么都不做（保持 status=0 堆积），而不是标成已发。</p>
  *
- * <p><b>调度周期不在代码里。</b>由泛微后台「定时任务」页面配置。没有待发消息时
- * 只走一次索引 seek 就返回。</p>
+ * <h3>诊断日志（2026-11-27 加）</h3>
+ *
+ * <p>新泛微出现「任务每分钟跑、0 毫秒、无报错，但队列表一次都没被读过」的现象 ——
+ * 待发消息 17 小时不动，{@code last_error} 为 NULL。靠现有日志无法判断到底哪一步断了，
+ * 因此本次加了四类探针：</p>
+ * <ol>
+ *   <li>{@code BUILD_TAG} + 类加载位置：确认服务器上跑的到底是哪一份 .class；</li>
+ *   <li>环境自检：{@code @@SERVERNAME} / {@code DB_NAME()} / 表行数，确认连的哪个库；</li>
+ *   <li>{@code step=N} 步进标记：断在哪一步一目了然；</li>
+ *   <li>捕获 {@link Throwable} 而不只是 {@link Exception} ——
+ *       {@code NoClassDefFoundError} / {@code NoSuchMethodError} 都是 Error，
+ *       原来那层 catch 接不住，只会看到「任务开始 → 任务结束」。</li>
+ * </ol>
+ *
+ * <p>关键前提：泛微的 {@code RecordSet.executeQuery()} <b>SQL 出错时返回 false，不抛异常</b>。
+ * 所以查一张不存在的表，表现就是「查不到 → 空集 → 直接 return」，全程无声。
+ * 现在每个 executeQuery 的返回值都会被记录。</p>
+ *
+ * <h3>表缓存（2026-11-27 修）</h3>
+ *
+ * <p>上面那套探针最终指向的根因是<b>泛微的表级缓存</b>：{@code uf_push_msg} 是外部系统
+ * 直接写库的，泛微的持久层感知不到变更，缓存不会被失效。于是 {@code executeQuery}
+ * 返回 true、日志打出完整 SQL、一行错误都没有，读回来的却始终是旧快照。</p>
+ *
+ * <p>所以每次读这张表之前都要先 {@link #clearTableCache()}。这不是本表的特例 ——
+ * <b>凡是读外部系统写入的表，都要先刷缓存。</b></p>
  */
 public class PushMsgJob extends BaseCronJob {
+
+    /**
+     * 构建标记。<b>每次重新打包必须改这一行</b>，否则无法确认服务器上新旧代码。
+     * 日志里搜 {@code build=} 就能知道跑的是哪一版。
+     */
+    private static final String BUILD_TAG = "2026-11-27-cachefix-1";
 
     private static final Logger log = LoggerFactory.getLogger(PushMsgJob.class);
 
     private static final String PUSH_TABLE = "uf_push_msg";
 
-    /**
-     * 本任务负责的推送渠道。
-     *
-     * <p>队列表 2026-11-24 起按 {@code channel} 分流（见 sql/67）：本任务只发泛微，
-     * 其它渠道由后端各自的发送器处理。两边各扫各的行，任一侧停机不影响另一侧。</p>
-     */
+    /** 本任务负责的推送渠道。队列表按 channel 分流，本任务只发泛微。 */
     private static final String CHANNEL_WEAVER = "weaver";
 
     /** 单次最多处理条数，避免有积压时一次捞全表 */
@@ -83,27 +97,75 @@ public class PushMsgJob extends BaseCronJob {
 
     private static final String TITLE_FALLBACK = "系统提醒";
 
+    /**
+     * 环境自检的节流时间戳。
+     *
+     * <p>不能只打一次：日志滚动得快，等你去看的时候开头早就没了。也不能每分钟打 ——
+     * 一天 1440 条会把 integration.log 刷满。折中成 10 分钟一次，一天 144 条。</p>
+     *
+     * <p>排查结束后把 {@link #DIAG_INTERVAL_MS} 调成 0 即可整体关闭这类探针。</p>
+     */
+    private static volatile long lastEnvLogAt = 0L;
+
+    /** 环境/类位置的打印间隔。排查期 10 分钟；稳定后改成 0（每次都打）。 */
+    private static final long DIAG_INTERVAL_MS = 10L * 60L * 1000L;
+
+    /**
+     * 判断本轮要不要打诊断探针，并顺带推进时间戳。
+     *
+     * <p>{@code DIAG_INTERVAL_MS <= 0} 时恒为 true，便于临时全量观察。</p>
+     */
+    private static synchronized boolean diagDue() {
+        long now = System.currentTimeMillis();
+        if (DIAG_INTERVAL_MS > 0 && lastEnvLogAt != 0L && now - lastEnvLogAt < DIAG_INTERVAL_MS) {
+            return false;
+        }
+        lastEnvLogAt = now;
+        return true;
+    }
+
     @Override
     public void execute() {
         long begin = System.currentTimeMillis();
-        log.info("[PushMsgJob] 任务开始");
+        log.info("[PushMsgJob] 任务开始 build=" + BUILD_TAG);
 
         try {
-            // 开关自检：开关没开时消息会被静默丢弃，但返回值仍是 true（见类注释）。
-            // 此时必须原样保留待发状态，什么都不做——否则消息永久丢失且无人知晓。
+            // 类和环境探针共用同一个节流窗口：一起打，方便对照
+            boolean diagDue = diagDue();
+            if (diagDue) {
+                logLoadedClass();
+                logEnvOnce();
+            }
+
+            // step 标记：排查时看最后一个 step 就知道断在哪
+            log.info("[PushMsgJob] step=1 检查消息中心开关");
             if (!Util_Message.isInnerEnable()) {
+                // 开关没开时消息会被静默丢弃，但返回值仍是 true。必须原样保留待发状态。
                 log.error("[PushMsgJob] 消息中心 InnerMessage 开关未开启，本次不发送。"
                         + "待发消息 " + countPending() + " 条保持堆积，请检查"
                         + " weaver_message_center.properties 的 InnerMessage 配置");
                 return;
             }
+            log.info("[PushMsgJob] step=2 InnerMessage=开");
             if (!Util_Message.isPublishEnable()) {
                 log.warn("[PushMsgJob] PublishMessage 开关未开启，移动端快捷推送可能收不到；"
                         + "站内消息不受影响");
             }
 
+            // 队列表由外部系统写库，泛微的缓存感知不到 —— 每轮读之前先清，否则永远读到旧快照
+            clearTableCache();
+
+            log.info("[PushMsgJob] step=3 取待发消息");
             List<PushRow> rows = fetchPending();
+            if (rows == null) {
+                // fetchPending 只在 SQL 执行出错时返回 null；空队列返回的是空 list。
+                // 这两者以前长得一样（都是「取到 0 条」），是本次排查最大的盲区。
+                log.error("[PushMsgJob] step=4 取待发消息失败（SQL 出错），本轮结束");
+                return;
+            }
+            log.info("[PushMsgJob] step=4 取到待发消息 " + rows.size() + " 条");
             if (rows.isEmpty()) {
+                log.info("[PushMsgJob] 无待发消息，本轮结束");
                 return;
             }
 
@@ -112,40 +174,158 @@ public class PushMsgJob extends BaseCronJob {
             int sent = 0;
             int failed = 0;
             for (PushRow row : rows) {
+                log.info("[PushMsgJob] step=5 处理 id=" + row.id
+                        + ", receiverId=" + row.receiverId + ", msgType=" + row.msgType);
                 String receiverProblem = checkReceiver(row.receiverId);
                 if (receiverProblem != null) {
-                    // 接收人不可用是「明确失败」：发出去也没人能看，直接标异常并写明原因，
-                    // 不像发送异常那样等下一轮重试（重试多少次结果都一样）。
+                    // 接收人不可用是「明确失败」：发出去也没人能看，重试多少次结果都一样
                     failed++;
                     log.info("[PushMsgJob] 接收人不可用，跳过 id=" + row.id
                             + ", receiverId=" + row.receiverId + ", 原因=" + receiverProblem);
                     markFailed(row.id, receiverProblem);
                     continue;
                 }
+                log.info("[PushMsgJob] step=6 接收人校验通过 id=" + row.id);
                 try {
                     MsgTypeInfo msgType = resolveMsgType(row.msgType, msgTypeCache);
                     if (msgType == null) {
                         failed++;
+                        log.error("[PushMsgJob] 消息类型未配置 id=" + row.id
+                                + ", msgType=" + row.msgType);
                         markFailed(row.id, "消息类型 " + row.msgType + " 未在泛微消息中心配置");
                         continue;
                     }
+                    log.info("[PushMsgJob] step=7 开始发送 id=" + row.id
+                            + ", groupId=" + msgType.groupId + ", agentId=" + msgType.agentId);
                     pushOne(row, msgType);
+                    log.info("[PushMsgJob] step=8 发送调用返回 id=" + row.id + "，回写状态");
                     markSent(row.id);
                     sent++;
-                } catch (Exception e) {
+                } catch (Throwable t) {
+                    // 这里必须接 Throwable：Util_Message 相关的 NoClassDefFoundError /
+                    // NoSuchMethodError 都是 Error，接不住就只剩「任务开始→任务结束」
                     failed++;
-                    String reason = e.getClass().getSimpleName() + ": " + e.getMessage();
+                    String reason = t.getClass().getName() + ": " + t.getMessage();
                     log.error("[PushMsgJob] 消息发送失败 id=" + row.id
-                            + ", receiverId=" + row.receiverId + ", 原因=" + reason, e);
+                            + ", receiverId=" + row.receiverId + ", 原因=" + reason, t);
                     markFailed(row.id, reason);
                 }
             }
             log.info("[PushMsgJob] 本次完成：成功 " + sent + " 条，失败 " + failed + " 条");
-        } catch (Exception e) {
-            // execute() 不得向外抛异常，否则泛微调度器会当成任务崩溃
-            log.error("[PushMsgJob] 任务执行失败：" + e.getMessage(), e);
+        } catch (Throwable t) {
+            // execute() 不得向外抛异常，否则泛微调度器会当成任务崩溃。
+            // 接 Throwable 而不是 Exception：NoClassDefFoundError 之类是 Error，
+            // 原来那版接不住，日志里只留「任务开始 → 任务结束」，看不出任何原因。
+            log.error("[PushMsgJob] 任务执行失败（Throwable）："
+                    + t.getClass().getName() + ": " + t.getMessage(), t);
         } finally {
-            log.info("[PushMsgJob] 任务结束，耗时 " + (System.currentTimeMillis() - begin) + " ms");
+            log.info("[PushMsgJob] 任务结束 build=" + BUILD_TAG
+                    + "，耗时 " + (System.currentTimeMillis() - begin) + " ms");
+        }
+    }
+
+    // ------------------------------------------------------------ 诊断探针
+
+    /**
+     * 打印本类实际从哪里加载。
+     *
+     * <p>这是判断「服务器上跑的是不是这份代码」的唯一可靠办法 ——
+     * 看 jar 时间戳、看源码都不算，只有 JVM 自己知道它加载了哪个文件。
+     * 如果日志里的路径不是预期的那份，后面所有结论都要推翻。</p>
+     */
+    private void logLoadedClass() {
+        try {
+            java.security.CodeSource cs = PushMsgJob.class.getProtectionDomain().getCodeSource();
+            String loc = (cs == null || cs.getLocation() == null)
+                    ? "未知（可能由独立 ClassLoader 提供）" : cs.getLocation().toString();
+            log.info("[PushMsgJob] 加载位置=" + loc);
+        } catch (Throwable t) {
+            log.warn("[PushMsgJob] 无法获取 CodeSource：" + t.getClass().getName() + ": " + t.getMessage());
+        }
+        try {
+            java.net.URL u = PushMsgJob.class.getResource("PushMsgJob.class");
+            log.info("[PushMsgJob] class资源=" + u);
+        } catch (Throwable t) {
+            log.warn("[PushMsgJob] 无法获取 class 资源路径：" + t.getClass().getName());
+        }
+        try {
+            ClassLoader cl = PushMsgJob.class.getClassLoader();
+            log.info("[PushMsgJob] classloader=" + cl);
+        } catch (Throwable t) {
+            log.warn("[PushMsgJob] 无法获取 ClassLoader：" + t.getClass().getName());
+        }
+    }
+
+    /**
+     * 环境自检：这个连接到底连到了哪个服务器、哪个库，队列表读不读得到。
+     *
+     * <p>只在每个 JVM 生命周期内打一次。每次重跑都打会把 integration.log 刷满。</p>
+     *
+     * <p>注意 {@code executeQuery} 的返回值：泛微的 {@code RecordSet} 在 SQL 出错时
+     * <b>返回 false 而不抛异常</b>，所以「查一张不存在的表」和「表存在但没有数据」
+     * 在旧代码里长得一模一样。这里把返回值单独记下来，两者就能区分开。</p>
+     */
+    private void logEnvOnce() {
+        RecordSet rs = new RecordSet();
+        boolean ok = rs.executeQuery(
+                "SELECT @@SERVERNAME AS srv, DB_NAME() AS dbname, USER_NAME() AS dbuser,"
+                        + " SUSER_SNAME() AS loginname");
+        log.info("[PushMsgJob] 环境自检 executeQuery 返回 " + ok);
+        if (!ok) {
+            log.error("[PushMsgJob] 环境自检失败：executeQuery 返回 false（SQL 执行出错，"
+                    + "泛微不会抛异常，所以旧代码看不出任何痕迹）");
+            return;
+        }
+        if (rs.next()) {
+            log.info("[PushMsgJob] 环境: 服务器=" + rs.getString("srv")
+                    + " 库=" + rs.getString("dbname")
+                    + " 库用户=" + rs.getString("dbuser")
+                    + " 登录名=" + rs.getString("loginname"));
+        } else {
+            log.error("[PushMsgJob] 环境自检异常：executeQuery 返回 true 但取不到结果行");
+        }
+
+        // 直接探一次队列表：这是本次排查的核心 —— 表在不在、读得到读不到
+        // 同样要先刷缓存，否则这里探到的行数也是缓存的旧快照，探针就失去意义了
+        clearTableCache();
+        RecordSet probe = new RecordSet();
+        boolean ok2 = probe.executeQuery(
+                "SELECT COUNT(*) AS cnt FROM " + PUSH_TABLE);
+        log.info("[PushMsgJob] 探测 " + PUSH_TABLE + " executeQuery 返回 " + ok2);
+        if (!ok2) {
+            log.error("[PushMsgJob] 探测 " + PUSH_TABLE + " 失败：executeQuery 返回 false —— "
+                    + "表不存在、或当前连接无权限。这就是消息一直堆积的直接原因。");
+            return;
+        }
+        if (probe.next()) {
+            log.info("[PushMsgJob] " + PUSH_TABLE + " 总行数=" + probe.getInt("cnt"));
+        } else {
+            log.error("[PushMsgJob] 探测 " + PUSH_TABLE + "：executeQuery 成功但无结果集");
+        }
+    }
+
+    // -------------------------------------------------------------- 缓存处理
+
+    /**
+     * 清掉泛微对队列表的表级缓存。<b>每次读取 {@code uf_push_msg} 之前都必须调一次。</b>
+     *
+     * <p>这张表由<b>外部系统（测评后端）直接写库</b>，泛微的持久层感知不到变更，
+     * 它那边的表缓存不会被失效。于是任务每分钟照常跑、{@code executeQuery} 照常返回 true，
+     * 读回来的却一直是旧结果 —— 待发消息永远取不到，还不报任何错。</p>
+     *
+     * <p><b>为什么吞 {@link Throwable} 而不是 {@link Exception}</b>：
+     * {@link CleanTablesCacheUtils} 依赖泛微自带的 {@code weaver.monitor.cache.CacheFactory}，
+     * 万一那个包不在（换版本、类被裁剪），抛的是 {@code NoClassDefFoundError} —— 是 Error 不是 Exception。
+     * 漏接的后果是整个任务起不来，比缓存不刷严重得多。这里的原则是：
+     * <b>刷缓存失败只降级为「不刷」，推送照常进行。</b></p>
+     */
+    private void clearTableCache() {
+        try {
+            CleanTablesCacheUtils.cacheTablerefresh(PUSH_TABLE);
+            log.info("[PushMsgJob] 已刷新表缓存 " + PUSH_TABLE);
+        } catch (Throwable t) {
+            log.warn("[PushMsgJob] 刷新表缓存失败（不影响本轮发送，但可能读到旧数据）："
+                    + t.getClass().getName() + ": " + t.getMessage());
         }
     }
 
@@ -154,19 +334,30 @@ public class PushMsgJob extends BaseCronJob {
     /**
      * 取一批待发消息。
      *
-     * <p>只读不改状态：发完立刻回写。若在发送前先把 status 置 1 再回查（认领方案），
-     * 进程被杀会留下卡在「发送中」的行，需要额外的超时回收逻辑。这里选择简单且不丢消息的做法。</p>
+     * <p>只读不改状态：发完立刻回写。若在发送前先置 1（认领方案），进程被杀会留下
+     * 卡在「发送中」的行，需要额外的超时回收逻辑。这里选简单且不丢消息的做法。</p>
      *
-     * <p><b>只取 {@code channel='weaver'} 的行</b>：队列表已改成多渠道共用一张，
-     * 别的渠道（企微 / 钉钉等）由后端各自的发送器取走。本任务只负责泛微这一条，
-     * 不加这个条件会把别人的消息发到泛微去。</p>
+     * <p>只取 {@code channel='weaver'} 的行：队列表多渠道共用，别的渠道由各自的
+     * 发送器取走。不加这个条件会把别人的消息发到泛微去。</p>
+     *
+     * @return 待发列表；<b>SQL 执行出错时返回 null</b>。空队列返回空列表，两者必须区分 ——
+     *         以前都返回空列表，导致「表不存在」和「没有待发消息」在日志里完全一样。
      */
     private List<PushRow> fetchPending() {
-        RecordSet rs = new RecordSet();
-        rs.executeQuery("SELECT TOP (" + BATCH_SIZE + ") id, receiver_id, msg_type,"
+        String sql = "SELECT TOP (" + BATCH_SIZE + ") id, receiver_id, msg_type,"
                 + " title, content, pc_url, mobile_url"
                 + " FROM " + PUSH_TABLE
-                + " WHERE status = 0 AND channel = " + q(CHANNEL_WEAVER) + " ORDER BY id");
+                + " WHERE status = 0 AND channel = " + q(CHANNEL_WEAVER) + " ORDER BY id";
+        log.info("[PushMsgJob] 查待发 SQL：" + sql);
+
+        RecordSet rs = new RecordSet();
+        boolean ok = rs.executeQuery(sql);
+        log.info("[PushMsgJob] 查待发 executeQuery 返回 " + ok);
+        if (!ok) {
+            log.error("[PushMsgJob] 查待发失败：executeQuery 返回 false —— "
+                    + "这条 SQL 执行出错。若表或 channel 列不存在，此处就是消息堆积的根因。");
+            return null;
+        }
 
         List<PushRow> rows = new ArrayList<PushRow>();
         while (rs.next()) {
@@ -184,24 +375,28 @@ public class PushMsgJob extends BaseCronJob {
     }
 
     private int countPending() {
+        // 走缓存的话这里报的会是旧数字，排查时会被误导，所以先刷
+        clearTableCache();
         RecordSet rs = new RecordSet();
-        rs.executeQuery("SELECT COUNT(*) AS cnt FROM " + PUSH_TABLE
+        boolean ok = rs.executeQuery("SELECT COUNT(*) AS cnt FROM " + PUSH_TABLE
                 + " WHERE status = 0 AND channel = " + q(CHANNEL_WEAVER));
+        if (!ok) {
+            log.error("[PushMsgJob] 统计待发数失败：executeQuery 返回 false");
+            return 0;
+        }
         if (rs.next()) {
             return rs.getInt("cnt");
         }
         return 0;
     }
 
-    // ------------------------------------------------------------------ 接收人校验
+    // ------------------------------------------------------------ 接收人校验
 
     /**
      * 接收人还能不能收到消息。返回 null 表示可以发；否则返回失败原因。
      *
      * <p>判据与 SSO 登录一致：<b>在岗（status 0/1/2/3）且 loginid 非空</b>。
-     * 没有登录名的人泛微本身也鉴权不了，消息推过去点开只会卡在登录页。</p>
-     *
-     * <p>这一层留在任务里而不是推到入队侧，因为查 {@code HrmResource} 是 OA 通用能力，
+     * 这一层留在任务里而不是推到入队侧，因为查 {@code HrmResource} 是 OA 通用能力，
      * 与具体业务无关；而且入队时人还在职、真正发出时可能已经离职，只有发送前查才准。</p>
      */
     private String checkReceiver(int receiverId) {
@@ -209,7 +404,12 @@ public class PushMsgJob extends BaseCronJob {
             return "接收人为空或非法（receiver_id=" + receiverId + "）";
         }
         RecordSet rs = new RecordSet();
-        rs.executeQuery("SELECT id, status, loginid FROM HrmResource WHERE id = " + receiverId);
+        String sql = "SELECT id, status, loginid FROM HrmResource WHERE id = " + receiverId;
+        boolean ok = rs.executeQuery(sql);
+        if (!ok) {
+            log.error("[PushMsgJob] 查接收人失败：executeQuery 返回 false，sql=" + sql);
+            return "查接收人出错（HrmResource.id=" + receiverId + "）";
+        }
         if (!rs.next()) {
             return "人员不存在（HrmResource.id=" + receiverId + "）";
         }
@@ -265,25 +465,38 @@ public class PushMsgJob extends BaseCronJob {
 
         List<MessageBean> list = new ArrayList<MessageBean>();
         list.add(bean);
+        log.info("[PushMsgJob] 调用 sendAndpublishMessage id=" + row.id);
         Util_Message.sendAndpublishMessage(list);
+        log.info("[PushMsgJob] sendAndpublishMessage 返回 id=" + row.id);
     }
 
     private void markSent(int id) {
         RecordSet rs = new RecordSet();
-        rs.executeUpdate("UPDATE " + PUSH_TABLE
+        boolean ok = rs.executeUpdate("UPDATE " + PUSH_TABLE
                 + " SET status = 1, sent_time = SYSDATETIME(), last_error = NULL"
                 + " WHERE id = " + id);
+        log.info("[PushMsgJob] 回写已发送 id=" + id + " executeUpdate 返回 " + ok);
+        if (!ok) {
+            log.error("[PushMsgJob] 回写已发送失败 id=" + id
+                    + " —— 消息可能已发出但状态没更新，下一轮会重复发送");
+        }
     }
 
     /** 失败回写。状态保持 2（异常），不自动重试也不自动放弃 —— 由人工判断后改回 0 重发。 */
     private void markFailed(int id, String reason) {
         RecordSet rs = new RecordSet();
-        rs.executeUpdate("UPDATE " + PUSH_TABLE
-                + " SET status = 2, last_error = " + q(truncate(reason, 450))
+        String detail = truncate(reason, 450);
+        boolean ok = rs.executeUpdate("UPDATE " + PUSH_TABLE
+                + " SET status = 2, last_error = " + q(detail)
                 + " WHERE id = " + id);
+        log.info("[PushMsgJob] 回写失败 id=" + id + " executeUpdate 返回 " + ok
+                + "，原因=" + detail);
+        if (!ok) {
+            log.error("[PushMsgJob] 回写失败状态也失败了 id=" + id);
+        }
     }
 
-    // ------------------------------------------------------------------ 消息类型
+    // -------------------------------------------------------------- 消息类型
 
     private MsgTypeInfo resolveMsgType(int typecode, Map<Integer, MsgTypeInfo> cache) {
         if (cache.containsKey(typecode)) {
@@ -298,11 +511,11 @@ public class PushMsgJob extends BaseCronJob {
      * 动态查询消息类型与分组配置。
      *
      * <p>分组按 {@code ECOLOGY_BIZ_MOBILE_CONFIG.MESSAGETYPEID} 反查（格式 {@code ,596,}），
-     * 不能拿消息类型 id 直接当分组 ID —— 自定义提醒恰好两者都是 36，
-     * 但其他类型不是（能力测评提醒类型 id 是 596、分组是 {@code Yp6EAWg2}；
-     * 国贸采购提醒类型 id 是 547、分组是 {@code 7cBQ30c3}）。</p>
+     * 不能拿消息类型 id 直接当分组 ID —— 能力测评提醒类型 id 是 596、分组是 {@code Yp6EAWg2}；
+     * 国贸采购提醒类型 id 是 547、分组是 {@code 7cBQ30c3}。</p>
      */
     private MsgTypeInfo queryMsgType(int typecode) {
+        log.info("[PushMsgJob] 查消息类型 typecode=" + typecode);
         MessageType messageType = MessageType.newInstance(typecode);
         if (messageType == null) {
             log.error("[PushMsgJob] 未查询到消息类型（ECOLOGY_MESSAGE_TYPE.typecode=" + typecode + "）");
@@ -310,11 +523,16 @@ public class PushMsgJob extends BaseCronJob {
         }
 
         RecordSet rs = new RecordSet();
-        rs.executeQuery("SELECT ID AS groupid, NAME AS groupname, ISDEFAULT AS isdefault,"
+        String sql = "SELECT ID AS groupid, NAME AS groupname, ISDEFAULT AS isdefault,"
                 + " SENDMOBILE AS sendmobile, IMGURL AS imgurl, AGENTID AS agentid,"
                 + " BELONGID AS belongid, MODULEID AS moduleid, ISTAB AS istab"
                 + " FROM ECOLOGY_BIZ_MOBILE_CONFIG"
-                + " WHERE MESSAGETYPEID LIKE " + q("%," + typecode + ",%"));
+                + " WHERE MESSAGETYPEID LIKE " + q("%," + typecode + ",%");
+        boolean ok = rs.executeQuery(sql);
+        if (!ok) {
+            log.error("[PushMsgJob] 查消息分组失败：executeQuery 返回 false，sql=" + sql);
+            return null;
+        }
         if (!rs.next()) {
             log.error("[PushMsgJob] 未查询到消息分组配置（ECOLOGY_BIZ_MOBILE_CONFIG.MESSAGETYPEID 含 "
                     + typecode + "）");
@@ -332,6 +550,8 @@ public class PushMsgJob extends BaseCronJob {
         info.belongId = rs.getString("belongid");
         info.moduleId = rs.getString("moduleid");
         info.isTab = rs.getString("istab");
+        log.info("[PushMsgJob] 消息分组 groupId=" + info.groupId
+                + ", groupName=" + info.groupName + ", agentId=" + info.agentId);
         return info;
     }
 

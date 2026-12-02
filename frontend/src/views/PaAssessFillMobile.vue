@@ -11,7 +11,7 @@
         原来这一屏是一堵墙 —— 只有一个「i」和一句话，用户退不出去。
       -->
       <div class="m-status-back">
-        <PaBackLink label="我参与的测评" @click="backToMine" />
+        <PaBackLink @click="backToMine" />
       </div>
       <div class="m-status">
         <div class="m-status-icon" :class="failed ? 'is-error' : 'is-info'">
@@ -35,7 +35,7 @@
           和填写态的小字返回、报告页标题栏的「‹ 返回」三套样式对不上。
         -->
         <div class="m-receipt-back">
-          <PaBackLink label="我参与的测评" @click="backToMine" />
+          <PaBackLink @click="backToMine" />
         </div>
         <div class="m-receipt-icon">✓</div>
         <h1 class="m-receipt-title">评价已提交</h1>
@@ -126,7 +126,7 @@
           没有浏览器后退键可用；原来想回列表只能一路滑到底再提交，等于没有出口。
         -->
         <div class="m-header-back">
-          <PaBackLink label="我参与的测评" hint="已选的内容会自动保存" @click="backToMine" />
+          <PaBackLink hint="已选的内容会自动保存" @click="backToMine" />
         </div>
         <div class="m-header-top">
           <span class="m-year">{{ page?.year }} 年度</span>
@@ -169,9 +169,17 @@
             <span class="m-cat">评价意见</span>
             <span>{{ totalElements }} 项已评完</span>
           </div>
-          <h2 class="m-q-name">评价意见<span class="m-required">*</span></h2>
+          <h2 class="m-q-name">
+            评价意见<span v-if="commentRequired" class="m-required">*</span>
+            <span v-else class="m-optional">选填</span>
+          </h2>
           <p class="m-comment-tip">
-            请针对 {{ page?.targetName || '被测人' }} 的整体表现给出文字评价，提交后不可修改。
+            <template v-if="commentRequired">
+              请针对 {{ page?.targetName || '被测人' }} 的整体表现给出文字评价，提交后不可修改。
+            </template>
+            <template v-else>
+              可以针对 {{ page?.targetName || '被测人' }} 的整体表现补充文字评价，也可以不填；提交后不可修改。
+            </template>
           </p>
           <textarea
             v-model="comment"
@@ -330,8 +338,11 @@
               >
                 <span class="m-sheet-no">{{ totalElements + 1 }}</span>
                 <span class="m-sheet-name">整体评价意见</span>
-                <span v-if="!commentMissing" class="m-sheet-state is-done">已填写</span>
-                <span v-else class="m-sheet-state">未填写</span>
+                <!-- 按实际有没有字判断：选填身份没写时 commentMissing 也是 false，
+                     用它会让 360 看到「已填写」 -->
+                <span v-if="commentFilled" class="m-sheet-state is-done">已填写</span>
+                <span v-else-if="commentRequired" class="m-sheet-state">未填写</span>
+                <span v-else class="m-sheet-state">选填</span>
               </button>
             </div>
           </div>
@@ -371,6 +382,8 @@ const {
   missingCount,
   progressPercent,
   submitted,
+  commentRequired,
+  commentFilled,
   commentMissing,
   hasCommentStep,
   onCommentStep,
@@ -685,6 +698,14 @@ onUnmounted(dispose)
 .m-required {
   margin-left: 4px;
   color: #d4380d;
+  font-weight: 400;
+}
+
+/* 360 测评人的意见是选填：灰色，不要用必填的红色去催 */
+.m-optional {
+  margin-left: 6px;
+  color: #86909c;
+  font-size: 14px;
   font-weight: 400;
 }
 
@@ -1059,17 +1080,24 @@ onUnmounted(dispose)
 
 /* ============ 已提交回执页 ============ */
 .m-receipt-head {
-  padding: 10px 16px 18px;
-  padding-top: calc(10px + env(safe-area-inset-top));
+  padding: 0 16px 18px;
   background: #fff;
   border-bottom: 1px solid #e5e6eb;
   text-align: center;
 }
 
-/* 返回条在居中排版的回执头里单独靠左，不跟着图标/标题居中 */
+/* 返回条在居中排版的回执头里单独靠左，不跟着图标/标题居中。
+   只有这一条吸顶：整个 header 吸顶会占掉半屏（图标+标题+副标题+facts）；
+   只贴返回条，滚动后它仍停在原位，标题正常滚走（2026-11-30 用户反馈返回不好找） */
 .m-receipt-back {
-  margin-bottom: 14px;
-  text-align: left;
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  display: flex;
+  margin: 0 -16px 14px;
+  padding: 10px 16px 6px;
+  padding-top: calc(10px + env(safe-area-inset-top));
+  background: #fff;
 }
 
 .m-receipt-icon {

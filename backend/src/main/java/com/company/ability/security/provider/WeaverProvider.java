@@ -40,16 +40,41 @@ import java.util.function.Supplier;
  * {@code application.yml} 换成每个维度自己的配置行。搬迁时刻意保持方法体一致，
  * 便于逐行对比确认「改造前后行为相同」。</p>
  *
- * <p><b>关于返回的 id 是 loginid 不是工号</b>：泛微 profile 的 {@code id} 就是 OA 登录名，
- * 而实测 164 人的 loginid 与工号不同。所以泛微维度的 {@code sso_match_field}
- * 必须是 {@code loginid}，这条约束在 sql/68 的种子数据里有注释。
- * 如果哪天有人把它改成 workcode，这 164 人会直接登不进来。</p>
+ * <p><b>身份值固定取工号，不由配置决定</b>（2026-11-26 起）：
+ * profile 顶层 {@code id} 是 OA 登录名，工号在 {@code attributes.workcode}。
+ * 本类<b>一律读 {@code attributes.workcode}</b>，理由：</p>
+ * <ul>
+ *   <li>本系统认人只认工号（{@code HrmResource.workcode}），返回登录名等于把
+ *       「登录名 → 工号」这一步甩给了调用方，而调用方没有第二套人员数据；</li>
+ *   <li>实测老库在岗 2309 人 100% 有工号，登录名只有 773 人有，其中 164 人
+ *       还不等于工号 —— 按登录名认人会让这 164 人登不进来，且放宽不了其余人；</li>
+ *   <li>做成配置项时，每接一个维度都要先问对方「返回的是哪个」，问错了是一批人
+ *       静默登不进来。泛微这套协议的工号字段是文档规定的，没有第二种答案。</li>
+ * </ul>
+ *
+ * <p>曾经这里也读配置（{@code sso_userinfo_field}），配 {@code id} 就认登录名。
+ * 那条路已在 2026-11-26 随 {@code sso_match_field} 一起删除。第三方协议
+ * （{@link StandardOAuthProvider} / {@link TicketProvider}）仍然读配置 ——
+ * 各家的 JSON 字段名不一样，但<b>契约上必须返回工号</b>。</p>
  */
 @Slf4j
 @Component
 public class WeaverProvider implements IdentityProvider {
 
     public static final String TYPE = "weaver";
+
+    /**
+     * 泛微 profile 里工号的路径（文档 §1.3「人员接口返回字段说明」）。
+     *
+     * <p>顶层 {@code id} 是登录名，工号在 {@code attributes} 下一层 ——
+     * Jackson 的 {@code path()} 不认点号，按层钻，见 {@link JsonFieldPath}。</p>
+     */
+    static final String WORKCODE_PATH = "attributes.workcode";
+
+    @Override
+    public String fixedIdentityField() {
+        return WORKCODE_PATH;
+    }
 
     /** 认证中心错误代码表（文档 1.6） */
     private static final Map<String, String> OA_ERROR_MESSAGES = Map.ofEntries(
@@ -187,8 +212,8 @@ public class WeaverProvider implements IdentityProvider {
         if (isSuccess(response)) {
             String field = require("access_token 字段名（sso_access_token_field）",
                     config.accessTokenField(), config.dimensionId());
-            String accessToken = response.path(field).asText(null);
-            if (accessToken == null || accessToken.isBlank()) {
+            String accessToken = JsonFieldPath.text(response, field);
+            if (accessToken == null) {
                 throw new BusinessException(401, "认证中心返回的 " + field + " 为空");
             }
             return accessToken;
@@ -197,8 +222,11 @@ public class WeaverProvider implements IdentityProvider {
     }
 
     /**
-     * 用 access_token 取用户标识。字段名取配置，<b>没有默认值</b> ——
-     * 取不到就报错并指明是哪一栏，不替用户猜 {@code id}。
+     * 用 access_token 取用户标识 —— <b>固定取工号</b>，不读配置。
+     *
+     * <p>取不到就报错并列出实际顶层字段：这说明对方的 profile 与文档 §1.3 的
+     * 返回结构不一致（比如没开 weaversso 的人员字段），需要现场核对，
+     * 不能退回登录名糊过去 —— 那会让 164 个登录名≠工号的人静默登不进来。</p>
      */
     private String getProfileIdentity(ProviderConfig config, String accessToken) {
         String url = urlOf(config, config.profileUrl(), defaultProfilePath());
@@ -212,11 +240,10 @@ public class WeaverProvider implements IdentityProvider {
                 : callAndParse(withQuery(url, params), "获取用户信息");
 
         if (isSuccess(response)) {
-            String field = require("用户标识字段（sso_userinfo_field）",
-                    config.userinfoField(), config.dimensionId());
-            String identity = response.path(field).asText(null);
-            if (identity == null || identity.isBlank()) {
-                throw new BusinessException(401, "认证中心返回的用户信息缺少字段 " + field);
+            String identity = JsonFieldPath.text(response, WORKCODE_PATH);
+            if (identity == null) {
+                throw new BusinessException(401, "认证中心返回的用户信息里没有工号（"
+                        + WORKCODE_PATH + "），实际顶层字段：" + fieldNames(response));
             }
             return identity;
         }
@@ -408,5 +435,20 @@ public class WeaverProvider implements IdentityProvider {
         return url.replaceAll("client_secret=[^&]*", "client_secret=***")
                   .replaceAll("code=[^&]*", "code=***")
                   .replaceAll("access_token=[^&]*", "access_token=***");
+    }
+
+    /**
+     * 顶层字段名列表，用于「取不到配置的那个字段」时的报错。
+     *
+     * <p>只列顶层：配置写的是 {@code attributes.workcode} 时，报错里带上
+     * {@code attributes} 这个名字，就足以让人明白该往下钻一层。</p>
+     */
+    private String fieldNames(JsonNode node) {
+        if (node == null || !node.isObject()) {
+            return "（非 JSON 对象）";
+        }
+        StringBuilder sb = new StringBuilder();
+        node.fieldNames().forEachRemaining(n -> sb.append(sb.length() == 0 ? "" : ", ").append(n));
+        return sb.toString();
     }
 }

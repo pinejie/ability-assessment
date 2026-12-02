@@ -260,6 +260,74 @@ public class PaReportServiceImpl implements PaReportService {
         for (Map<String, Object> r : rows) {
             out.add(toListItem(r));
         }
+        // 评价建议整批回填（2026-12-01）：只在需要展示文字评语的列表里做，
+        // 一次查询覆盖整屏，不给每行各发一次。
+        fillSuggestions(out);
+        return out;
+    }
+
+    /**
+     * 给列表行批量回填「评价建议」（2026-12-01）。
+     *
+     * <p>口径与报告详情里的 {@code comments()} 严格一致 —— 上级 + 已提交的 360，
+     * 按「测评人1：…」拼段。这里不复用那个方法：它是「一页一次」的写法（按 sheetId
+     * 查一次 + 再查一次名单），用到列表上就是 2N 次往返。所以改成「一条 SQL 取整批」，
+     * 但编号必须还是同一套，否则列表里写「测评人2」、点进去那份报告的列头另一个人。</p>
+     *
+     * <p>编号的算法照抄：上级恒为测评人1；360 按 {@code uf_assess_task_rater.id} 顺序
+     * 从 2 起，与该页最近一次任务的名单位置一致，不在名单里的退回「测评人」不带号。</p>
+     */
+    private void fillSuggestions(List<PaReportVO.ListItem> items) {
+        if (items.isEmpty()) {
+            return;
+        }
+        List<Long> sheetIds = items.stream().map(PaReportVO.ListItem::getSheetId)
+                .filter(Objects::nonNull).collect(Collectors.toList());
+        if (sheetIds.isEmpty()) {
+            return;
+        }
+        String in = String.join(",", java.util.Collections.nCopies(sheetIds.size(), "?"));
+        List<Map<String, Object>> rows = jdbc.queryForList(
+                "SELECT t.sheet_id, tr.rater_type, tr.rater_resource_id, tr.comment" +
+                " FROM uf_assess_task_rater tr" +
+                " JOIN uf_assess_task t ON t.id = tr.task_id" +
+                // 只认最近一次任务：换过任务之后，上一轮的评语不该继续挂在这份报告上
+                " WHERE t.id = (SELECT MAX(t2.id) FROM uf_assess_task t2 WHERE t2.sheet_id = t.sheet_id)" +
+                "   AND t.sheet_id IN (" + in + ")" +
+                "   AND tr.status = 1" +
+                "   AND tr.rater_type IN ('LEADER', 'RATER360')" +
+                "   AND tr.comment IS NOT NULL AND LTRIM(RTRIM(tr.comment)) <> ''" +
+                " ORDER BY t.sheet_id, CASE tr.rater_type WHEN 'LEADER' THEN 0 ELSE 1 END, tr.id",
+                sheetIds.toArray());
+
+        // sheetId → 该页 360 的编号表。只给真的出现过评语的页算，省掉多余查询
+        Map<Long, Map<Long, Integer>> numberBySheet = new HashMap<>();
+        Map<Long, List<String>> partsBySheet = new LinkedHashMap<>();
+        for (Map<String, Object> m : rows) {
+            long sheetId = num(m.get("sheet_id"));
+            long raterId = num(m.get("rater_resource_id"));
+            boolean leader = "LEADER".equals(str(m.get("rater_type")));
+            Map<Long, Integer> numbers = numberBySheet.computeIfAbsent(sheetId, this::rater360Numbers);
+            Integer no = leader ? 1 : numbers.get(raterId);
+            String label = no == null ? "测评人" : "测评人" + no;
+            partsBySheet.computeIfAbsent(sheetId, k -> new ArrayList<>())
+                    .add(label + "：" + str(m.get("comment")).trim());
+        }
+        for (PaReportVO.ListItem item : items) {
+            List<String> parts = partsBySheet.get(item.getSheetId());
+            if (parts != null && !parts.isEmpty()) {
+                item.setSuggestion(String.join("／", parts));
+            }
+        }
+    }
+
+    /** 某页 360 的「人员 → 测评人编号」表；编号口径同 {@code comments()}，上级占 1、360 从 2 起 */
+    private Map<Long, Integer> rater360Numbers(long sheetId) {
+        List<Long> order360 = rater360Order(sheetId);
+        Map<Long, Integer> out = new HashMap<>();
+        for (int i = 0; i < order360.size(); i++) {
+            out.put(order360.get(i), i + 2);
+        }
         return out;
     }
 
@@ -468,22 +536,21 @@ public class PaReportServiceImpl implements PaReportService {
     }
 
     /**
-     * 给「封存时还没有 {@code itemBandName} 这一列」的旧快照补上档位名（2026-11-24）。
+     * 给封存快照补上展示用的档位名（2026-11-24 起补 {@code itemBandName}，2026-12-01 扩到
+     * 自评 / 上级 / 每个 360 的 {@code bandName}）。
      *
-     * <p>只补展示用的描述，<b>冻结的分数一个字节都不动</b>：{@code itemScore} 仍是快照里那一刻的值，
+     * <p>只补展示用的描述，<b>冻结的分数一个字节都不动</b>：分数仍是快照里那一刻的值，
      * 拿它按当前区间表重新切一刀，得到的就是「这份分数在档位表上叫什么」。
      * 这与 {@link #itemLevelName} 对老数据的兜底是同一个思路。</p>
      *
      * <p>为什么不改快照本身：封存快照是审计凭据，读取时改写它等于让「封存那一刻的内容」
-     * 变成一句无法验证的话。新封存的报告在 {@code buildDetail} 里就已经带上这个字段，
-     * 这里只对存量那一份（sheet 6，2026-11-24 前封的）生效。</p>
+     * 变成一句无法验证的话。这里只影响读取出来的这一份对象。</p>
      */
     private void backfillItemBand(PaReportVO.Detail d, Long sheetId) {
         if (d.getRows() == null || d.getRows().isEmpty()) {
             return;
         }
-        boolean missing = d.getRows().stream()
-                .anyMatch(r -> r.getItemScore() != null && r.getItemBandName() == null);
+        boolean missing = d.getRows().stream().anyMatch(PaReportServiceImpl::hasMissingBand);
         if (!missing) {
             return;
         }
@@ -494,10 +561,38 @@ public class PaReportServiceImpl implements PaReportService {
             return;
         }
         for (PaReportVO.Row r : d.getRows()) {
-            if (r.getItemBandName() == null) {
+            if (r.getItemScore() != null && r.getItemBandName() == null) {
                 r.setItemBandName(PaBandScale.resolve(bands, r.getItemScore()));
             }
+            if (r.getSelfScore() != null && r.getSelfBandName() == null) {
+                r.setSelfBandName(PaBandScale.resolve(bands, r.getSelfScore()));
+            }
+            if (r.getLeaderScore() != null && r.getLeaderBandName() == null) {
+                r.setLeaderBandName(PaBandScale.resolve(bands, r.getLeaderScore()));
+            }
+            if (r.getRater360s() != null) {
+                for (PaReportVO.RaterEntry e : r.getRater360s()) {
+                    if (e.getScore() != null && e.getBandName() == null) {
+                        e.setBandName(PaBandScale.resolve(bands, e.getScore()));
+                    }
+                }
+            }
         }
+    }
+
+    /** 这一行有没有「有分但没档位名」的格子 —— 只有这种行才需要去查区间表 */
+    private static boolean hasMissingBand(PaReportVO.Row r) {
+        if (r.getItemScore() != null && r.getItemBandName() == null) {
+            return true;
+        }
+        if (r.getSelfScore() != null && r.getSelfBandName() == null) {
+            return true;
+        }
+        if (r.getLeaderScore() != null && r.getLeaderBandName() == null) {
+            return true;
+        }
+        return r.getRater360s() != null && r.getRater360s().stream()
+                .anyMatch(e -> e.getScore() != null && e.getBandName() == null);
     }
 
     /**
@@ -671,13 +766,17 @@ public class PaReportServiceImpl implements PaReportService {
             row.setItemScore(dec(it.get("item_score")));
             row.setItemLevelName(itemLevelName(it, itemLevels));
             row.setItemBandName(PaBandScale.resolve(bands, row.getItemScore()));
+            // 自评 / 上级两列也按同一张岗位区间取档位名（2026-12-01）：
+            // 四个格子一个写法，读的人不用分辨哪个名字属于哪把尺子。
+            row.setSelfBandName(PaBandScale.resolve(bands, row.getSelfScore()));
+            row.setLeaderBandName(PaBandScale.resolve(bands, row.getLeaderScore()));
             // assignByItem 为 null = 存量任务（没按项指派过），所有 360 都算「评全部项」；
             // 非 null 时：
             //   · 该项根本不由 360 评（页面快照 rater_360=0，如只由上级评的项）→ 传「全部未分配」，
             //     否则一列「未评」会把「不用他评」说成「他还没交」；
             //   · 该项由 360 评但查不到指派行 → 空集合，同样是全部未分配。
             row.setRater360s(buildRater360Entries(rater360Order, ratingByItem.get(row.getItemId()),
-                    raterNames, showRaterName, assignedOf(assignByItem, row.getItemId(), it)));
+                    raterNames, showRaterName, assignedOf(assignByItem, row.getItemId(), it), bands));
             rows.add(row);
         }
         d.setRows(rows);
@@ -998,13 +1097,14 @@ public class PaReportServiceImpl implements PaReportService {
                                                              Map<Long, PaReportVO.RaterEntry> ratings,
                                                              Map<Long, String> names,
                                                              boolean showName,
-                                                             Set<Long> assigned) {
+                                                             Set<Long> assigned,
+                                                             List<PaBand> bands) {
         List<PaReportVO.RaterEntry> out = new ArrayList<>(order.size());
         Set<Long> placed = new LinkedHashSet<>();
         for (Long raterId : order) {
             PaReportVO.RaterEntry found = ratings == null ? null : ratings.get(raterId);
             PaReportVO.RaterEntry e = entry(raterId, found == null ? null : found.getLevelName(),
-                    found == null ? null : found.getScore(), names.get(raterId), showName);
+                    found == null ? null : found.getScore(), names.get(raterId), showName, bands);
             e.setAssigned(assigned == null || assigned.contains(raterId));
             out.add(e);
             placed.add(raterId);
@@ -1015,7 +1115,7 @@ public class PaReportServiceImpl implements PaReportService {
                     continue;
                 }
                 PaReportVO.RaterEntry extra = entry(e.getKey(), e.getValue().getLevelName(),
-                        e.getValue().getScore(), names.get(e.getKey()), showName);
+                        e.getValue().getScore(), names.get(e.getKey()), showName, bands);
                 extra.setAssigned(true);
                 out.add(extra);
             }
@@ -1024,12 +1124,14 @@ public class PaReportServiceImpl implements PaReportService {
     }
 
     private static PaReportVO.RaterEntry entry(Long raterId, String levelName, BigDecimal score,
-                                               String name, boolean showName) {
+                                               String name, boolean showName, List<PaBand> bands) {
         PaReportVO.RaterEntry entry = new PaReportVO.RaterEntry();
         entry.setResourceId(raterId);
         entry.setLevelName(levelName);
         entry.setScore(score);
         entry.setRaterName(showName ? name : null);
+        // 档位名与页面「综合得分」同一把尺子（uf_pa_band，2026-12-01）
+        entry.setBandName(PaBandScale.resolve(bands, score));
         return entry;
     }
 

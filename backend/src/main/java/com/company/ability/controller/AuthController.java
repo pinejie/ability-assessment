@@ -45,8 +45,13 @@ public class AuthController {
     @GetMapping("/sso/login")
     public void login(@RequestParam(required = false) Long p,
                       @RequestParam(required = false) String from,
+                      @RequestParam(required = false) String token,
                       HttpServletResponse response) throws IOException {
-        response.sendRedirect(ssoLoginService.buildLoginRedirectUrl(p, from));
+        // token：易捷宝 2.0 的入口链接会带它（?p=8&token=T），60 秒一次性凭证。
+        // 本端不解析、不存储、不做任何分支判断（对方文档 §6.3 明确要求：
+        // 有或没有都不代表业务含义），只原样带到 authorize 的 query 上。
+        // 泛微/OAuth2 的入口不带这个参数，传 null 下去由协议的默认实现忽略。
+        response.sendRedirect(ssoLoginService.buildLoginRedirectUrl(p, from, token));
     }
 
     @Operation(summary = "SSO 回调换登录态（前端回调页提交 ticket/state，返回本系统 JWT）")

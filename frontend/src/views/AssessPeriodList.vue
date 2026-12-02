@@ -11,11 +11,8 @@
           同一维度同一时间只允许一个「进行中」年度：新增或激活年度时，原进行中年度将被自动关闭。
           关闭后该年度不再接受新的评价，已提交的评价与报告仍可正常查看。
         </p>
-        <p v-if="!canWrite && !loading" class="page-hint">
-          你当前对该维度只有查看权限。年度由该维度的管理员维护，需要增减或开关年度请联系他们。
-        </p>
       </div>
-      <el-button type="primary" :disabled="!canWrite" @click="openCreate">新增年度</el-button>
+      <el-button type="primary" @click="openCreate">新增年度</el-button>
     </div>
 
     <el-card>
@@ -33,12 +30,11 @@
               v-if="row.status === 0"
               link
               type="warning"
-              :disabled="!canWrite"
               @click="toggle(row, 1)"
             >
               关闭年度
             </el-button>
-            <el-button v-else link type="primary" :disabled="!canWrite" @click="toggle(row, 0)">
+            <el-button v-else link type="primary" @click="toggle(row, 0)">
               重新开启
             </el-button>
           </template>
@@ -68,7 +64,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { canWritePeriods, changePeriodStatus, createPeriod, listPeriods } from '@/api/assessPeriod'
+import { changePeriodStatus, createPeriod, listPeriods } from '@/api/assessPeriod'
 import { useDimensionStore } from '@/stores/dimension'
 import type { PeriodItem } from '@/types/common'
 
@@ -81,8 +77,6 @@ const dimensionName = computed(
 
 const periods = ref<PeriodItem[]>([])
 const loading = ref(false)
-/** 能否维护本维度年度（维度管理员 / 系统管理员）。后端权威判定，这里只管按钮 */
-const canWrite = ref(false)
 const dialogVisible = ref(false)
 const saving = ref(false)
 const newYear = ref(new Date().getFullYear())
@@ -90,9 +84,7 @@ const newYear = ref(new Date().getFullYear())
 const load = async () => {
   loading.value = true
   try {
-    const [list, writable] = await Promise.all([listPeriods(), canWritePeriods()])
-    periods.value = list
-    canWrite.value = writable
+    periods.value = await listPeriods()
   } catch {
     ElMessage.error('加载年度失败')
   } finally {
@@ -209,15 +201,6 @@ onMounted(load)
 .page-description {
   color: #666;
   margin: 0;
-}
-.page-hint {
-  color: #b88230;
-  background: #fdf6ec;
-  border: 1px solid #faecd8;
-  border-radius: 4px;
-  padding: 6px 10px;
-  margin: 8px 0 0;
-  display: inline-block;
 }
 /* 已有年份清单：跟在输入框右侧会换行，单独占一行更像说明而不是报错 */
 .year-taken {

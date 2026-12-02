@@ -167,6 +167,11 @@
                 </el-table-column>
                 <el-table-column label="测评人" min-width="420">
                   <template #default="{ row }">
+                    <!--
+                      选中即从候选里消失（2026-12 业务方要求）：候选只列「还没选的人」，
+                      点一次只做加法，不会再因为误点一下把已经选好的人取消掉。要再加人重新输入搜索，
+                      删人走标签上的 ×。见 optionsForRow 上的说明。
+                    -->
                     <el-select
                       v-model="row.resourceIds"
                       multiple
@@ -180,7 +185,7 @@
                       :loading="raterLoading"
                       :disabled="!form.year"
                       :placeholder="`为「${row.itemName}」选择测评人`"
-                      :no-data-text="raterNoDataText"
+                      :no-data-text="raterEmptyText"
                       style="width: 100%"
                     >
                       <el-option
@@ -189,8 +194,15 @@
                         :label="formatPerson(r)"
                         :value="r.id"
                       />
+                      <!--
+                        标签文字由这里出：已选的人不在候选列表里，el-select 找不到对应的 el-option
+                        取名字，不接管就会显示成裸工号。姓名从 knownPeople 里取（搜到过的人都在里面）。
+                      -->
+                      <template #label="{ label, value }">
+                        {{ personLabel(value, label) }}
+                      </template>
                       <template #empty>
-                        <div class="select-empty-hint">{{ raterNoDataText }}</div>
+                        <div class="select-empty-hint">{{ raterEmptyText }}</div>
                       </template>
                     </el-select>
                   </template>
@@ -281,6 +293,12 @@
         <el-table-column label="待评项数" width="110" align="right">
           <template #default="{ row }">{{ row.itemCount == null ? '全部项' : `${row.itemCount} 项` }}</template>
         </el-table-column>
+        <el-table-column label="消息" width="110">
+          <template #default="{ row }">
+            <el-tag v-if="skippedOf(row.raterResourceId)" type="danger" size="small">未发送</el-tag>
+            <el-tag v-else type="success" size="small">已推送</el-tag>
+          </template>
+        </el-table-column>
         <el-table-column label="专属链接">
           <template #default="{ row }">
             <el-input :model-value="fillUrl(row.accessToken)" readonly>
@@ -291,9 +309,26 @@
           </template>
         </el-table-column>
       </el-table>
+      <!--
+        漏发说明单独一块、放在链接表格下面而不是只弹一条 toast：
+        toast 会消失，而「这几个人没收到消息，得手工转达」是需要当场处理的事，
+        用户往往还要照着这份名单去复制链接。
+      -->
+      <el-alert
+        v-if="result.noticeError"
+        class="result-warning"
+        type="warning"
+        :closable="false"
+        show-icon
+        title="有评价人没收到消息"
+      >
+        <div class="result-warning-body">{{ result.noticeError }}</div>
+        <div v-if="skippedNames" class="result-warning-names">未发送：{{ skippedNames }}</div>
+      </el-alert>
       <p class="result-hint">
         链接只对该评价人登录账号有效（服务端校验登录人 == 评价人），转发给别人也提交不了。
-        评价人也会收到泛微消息提醒，链接丢失可在此重新复制。
+        消息按评价人本人所属维度推送 —— 跨维度的人会走他自己那套系统。
+        未发送的评价人请复制链接手工转达。
       </p>
       <div class="result-actions">
         <el-button type="primary" @click="router.push('/pa/assess-task-manage')">查看任务进度</el-button>
@@ -751,29 +786,41 @@ const searchRaters = (kw: string) => {
 }
 
 /**
- * 某一行的候选：当次搜索结果 + 该行已选中但搜不到的人。
+ * 某一行的候选：当次搜索结果里**本行还没选**的人。
  *
- * <p>补后者是因为 Element Plus 的 remote 下拉只渲染当次结果：切到另一行搜索、
- * 再切回来时，这一行选中的人不在新的结果集里，缺了这步标签会退化成裸 ID。
- * 用 Set 去重，免得同一个人被塞两遍产生重复 key。</p>
+ * <p>业务方 2026-12 的反馈：多选下拉里点一下选中、再点一下取消，选人时手一抖就把刚选好的人
+ * 点没了，跟单选（选完列表就收起）的手感对不上。改成「选中即从候选消失、点一次只做加法」，
+ * 要再加人重新输入搜索 —— 和上下文里的单选框、维度管理页的人员框同一套手感。</p>
+ *
+ * <p>代价与配套：已选的人不再是 el-option，el-select 也就无法据此取标签文字，标签会退化成
+ * 裸工号。所以模板里必须用 #label 插槽 + personLabel 自己出文字，姓名来自 knownPeople
+ * （searchPeople 搜到人时记进去）。这两处是一套的，去掉任一处标签就变成数字。</p>
  */
-const optionsForRow = (row: Rater360Row): ResourceOption[] => {
-  const list = [...raterOptions.value]
-  const seen = new Set(list.map(r => r.id))
-  for (const id of row.resourceIds) {
-    const person = knownPeople.value.get(id)
-    if (person && !seen.has(id)) {
-      list.push(person)
-      seen.add(id)
-    }
-  }
-  return list
+const optionsForRow = (row: Rater360Row): ResourceOption[] =>
+  raterOptions.value.filter(r => !row.resourceIds.includes(r.id))
+
+/** 候选人名：优先用记住的姓名，其次用 option 的 label，都没有才退回工号 */
+const personLabel = (id: number, fallback?: string) => {
+  const person = knownPeople.value.get(id)
+  return person ? formatPerson(person) : fallback || String(id)
 }
 
-/** 空关键词时下拉里的提示语：没搜过就说「输入姓名搜索」，别报「没有匹配的人员」 */
-const raterNoDataText = computed(() =>
-  raterKeyword.value ? '没有匹配的人员，换个姓名或拼音试试' : '输入姓名或拼音搜索'
-)
+/**
+ * 下拉空面板的话分三种，别说错：
+ * 1. 还没搜过 —— 教他怎么开始；
+ * 2. 搜到了但候选被本行过滤光（搜到的人本来就都选过了）—— 别说「没有匹配」误导人；
+ * 3. 真的搜不到 —— 换个词。
+ *
+ * 不需要按行算：能走到空面板，就说明这一行的候选已经空了；第 2 种的条件只看搜索有没有命中。
+ */
+const raterEmptyText = computed(() => {
+  if (!raterKeyword.value) {
+    return '输入姓名或拼音搜索'
+  }
+  return raterOptions.value.length > 0
+    ? '搜到的人都已加入，换个姓名继续搜'
+    : '没有匹配的人员，换个姓名或拼音试试'
+})
 
 /** 被测人下拉同理：没搜过时不该说「没有匹配的人员」 */
 const resourceEmptyText = computed(() =>
@@ -790,6 +837,26 @@ const copyOne = async (token: string) => {
     ElMessage.warning('浏览器不允许自动复制，请手动选中链接复制')
   }
 }
+
+/**
+ * 某个评价人是否没收到消息。
+ *
+ * 后端按「收件人本人所属维度」分流推送，算不出维度的人不推（B 方案）。
+ * 表格里逐行标出来，是因为操作人接下来就要照着这份表格复制链接去手工转达。
+ */
+const skippedOf = (raterResourceId: number | null | undefined) => {
+  if (!result.value?.skipped || raterResourceId == null) {
+    return null
+  }
+  return result.value.skipped.find(s => s.receiverId === raterResourceId) ?? null
+}
+
+/** 未发送名单的一句话，放在告警块里（toast 会消失，名单要留在页面上） */
+const skippedNames = computed(() =>
+  result.value?.skipped?.length
+    ? result.value.skipped.map(s => s.name).join('、')
+    : ''
+)
 
 const copyAll = async () => {
   if (!result.value) {
@@ -873,11 +940,17 @@ const submit = async () => {
     result.value = taskId
       ? await relaunchPaTask(taskId, payload)
       : await createPaTask(payload)
-    ElMessage.success(
-      allRaterIds.length
-        ? `任务已发起，${allRaterIds.length} 位 360 测评人分别收到自己的链接`
-        : '任务已发起'
-    )
+    // 有评价人没收到消息时不能只说「任务已发起」—— 那会让人以为全都通知到了。
+    // 明细留在结果卡片的告警块里，这里只负责别让成功提示盖过问题。
+    if (result.value?.skipped?.length) {
+      ElMessage.warning(`任务已发起，但有 ${result.value.skipped.length} 位评价人没收到消息，详见下方`)
+    } else {
+      ElMessage.success(
+        allRaterIds.length
+          ? `任务已发起，${allRaterIds.length} 位 360 测评人分别收到自己的链接`
+          : '任务已发起'
+      )
+    }
     // 发出去之后这条横幅就没意义了：再说「按任务 #N 重新发起」会让人以为又要发一次
     relaunchTaskId.value = null
     relaunchWarnings.value = []
@@ -1095,6 +1168,21 @@ onMounted(async () => {
   margin-top: 12px;
   font-size: 13px;
   color: #86909c;
+}
+
+.result-warning {
+  margin-top: 12px;
+}
+
+.result-warning-body {
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.result-warning-names {
+  margin-top: 6px;
+  font-size: 13px;
+  font-weight: 600;
 }
 
 .result-actions {

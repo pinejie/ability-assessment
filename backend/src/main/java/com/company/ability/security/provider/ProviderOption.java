@@ -15,16 +15,22 @@ package com.company.ability.security.provider;
  * 它们原来只用来在输入框里做 placeholder，而 placeholder 一旦存在，用户就会把它当成
  * 「已经配好了」直接保存。现在这些都必须在页面上填出确定的字，没有可参考的默认。</p>
  *
+ * <p><b>2026-11-26 起多带一个 {@link #fixedIdentityField}</b>：非空表示本协议的身份字段
+ * 是协议规定的（泛微的 {@code attributes.workcode}），页面据此<b>隐藏</b>「用户标识字段」
+ * 输入框，保存时也忽略页面传来的那一栏 —— 一个不可能配错的项不该留在页面上。</p>
+ *
  * @param shape                 界面形态
  * @param defaultAuthorizePath  发起认证的固定路径；null＝推不出来
  * @param defaultTokenPath      兑换的固定路径；null＝推不出来
  * @param defaultProfilePath    用户信息的固定路径；null＝推不出来
+ * @param fixedIdentityField    协议固定的身份字段路径；null＝由用户逐维度填
  */
 public record ProviderOption(
         SsoShape shape,
         String defaultAuthorizePath,
         String defaultTokenPath,
-        String defaultProfilePath
+        String defaultProfilePath,
+        String fixedIdentityField
 ) {
 
     /** 从一个协议实现里读出它的全部描述 */
@@ -33,6 +39,7 @@ public record ProviderOption(
                 provider.shape(),
                 provider.defaultAuthorizePath(),
                 provider.defaultTokenPath(),
-                provider.defaultProfilePath());
+                provider.defaultProfilePath(),
+                provider.fixedIdentityField());
     }
 }

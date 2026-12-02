@@ -241,9 +241,61 @@ class PaReportServiceTest {
     }
 
     @Test
-    @DisplayName("详情：岗位没配分值区间时只出分数，不报错")
-    void detailItemBandNameNullWithoutBands() {
+    @DisplayName("详情：自评 / 上级 / 每个 360 的格子也按岗位分值区间取档位名")
+    void raterBandsUsePostBands() {
         long sheet = sheet();
+        long task = task(sheet, 1);
+        // 自评 5 分 → 优秀 [4,+∞)；上级 2 分 → 合格 [2,4)；360 甲 5 分 → 优秀
+        submit(task, "SELF", PaTestData.TARGET, "5", "5");
+        submit(task, "LEADER", PaTestData.LEADER, "2", "2");
+        submit(task, "RATER360", PaTestData.RATER_A, "5", "5");
+        scoreService.finish(task);
+
+        PaReportVO.Row row = reportService.detail(sheet).getRows().get(0);
+        assertEquals("优秀", row.getSelfBandName(), "自评 5 分落在 [4,+∞)");
+        assertEquals("合格", row.getLeaderBandName(), "上级 2 分落在 [2,4)");
+
+        PaReportVO.RaterEntry rater = row.getRater360s().get(0);
+        assertEquals("优秀", rater.getBandName(), "360 的 5 分同一把尺子");
+        // 档位名与等级名是两套刻度：等级名（项自己的刻度）不能被动过，
+        // 页面还靠它做悬浮提示
+        assertEquals("优秀", rater.getLevelName());
+    }
+
+    @Test
+    @DisplayName("详情：封存快照缺档位名时补齐，自评 / 上级 / 360 一并补，分数不动")
+    void sealedSnapshotBackfillsAllBands() {
+        long sheet = sheet();
+        long task = task(sheet, 1);
+        submit(task, "SELF", PaTestData.TARGET, "5", "5");
+        submit(task, "LEADER", PaTestData.LEADER, "2", "2");
+        submit(task, "RATER360", PaTestData.RATER_A, "2", "2");
+        scoreService.finish(task);
+        loginAdmin();
+        reportService.seal(sheet);
+
+        // 模拟「自评/上级/360 档位名上线前封存的快照」：把这几个字段从 JSON 抹掉
+        String json = jdbc.queryForObject(
+                "SELECT sealed_json FROM uf_pa_sheet WHERE id = ?", String.class, sheet);
+        // 先确认快照里确实有这三个字段 —— 否则下面的替换是空操作，用例会「因为什么都没抹掉」而假通过
+        assertTrue(json.contains("\"selfBandName\""), "快照里应有自评档位名：" + json.substring(0, Math.min(400, json.length())));
+        assertTrue(json.contains("\"leaderBandName\""), "快照里应有上级档位名");
+        assertTrue(json.contains("\"bandName\""), "快照里应有 360 档位名");
+        String stripped = json.replaceAll("\"(selfBandName|leaderBandName|bandName)\":\"[^\"]*\",", "");
+        assertNotEquals(json.length(), stripped.length(), "替换没生效，说明 JSON 结构与预期不同");
+        jdbc.update("UPDATE uf_pa_sheet SET sealed_json = ? WHERE id = ?", stripped, sheet);
+
+        PaReportVO.Row row = reportService.detail(sheet).getRows().get(0);
+        assertEquals(0, new java.math.BigDecimal("5").compareTo(row.getSelfScore()),
+                "补描述不能顺手把冻结的分数重算一遍");
+        assertEquals("优秀", row.getSelfBandName());
+        assertEquals("合格", row.getLeaderBandName());
+        assertEquals("合格", row.getRater360s().get(0).getBandName());
+    }
+
+    @Test
+    @DisplayName("详情：岗位没配分值区间时只出分数，不报错")
+    void detailItemBandNameNullWithoutBands() {        long sheet = sheet();
         long task = task(sheet, 0);
         submit(task, "LEADER", PaTestData.LEADER, "5", "5");
         scoreService.finish(task);
@@ -701,6 +753,60 @@ class PaReportServiceTest {
                 "离职只影响「能不能发起新测评」，不影响回看已有报告");
         assertEquals(PaTestData.RESIGNED,
                 reportService.subordinateDetail(resignedSheet).getResourceId());
+    }
+
+    // ==================== 列表型报表：评价建议（2026-12-01） ====================
+
+    @Test
+    @DisplayName("下属列表：评价建议按「测评人1：…／测评人N：…」拼，编号与报告明细列头同一套")
+    void subordinateSuggestionsConcatenateAllComments() {
+        long sheet = scoredSheet();          // 自评 4 / 上级 5 / 360 RATER_A 5
+        markSealed(sheet);
+        long taskId = jdbc.queryForObject(
+                "SELECT MAX(id) FROM uf_assess_task WHERE sheet_id = ?", Long.class, sheet);
+        // 上级与 360 各写一段评语；自评写的不该出现（列表只汇总 LEADER + RATER360）
+        jdbc.update("UPDATE uf_assess_task_rater SET comment = ?" +
+                " WHERE task_id = ? AND rater_type = 'LEADER'", "整体扎实，建议加强跨部门推动", taskId);
+        jdbc.update("UPDATE uf_assess_task_rater SET comment = ?" +
+                " WHERE task_id = ? AND rater_type = 'RATER360'", "配合度高", taskId);
+        jdbc.update("UPDATE uf_assess_task_rater SET comment = ?" +
+                " WHERE task_id = ? AND rater_type = 'SELF'", "自评那段不该进列表", taskId);
+
+        PaTestData.login(PaTestData.LEADER);
+        String suggestion = reportService.subordinateReports(PaTestData.YEAR).get(0).getSuggestion();
+        assertNotNull(suggestion, "有人写了评语，列表这一格不能是空");
+        // 上级恒定 1 号，360 按名单顺序从 2 起 —— 与报告抽屉列头、评论区同一套编号
+        assertEquals("测评人1：整体扎实，建议加强跨部门推动／测评人2：配合度高", suggestion);
+        assertFalse(suggestion.contains("自评那段"), "自评不参与汇总，列表里出现会让人以为那是别人的评价");
+    }
+
+    @Test
+    @DisplayName("下属列表：没人写评语 → 建议为 null（前端显示「未填写」），不是空串")
+    void subordinateSuggestionIsNullWhenNobodyWrote() {
+        long sheet = scoredSheet();
+        markSealed(sheet);
+
+        PaTestData.login(PaTestData.LEADER);
+        assertNull(reportService.subordinateReports(PaTestData.YEAR).get(0).getSuggestion(),
+                "没人写评语就该是 null；空串会让前端分不清「没写」和「写了空白」");
+    }
+
+    @Test
+    @DisplayName("下属列表：评语只认最近一次任务，上一轮写的不会继续挂在这份报告上")
+    void subordinateSuggestionIgnoresPreviousTask() {
+        long sheet = scoredSheet();
+        markSealed(sheet);
+        long firstTask = jdbc.queryForObject(
+                "SELECT MAX(id) FROM uf_assess_task WHERE sheet_id = ?", Long.class, sheet);
+        jdbc.update("UPDATE uf_assess_task_rater SET comment = ?" +
+                " WHERE task_id = ? AND rater_type = 'LEADER'", "上一轮的评语", firstTask);
+
+        // 重新发起一轮任务（同一张页面复用，任务另开一条），新任务没有评语
+        task(sheet, 1);
+
+        PaTestData.login(PaTestData.LEADER);
+        assertNull(reportService.subordinateReports(PaTestData.YEAR).get(0).getSuggestion(),
+                "换过任务后，旧任务上的评语不能再当作这一份报告的建议");
     }
 
     // ==================== 封存（2026-11-24，sql/64） ====================

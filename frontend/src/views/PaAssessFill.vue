@@ -27,23 +27,25 @@
           返回入口统一到左上角，与填写态同一份（2026-11-23 用户反馈）。
           原来回执页的返回是页脚一个居中按钮，同一个页面填写时在左上、提交后在页脚，位置会跳。
         -->
-        <div class="receipt-back">
-          <PaBackLink size="pc" @click="backToMine" />
-        </div>
-        <div class="receipt-headline">
-          <el-icon class="receipt-icon"><CircleCheckFilled /></el-icon>
-          <div>
-            <h1 class="receipt-title">评价已提交</h1>
-            <p class="receipt-sub">{{ page.message || '您的评价已锁定，不可再修改。' }}</p>
+        <div class="receipt-inner">
+          <div class="receipt-back">
+            <PaBackLink size="pc" @click="backToMine" />
           </div>
-        </div>
-        <div class="receipt-facts">
-          <span v-if="submitTimeText" class="receipt-fact">
-            提交于 <b>{{ submitTimeText }}</b>
-          </span>
-          <span v-if="page.raterTotal" class="receipt-fact">
-            评价进度 <b>{{ page.submittedCount ?? 0 }} / {{ page.raterTotal }}</b> 人已提交
-          </span>
+          <div class="receipt-headline">
+            <el-icon class="receipt-icon"><CircleCheckFilled /></el-icon>
+            <div>
+              <h1 class="receipt-title">评价已提交</h1>
+              <p class="receipt-sub">{{ page.message || '您的评价已锁定，不可再修改。' }}</p>
+            </div>
+          </div>
+          <div class="receipt-facts">
+            <span v-if="submitTimeText" class="receipt-fact">
+              提交于 <b>{{ submitTimeText }}</b>
+            </span>
+            <span v-if="page.raterTotal" class="receipt-fact">
+              评价进度 <b>{{ page.submittedCount ?? 0 }} / {{ page.raterTotal }}</b> 人已提交
+            </span>
+          </div>
         </div>
       </header>
 
@@ -159,36 +161,38 @@
           这里不带确认框 —— 选择是即时暂存的，退出不丢东西；拿一个「确定要离开吗」
           拦在中间，只会让人以为草稿会没。离开前静默补一次暂存，兜住最后一次 200ms 防抖。
         -->
-        <div class="fill-header-top">
-          <PaBackLink size="pc" @click="backToMine" />
-        </div>
-        <div class="fill-title">
-          能力测评 · {{ page.year }} 年度
-          <span v-if="page.dimensionName" class="fill-dimension">{{ page.dimensionName }}</span>
-        </div>
-        <div class="fill-meta">
-          <span>被测人：{{ page.targetName || '—' }}</span>
-          <span v-if="page.deptName">（{{ page.deptName }}）</span>
-          <span class="fill-role">您的身份：{{ page.raterTypeName }}</span>
-        </div>
-        <div class="fill-progress">
-          <div class="fill-progress-bar">
-            <div class="fill-progress-inner" :style="{ width: progressPercent + '%' }" />
+        <div class="fill-header-inner">
+          <div class="fill-header-top">
+            <PaBackLink size="pc" @click="backToMine" />
           </div>
-          <span class="fill-progress-text">
-            <template v-if="onCommentStep">评价意见 · 共 {{ totalElements }} 项已评完</template>
-            <template v-else>第 {{ displayIndex }} / {{ totalElements }} 项 · 已评 {{ ratedCount }}</template>
-          </span>
-          <el-button text type="primary" @click="openOverview">全部能力项一览</el-button>
+          <div class="fill-title">
+            能力测评 · {{ page.year }} 年度
+            <span v-if="page.dimensionName" class="fill-dimension">{{ page.dimensionName }}</span>
+          </div>
+          <div class="fill-meta">
+            <span>被测人：{{ page.targetName || '—' }}</span>
+            <span v-if="page.deptName">（{{ page.deptName }}）</span>
+            <span class="fill-role">您的身份：{{ page.raterTypeName }}</span>
+          </div>
+          <div class="fill-progress">
+            <div class="fill-progress-bar">
+              <div class="fill-progress-inner" :style="{ width: progressPercent + '%' }" />
+            </div>
+            <span class="fill-progress-text">
+              <template v-if="onCommentStep">评价意见 · 共 {{ totalElements }} 项已评完</template>
+              <template v-else>第 {{ displayIndex }} / {{ totalElements }} 项 · 已评 {{ ratedCount }}</template>
+            </span>
+            <el-button text type="primary" @click="openOverview">全部能力项一览</el-button>
+          </div>
+          <el-alert
+            v-if="weightTotal !== null && Math.abs(weightTotal - 100) > 0.001"
+            class="weight-alert"
+            type="warning"
+            :closable="false"
+            show-icon
+            :title="`能力项权重合计为 ${weightTotal}%，不等于 100%（按加权平均计算，不影响得分）`"
+          />
         </div>
-        <el-alert
-          v-if="weightTotal !== null && Math.abs(weightTotal - 100) > 0.001"
-          class="weight-alert"
-          type="warning"
-          :closable="false"
-          show-icon
-          :title="`能力项权重合计为 ${weightTotal}%，不等于 100%（按加权平均计算，不影响得分）`"
-        />
       </header>
 
       <main class="fill-body">
@@ -200,10 +204,17 @@
           </div>
           <div class="q-head">
             <h2 class="q-name">评价意见</h2>
-            <span class="q-required">必填</span>
+            <!-- 上级必填；360 选填（2026-11-28）—— 标出来，别让人猜 -->
+            <span v-if="commentRequired" class="q-required">必填</span>
+            <span v-else class="q-optional">选填</span>
           </div>
           <p class="q-desc">
-            请针对 {{ page.targetName || '被测人' }} 的整体表现给出文字评价，提交后不可修改。
+            <template v-if="commentRequired">
+              请针对 {{ page.targetName || '被测人' }} 的整体表现给出文字评价，提交后不可修改。
+            </template>
+            <template v-else>
+              可以针对 {{ page.targetName || '被测人' }} 的整体表现补充文字评价，也可以不填；提交后不可修改。
+            </template>
           </p>
           <el-input
             v-model="comment"
@@ -345,8 +356,11 @@
           >
             <span class="overview-index">{{ totalElements + 1 }}</span>
             <span class="overview-name">评价意见</span>
-            <span v-if="!commentMissing" class="overview-state is-done">已填写</span>
-            <span v-else class="overview-state">未填写</span>
+            <!-- 按实际有没有字判断：选填身份没写时 commentMissing 也是 false，
+                 用它会让 360 看到「已填写」 -->
+            <span v-if="commentFilled" class="overview-state is-done">已填写</span>
+            <span v-else-if="commentRequired" class="overview-state">未填写</span>
+            <span v-else class="overview-state">选填</span>
           </div>
         </div>
       </el-drawer>
@@ -384,6 +398,8 @@ const {
   missingCount,
   progressPercent,
   submitted,
+  commentRequired,
+  commentFilled,
   commentMissing,
   hasCommentStep,
   onCommentStep,
@@ -499,10 +515,23 @@ onUnmounted(dispose)
   min-height: 100vh;
 }
 
+/*
+  页头内容与正文同宽居中（2026-11-30 用户要求）。
+  改成「白底整条铺满、内容收进 900px」：背景和分隔线仍然通栏，否则页头会变成浮在灰底上的一块白砖；
+  收窄只作用在内层，横向内边距也跟着挪进去，保证标题左缘与下方题目卡片左缘在同一条竖线上。
+  900px 这个数与 .fill-body / .receipt-body 共用一套，改一处必须三处一起改。
+*/
 .fill-header {
-  padding: 20px 24px 16px;
+  padding: 20px 0 16px;
   background: #fff;
   border-bottom: 1px solid #e5e6eb;
+}
+
+.fill-header-inner {
+  max-width: 900px;
+  margin: 0 auto;
+  padding: 0 24px;
+  box-sizing: border-box;
 }
 
 /* 返回按钮独占一行，标题回到左上角；两者不再抢同一行的空间。样式在 PaBackLink 里 */
@@ -570,10 +599,18 @@ onUnmounted(dispose)
 
 /* ==================== 已提交回执页 ==================== */
 
+/* 与填写态同一套：白底通栏、内容 900px 居中，填写→提交后左缘不跳位置 */
 .receipt-header {
-  padding: 20px 24px 24px;
+  padding: 20px 0 24px;
   background: #fff;
   border-bottom: 1px solid #e5e6eb;
+}
+
+.receipt-inner {
+  max-width: 900px;
+  margin: 0 auto;
+  padding: 0 24px;
+  box-sizing: border-box;
 }
 
 /* 与填写态的 .fill-header-top 同间距，填写→提交后标题不跳位置 */
@@ -992,6 +1029,12 @@ onUnmounted(dispose)
 
 .comment-step .q-required {
   color: #d4380d;
+}
+
+/* 360 测评人的意见是选填：灰色，不要用必填的红色去催 */
+.comment-step .q-optional {
+  font-size: 13px;
+  color: #86909c;
 }
 
 .comment-step :deep(.el-textarea__inner) {

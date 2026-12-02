@@ -34,6 +34,9 @@ import java.util.Map;
  *
  * <p><b>文件大小限制 20MB</b>（application.yml 的 multipart 配置）：客户这份能力模型
  * 实测 25 个 sheet、130KB。留到 20MB 是因为带图片的模板会大很多，而导入只读文字。</p>
+ *
+ * <p><b>谁能用（2026-12-01 方案 C）</b>：取消写权限判定，能看到这个页面的人就能导入，
+ * 只要求登录。会话仍只校验「归属本人」—— 各人只能看自己那条，互相不串。</p>
  */
 @Tag(name = "能力结构导入", description = "Excel 批量导入岗位能力模型（AI 识别 + 人机确认）")
 @RestController

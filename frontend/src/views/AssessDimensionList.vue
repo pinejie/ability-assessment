@@ -15,13 +15,6 @@
         <el-table :data="dimensionList" class="data-table">
           <el-table-column prop="id" label="ID" width="70" />
           <el-table-column prop="dimensionName" label="维度名称" min-width="150" />
-          <el-table-column prop="dimensionCode" label="编码" width="120">
-            <template #default="{ row }">
-              <span v-if="row.dimensionCode">{{ row.dimensionCode }}</span>
-              <span v-else class="text-muted">-</span>
-            </template>
-          </el-table-column>
-          <el-table-column prop="description" label="描述" min-width="180" show-overflow-tooltip />
           <el-table-column label="所属分部（授权分部）" min-width="200" show-overflow-tooltip>
             <template #default="{ row }">
               <template v-if="row.subcompanys && row.subcompanys.length">
@@ -83,12 +76,18 @@
             </template>
           </el-table-column>
           <el-table-column prop="sort" label="排序" width="80" />
-          <el-table-column label="操作" :width="userStore.isSuperAdmin ? 300 : 230" fixed="right">
+          <!-- 4 个链接按钮并排约 228px，230 会卡在临界值导致换行，留余量并强制单行 -->
+          <el-table-column label="操作" :width="270" fixed="right" class-name="op-col">
             <template #default="{ row }">
               <el-button link type="primary" @click="handleConfigAuth(row)">授权配置</el-button>
-              <!-- 集成配置里存着各系统的 client_secret，只有超管能看能改 -->
+              <!--
+                集成配置 2026-11-27 起对管理员可见但只读：排查登录/推送问题时，
+                管理员要能看到这个维度接的是哪套系统、地址是什么。页面上不给保存入口，
+                变更走改代码发版，所以不再按超管身份藏按钮。
+                密钥明文仍是超管专属（弹窗里的眼睛由 readonly 收掉）。
+              -->
               <el-button
-                v-if="userStore.isSuperAdmin"
+                v-if="userStore.isAdmin"
                 link
                 type="primary"
                 @click="handleConfigIntegration(row)"
@@ -250,12 +249,13 @@
       </template>
     </el-dialog>
 
-    <!-- 集成配置（单点登录 / 消息推送），仅超管可见 -->
+    <!-- 集成配置（单点登录 / 消息推送）：管理员可见，只读 -->
     <DimensionIntegrationDialog
-      v-if="userStore.isSuperAdmin && integrationTarget"
+      v-if="userStore.isAdmin && integrationTarget"
       v-model="integrationDialogVisible"
       :dimension-id="integrationTarget.id"
       :dimension-name="integrationTarget.dimensionName"
+      readonly
     />
   </div>
 </template>
@@ -602,6 +602,11 @@ const handleSaveAuths = async () => {
 </script>
 
 <style scoped>
+/* 操作列按钮强制单行：列宽敞开后仍防止窄屏/字体放大时折行 */
+:deep(.op-col .cell) {
+  white-space: nowrap;
+}
+
 .page-container {
   display: flex;
   flex-direction: column;

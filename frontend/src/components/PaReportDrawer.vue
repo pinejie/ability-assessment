@@ -97,20 +97,28 @@
             <span class="num">{{ row.weight == null ? '—' : row.weight }}</span>
           </template>
         </el-table-column>
-        <el-table-column label="自评" width="100" align="center">
+        <el-table-column label="自评" width="130" align="center">
           <template #header>
             <div>自评</div>
             <!-- 自评不进任何公式（口径 #13）：页面上必须写出来，否则「自评 5 分但总分 3.8」会被当成算错 -->
             <div class="col-hint">不参与计算</div>
           </template>
           <template #default="{ row }">
+            <!--
+              2026-12-01 需求：逐人得分与「综合得分」同一个长相 —— 「分数 · 档位名」。
+              原来这一格是「4分」小胶囊，与末列的「4.00 · 高手」并排像两种数据；
+              档位名由后端按岗位分值区间（uf_pa_band）算好给，前端只负责排版。
+              悬浮仍给完整等级名（该能力项自己的刻度，如「4分 · 引领/高手」）。
+            -->
             <el-tooltip
               v-if="row.selfLevelName"
               :content="levelTip(row.selfLevelName, row.selfScore)"
               placement="top"
             >
-              <span class="level-chip level-chip-self">
-                {{ shortLevel(row.selfLevelName, row.selfScore) }}
+              <!-- 灰调保留（sc-self 只改颜色不改结构）：自评不计分这件事靠颜色提示，
+                   不靠换一种写法 —— 换写法就又变回「同一个数两种长相」了 -->
+              <span class="sc-self">
+                <ScoreWithBand :score="row.selfScore" :band="row.selfBandName" />
               </span>
             </el-tooltip>
             <span v-else class="muted">未评</span>
@@ -124,14 +132,14 @@
           就是看不出是谁评的，挂个角色提示等于把上级身份点出来了。
           姓名只在管理员视角出现，格式与 360 列一致。
         -->
-        <el-table-column :label="leaderColumnLabel" width="100" align="center">
+        <el-table-column :label="leaderColumnLabel" width="130" align="center">
           <template #default="{ row }">
             <el-tooltip
               v-if="row.leaderLevelName"
               :content="levelTip(row.leaderLevelName, row.leaderScore)"
               placement="top"
             >
-              <span class="level-chip">{{ shortLevel(row.leaderLevelName, row.leaderScore) }}</span>
+              <ScoreWithBand :score="row.leaderScore" :band="row.leaderBandName" />
             </el-tooltip>
             <span v-else class="muted">未评</span>
           </template>
@@ -141,7 +149,7 @@
           v-for="(rater, idx) in raterColumns"
           :key="rater.key"
           :label="rater.label"
-          width="100"
+          width="130"
           align="center"
         >
           <template #default="{ row }">
@@ -150,9 +158,10 @@
               :content="levelTip(row.rater360s[idx].levelName, row.rater360s[idx].score)"
               placement="top"
             >
-              <span class="level-chip level-chip-360">
-                {{ shortLevel(row.rater360s[idx].levelName, row.rater360s[idx].score) }}
-              </span>
+              <ScoreWithBand
+                :score="row.rater360s[idx].score"
+                :band="row.rater360s[idx].bandName"
+              />
             </el-tooltip>
             <!--
               未分配 ≠ 未评（2026-11-23 起 360 按项指派）：
@@ -210,6 +219,7 @@ import { computed, h, ref } from 'vue'
 import type { VNode } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { sealReport, unsealReport } from '@/api/paReport'
+import { ScoreWithBand } from './ScoreWithBand'
 import type { PaReportDetail } from '@/types/paReport'
 
 const props = defineProps<{
@@ -332,11 +342,12 @@ const statusTagType = (status: number): 'info' | 'warning' | 'success' => {
 }
 
 /**
- * 等级芯片上只显示分值（2026-11-23）。
+ * 悬浮提示里的短写法（2026-11-23，2026-12-01 收窄用途）。
  *
- * 等级名是「3分 · 精进/能手」这种长串，逐人展开后一屏能塞 5~6 个这样的人，
- * 列宽 100px 会被挤成两行。页面要的是「谁给了几分」的对比，档位名称在
- * 模型页看得到，这里取分值就够。完整等级名放 tooltip，需要时 hover 可见。
+ * <p>2026-12-01 起格子本体改成「分数 · 档位名」（{@code ScoreWithBand}），
+ * 这个函数只剩 {@link levelTip} 在用 —— 悬浮里先给「4分」，再补完整等级名，
+ * 读起来是「4分 · 4分 · 引领/高手」；所以下面 levelTip 里做了等值判断，
+ * 分数与等级名前缀相同时不重复。
  *
  * 分值优先取评级快照里的 score（等级改名/改分后历史数据仍准）；
  * score 缺失时才从等级名开头剥数字，最后回退成整串名字。
@@ -350,10 +361,20 @@ const shortLevel = (levelName: string | null, score: number | null): string => {
   return m ? `${m[1]}分` : (levelName ?? '—')
 }
 
-/** 等级芯片的 tooltip 内容：分值 + 完整等级名 */
+/**
+ * 格子的 tooltip 内容：分值 + 完整等级名。
+ *
+ * <p>格子上写的是「4.00 · 高手」（岗位区间档位），悬浮补的是「4分 · 引领/高手」
+ * （该能力项自己的等级刻度）—— 两者故意不同，前者回答「这一项算哪一档」，
+ * 后者回答「他当初选的是哪个等级」。分数与等级名前缀重合时只留等级名，不写两遍。
+ */
 const levelTip = (levelName: string | null, score: number | null): string => {
+  if (!levelName) {
+    return shortLevel(levelName, score)
+  }
   const short = shortLevel(levelName, score)
-  return levelName && levelName !== short ? `${short} · ${levelName}` : short
+  // 等级名本身已带「4分 · 」前缀时不再前置一次
+  return levelName.startsWith(short) ? levelName : `${short} · ${levelName}`
 }
 
 /**
@@ -415,7 +436,9 @@ const spanMethod = ({ rowIndex, columnIndex }: { rowIndex: number; columnIndex: 
  *
  * <p><b>末列给的是 VNode 而不是字符串</b>（2026-11-24 需求）：合计行的综合得分要和明细行
  * 长得一样 —— 「5.00 · 专家」，数字正常色、描述淡色小一号。字符串合计只有一个文本节点，
- * 套不出这种结构；el-table 的 footer 把 {@code sums[i]} 原样塞进单元格，给 VNode 就能渲染。</p>
+ * 套不出这种结构；el-table 的 footer 把 {@code sums[i]} 原样塞进单元格，给 VNode 就能渲染。
+ * 2026-12-01 自评 / 上级两列的合计也改成同一写法（{@code ScoreWithBand}），
+ * 否则明细行是「4.00 · 高手」、合计行是光秃秃的「4.00」，同一列两种长相。</p>
  *
  * <p>三处「描述」用的都是<b>岗位分值区间的等级名</b>（新手/熟手/能手/高手/专家）：
  * 头部总得分、合计行、明细行（{@code itemBandName}）。明细行另有 {@code itemLevelName}
@@ -429,16 +452,17 @@ const summaryMethod = ({ columns }: { columns: unknown[] }): (string | VNode)[] 
   sums[0] = '合计'
   const weightTotal = d.rows.reduce((acc, r) => acc + (r.weight ?? 0), 0)
   sums[2] = String(Number(weightTotal.toFixed(2)))
-  // 3 自评 / 4 测评人1(上级) 是固定位置（在 360 列之前）
-  sums[3] = d.selfScore == null ? '—' : d.selfScore.toFixed(2)
-  sums[4] = d.leaderScore == null ? '—' : d.leaderScore.toFixed(2)
+  // 3 自评 / 4 测评人1(上级) 是固定位置（在 360 列之前）。
+  // 档位名与总得分的 bandName 同一把尺子：合计行给的是整份报告的加权平均，判的就是这个分。
+  sums[3] = h(ScoreWithBand, { score: d.selfScore, band: d.bandName })
+  sums[4] = h(ScoreWithBand, { score: d.leaderScore, band: d.bandName })
   // 综合得分永远在末列：与明细行同一套写法（分数 + 点 + 描述）
   sums[columns.length - 1] = h(ScoreWithBand, { score: d.totalScore, band: d.bandName })
   return sums
 }
 
 /**
- * 「分数 · 描述」的统一写法（2026-11-24）。
+ * 「分数 · 描述」的统一写法（2026-11-24；2026-12-01 抽到 components/ScoreWithBand.ts 共用）。
  *
  * <p>明细行的项得分、合计行的总得分、抽屉头部的总得分，三处必须是同一个样子 ——
  * 否则同一个数字在页面上有两个长相，读的人会怀疑是不是两回事。</p>
@@ -448,17 +472,12 @@ const summaryMethod = ({ columns }: { columns: unknown[] }): (string | VNode)[] 
  * 函数式组件既能写进模板，也能在合计行里用 {@code h(ScoreWithBand, ...)} 生成单元格内容。</p>
  *
  * <p>没出分显示「—」；有分没描述就只给分数（存量岗位可能没配分值区间）。</p>
+ *
+ * <p>2026-12-01 挪出去的原因：下属报告列表也要这一列写法。样式随之全局化
+ * （{@code styles/score-band.css}），不再由本组件自己的非 scoped 块兜着 ——
+ * 两个使用方各写一遍，迟早一处忘了改。</p>
  */
-const ScoreWithBand = (props: { score: number | null; band?: string | null }): VNode => {
-  if (props.score == null) {
-    return h('span', { class: 'sc-wrap' }, [h('span', { class: 'muted' }, '—')])
-  }
-  const children: VNode[] = [h('span', { class: 'num sc-value' }, props.score.toFixed(2))]
-  if (props.band) {
-    children.push(h('span', { class: 'sc-band' }, props.band))
-  }
-  return h('span', { class: 'sc-wrap' }, children)
-}
+
 
 /** 提交时间只到分钟：秒对「谁说的」没有意义，反而让每行更长 */
 const formatTime = (iso: string | null): string => {
@@ -539,24 +558,9 @@ const formatTime = (iso: string | null): string => {
   border-bottom: 1px dashed #a0cfff;
   cursor: help;
 }
-.level-chip {
-  display: inline-block;
-  padding: 0 8px;
-  border-radius: 10px;
-  font-size: 12px;
-  line-height: 22px;
-  background: #eef6ff;
-  color: #1d4f91;
-}
-/* 自评用灰底：视觉上就与「计入总分」的几列区分开 */
-.level-chip-self {
-  background: #f4f4f5;
-  color: #606266;
-}
-/* 360 用浅绿：一眼能看出「这一列是外部视角」，与上级区分 */
-.level-chip-360 {
-  background: #eefaf3;
-  color: #1c6b47;
+/* 自评格改用 ScoreWithBand 后仍保留灰调：颜色区分「不计分」，写法与其他列一致 */
+.sc-self {
+  opacity: 0.75;
 }
 .col-hint {
   font-size: 11px;
@@ -614,29 +618,10 @@ const formatTime = (iso: string | null): string => {
 
 <style>
 /*
- * 「分数 · 描述」这一组样式**不能写在 scoped 块里**（2026-11-24）。
- *
- * ScoreWithBand 是函数式组件，内部节点由 h() 现造，不带 data-v-xxx —— scoped 规则
- * 匹配不到它们，表现为「·」分隔符不出现、描述是黑字同字号，数字和描述糊成一串。
- * 类名已加 sc- 前缀避免漏到全局，所以放在非 scoped 块里是安全的。
+ * 「分数 · 描述」（.sc-*）已经搬到 styles/score-band.css 全局生效（2026-12-01），
+ * 下属报告列表也要用同一套写法 —— 留在这里就等于「只有本组件里长得对」。
+ * 本块只保留抽屉自己的表尾样式。
  */
-.sc-wrap {
-  white-space: nowrap;
-}
-.sc-value {
-  font-variant-numeric: tabular-nums;
-  font-weight: 600;
-}
-/* 描述跟在分值后面：同色但更淡更小，读起来是「3.67 · 精进/能手」一个词组，不是两列数据 */
-.sc-band {
-  margin-left: 4px;
-  font-size: 12px;
-  color: #909399;
-}
-.sc-band::before {
-  content: '·';
-  margin-right: 4px;
-}
 .pa-report-drawer-table .el-table__footer-wrapper .el-table__cell {
   font-weight: 600;
   background: #fafafa;

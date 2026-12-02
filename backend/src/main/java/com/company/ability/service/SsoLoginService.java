@@ -22,6 +22,21 @@ public interface SsoLoginService {
     String buildLoginRedirectUrl(Long dimensionId, String from);
 
     /**
+     * 同上，外加一个<b>原样透传</b>给对方的凭证。
+     *
+     * <p>入口链接形如 {@code /api/v1/auth/sso/login?p=8&token=T}：这个 {@code token} 是
+     * 易捷宝 2.0 钉钉端生成的 60 秒一次性凭证，本端不解析、不存储，只负责带到 authorize 的
+     * query 上（为什么只能放 query，见 {@code IdentityProvider#buildAuthorizeUrl} 的说明）。
+     * 不带的后果是对方认不出用户、把已登录的人再赶去登录一次 —— 不报错，只是体验差。</p>
+     *
+     * <p><b>是否使用由协议决定</b>：泛微与标准 OAuth2 的入口没有这个参数，
+     * 它们的 Provider 走默认实现直接忽略，行为与改造前完全一致。</p>
+     *
+     * @param passthrough 入口带来的一次性凭证；null/空表示没有
+     */
+    String buildLoginRedirectUrl(Long dimensionId, String from, String passthrough);
+
+    /**
      * 处理回调：校验 state → 按该维度配置的协议兑换出身份值 →
      * 按该维度配置的匹配字段查在职人员 → 签发本系统 JWT
      *

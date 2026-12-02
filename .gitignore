@@ -54,6 +54,9 @@ temp/
 # 本地敏感配置（SSO client-secret / JWT 密钥），勿提交
 backend/config/secret.yml
 
+# 打包前的旧 jar 备份，单个 58MB，不入库
+backend/app.jar.bak-*
+
 # 调试产物：E2E 截图与临时校验脚本。
 # 截图里是真实员工姓名/部门等个人信息，不能进仓库；
 # 脚本是一次性排查用品，留在本地即可。
@@ -63,3 +66,5 @@ backend/config/secret.yml
 
 # 文档配图只留 docs/pa-import-shots/ 一份，根目录副本不入库
 docs/*.png
+# 报告页截图是真实员工姓名/部门/评价内容，仓库公开，不入库（含子目录）
+docs/sub-report-shots/

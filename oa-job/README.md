@@ -94,6 +94,49 @@ CREATE INDEX IX_pushmsg_pending ON dbo.uf_push_msg (status, id);
 
 ## 四、部署
 
+> **2026-11-27 更新**：本任务现在可以同时服务**多套泛微**。每套泛微各自跑一份本任务
+> （代码完全相同），测评后端按维度配置把消息写到对应的那套库里。
+> 新环境部署清单见下面的「4.0 新泛微接入」。
+
+### 4.0 新泛微接入（第二套及以后）
+
+测评侧要往一套新泛微推消息，两边各做几件事。**顺序不能反**：先让对方那边能收，
+再把测评指过去；反过来会出现「配好了却一条不发」。
+
+**新泛微这边（一次性）**
+
+1. 在它的 `ecology` 库里建 `uf_push_msg`：`sql/40-create-push-msg.sql` + `sql/67-push-msg-channel.sql`
+   （**`channel` 列不能省** —— 任务按 `channel='weaver'` 捞，缺列任务直接报错）
+2. 消息中心 → 消息类型，建一个「能力测评提醒」，记下它的 `typecode`（**新库的 id，不是 596**）
+3. 消息中心 → 移动端配置，确认 `MESSAGETYPEID` 含 `,<typecode>,`
+4. `weaver_message_center.properties` 里 `InnerMessage=1`、`PublishMessage=1`
+5. 把本任务打包进新泛微的 `ecology/classbean/`，注册定时任务（同下文第 5 步）
+
+**测评侧这边**
+
+在部署配置（`~/.config/ability-backend.env`）里加四项，然后重启后端：
+
+```bash
+PUSH_WEAVER_NEW_DB_URL=jdbc:sqlserver://<新库地址>:1433;databaseName=ecology;encrypt=false
+PUSH_WEAVER_NEW_DB_USER=...
+PUSH_WEAVER_NEW_DB_PASSWORD=...
+PUSH_WEAVER_NEW_MSG_TYPE=<第 2 步记下的 typecode>
+```
+
+`application.yml` 里已经声明好目标 `oa-7080`（`resolve-by: workcode`）。
+只有四项齐了，配置页的「推送到」下拉里才会出现 `oa-7080`；齐之前它不出现，
+也不会有人误选一个连不上的目标。
+
+最后在「维度管理 → 集成配置 → 消息推送」里把相关维度的「推送到」改成 `oa-7080`。
+
+> ⚠️ **`resolve-by: workcode` 不能改成 none**。两套泛微里同一个人的 `HrmResource.id`
+> 完全不同（实测陆嘉民：老库 4345 / 新库 1414）。写 none 就是拿老 id 往新库插，
+> 消息会发给新库里恰好是 1414 的那个人 —— 静默发错，比发不出去严重。
+
+> ⚠️ **`PUSH_WEAVER_NEW_MSG_TYPE` 留空（=0）时任务不入队**，测评日志里会有
+> 「推送目标 oa-7080 没有配置消息类型码」。这是有意的：拿 596 硬写，
+> 在新库里可能是完全另一个分类。
+
 ### 1. 建表
 
 ```bash
@@ -107,11 +150,15 @@ DB_USER=xxx DB_PASSWORD=xxx node sql/run-ddl.js 40-create-push-msg.sql
 
 测评使用**专属类型「能力测评提醒」`typecode = 596`**（`ECOLOGY_MESSAGE_TYPE` 中
 `id=596 / SOURCENAME=能力测评提醒 / ecology_message_groupid=18`，2026-11-14 由 2505 创建）。
+**596 是老泛微的 id**，新泛微要单独建一个、记下它自己的 id，填进 `PUSH_WEAVER_NEW_MSG_TYPE`。
 
 历史：在此之前测评借用的是泛微内置的「自定义提醒」`typecode = 36`，副作用是测评消息
 落到「流程阅知提醒」分类下（36 的 `SOURCENAME` 就是这个，分组 groupid=2 流程组），
-和流程阅知、合同类消息混在一起。2026-11-14 专属类型建好后已切换，
-改的是 `AssessPushService.MSG_TYPE_ASSESS`，只需改这一处常量。
+和流程阅知、合同类消息混在一起。2026-11-14 专属类型建好后已切换。
+
+> 2026-11-27 起类型码不再写死在测评代码里，而是**目标的属性**
+> （`push.weaver.targets.<目标>.default-msg-type`），维度还可以用
+> `push_extra_json` 覆盖。所以「改类型码」现在改的是部署配置，不再改代码。
 
 > 切换只影响之后新入队的消息；`uf_push_msg` 里历史 `msg_type=36` 的行保持原样。
 
@@ -195,6 +242,86 @@ VALUES (2505, 36, '报销单待审批', '您有 1 张报销单待审批，请及
 
 日志前缀统一为 `[PushMsgJob]`。
 
+### 6.1 「任务在跑但消息一直不动」——2026-11-27 新泛微实案
+
+新泛微出现过一种没有任何报错、却完全不工作的状态，值得单列：
+
+| 观察到的 | 值 |
+|---|---|
+| `ScheduleRunLog` | 每分钟一条，1314 次运行，无间断 |
+| `integration.log` | 只有 `任务开始` / `任务结束，耗时 0 ms` |
+| 队列表 | 待发消息 17 小时 `status=0`，`last_error` 是 NULL |
+| `uf_push_msg` 索引访问计数 | 3 分钟 3 次运行，**seek/scan 全为 0** |
+
+结论：任务确实被调起来了，但**一次都没读到队列表**，而且无声无息。
+
+三个原因叠在一起才会这么安静：
+
+1. **泛微的 `RecordSet.executeQuery()` 在 SQL 出错时返回 `false`，不抛异常。**
+   旧代码不检查返回值，查一张不存在的表得到的空结果集和「没有待发消息」完全一样，
+   直接 `return`，日志里一个字符都不留。
+2. **`catch (Exception)` 接不住 `Error`。** `NoClassDefFoundError`（缺 cloudstore 包）、
+   `NoSuchMethodError`（jar 版本对不上）都是 `Error`，会穿透到 `finally`，
+   于是日志里就只剩「任务开始 → 任务结束」。
+3. **泛微对表有表级缓存，外部系统写进去的数据它看不见。**（这就是本次真正的根因）
+
+关于第 3 点，它是这个故障最阴的地方，值得说清楚：
+
+- `uf_push_msg` 是**测评后端直接写库**的队列表，绕过了泛微的持久层。
+  泛微这边的表缓存感知不到变更，不会被它失效。
+- 表现是：任务照常每分钟跑，`executeQuery` **返回 true**（不是 false，SQL 没出错），
+  日志把完整 SQL 打出来了，`查待发失败` 一次都没出现 —— 但读回来的是缓存的旧快照，
+  所以「取到待发消息 0 条」。
+- 探针也一起被坑：`环境自检` 报「总行数=1」，而表里实际已经有 2 行。
+- 交叉验证：为这个查询量身定做的索引 `IX_pushmsg_channel_pending (channel,status,id)`，
+  `sys.dm_db_index_usage_stats` 里最后 seek 时间戳停在 2 小时前，尽管任务其间跑了 900+ 次。
+
+修复：每次读 `uf_push_msg` 之前先调 `CleanTablesCacheUtils.cacheTablerefresh("uf_push_msg")`
+（内部走 `weaver.monitor.cache.CacheFactory.getInstance().removeCache(tables)`）。
+**凡是读外部系统写入的表，都要走这一步** —— 这是通用规律，不是这张表的特例。
+
+因为 `weaver.monitor.cache` 是泛微自带的包，`clearTableCache()` 接的是
+`Throwable` 而不是 `Exception`：包不在时抛 `NoClassDefFoundError`，
+原则是**刷缓存失败只降级为「不刷」，推送照常进行**，不能让任务起不来。
+
+所以 2026-11-27 这版加了诊断探针 + 缓存刷新。日志现在长这样：
+
+```
+[PushMsgJob] 任务开始 build=2026-11-27-cachefix-1
+[PushMsgJob] 加载位置=file:/d:/WEAVER/ecology/classbean/        ← 跑的是哪份 class
+[PushMsgJob] 环境: 服务器=172.19.10.19 库=ecology 库用户=dbo 登录名=sa   ← 连的哪个库
+[PushMsgJob] uf_push_msg 总行数=1                                ← 表在不在
+[PushMsgJob] step=1 检查消息中心开关
+[PushMsgJob] step=2 InnerMessage=开
+[PushMsgJob] 已刷新表缓存 uf_push_msg                             ← 缓存刷成功
+[PushMsgJob] step=3 取待发消息
+[PushMsgJob] 查待发 executeQuery 返回 true
+[PushMsgJob] step=4 取到待发消息 1 条
+[PushMsgJob] step=5 处理 id=2, receiverId=1414, msgType=1256
+...
+```
+
+**怎么读：**
+
+- 只有 `任务开始` 和 `任务结束`，中间的探针一条都没有 → 加载的还是旧 class，
+  部署没生效（或被另一个 ClassLoader 抢先加载）。看「加载位置」即可确认。
+- 有 `加载位置` 但没有 `环境:` → `executeQuery` 直接返回了 false。
+- `已刷新表缓存 uf_push_msg` 变成 `刷新表缓存失败` → 泛微包不兼容，看后面跟的异常类名。
+- `查待发 executeQuery 返回 false` → SQL 执行出错，表名/列名/权限有问题。
+- `step=4 取到待发消息 0 条` → 任务正常工作，是队列真的空（前提：上面那行缓存刷成功了）。
+
+> 探针默认 **10 分钟打一次**（`DIAG_INTERVAL_MS`），避免把 `integration.log` 刷满。
+> 排查期想每轮都看，把它改成 `0`。问题定位后应整段删掉 —— 探针不是常驻功能。
+
+### 6.2 重新打包
+
+Windows 上双击 `oa-job/build-classbean.cmd`（用服务器自己的 jar 编译，
+避免 jar 版本不一致导致 `NoSuchMethodError`）。脚本现在一次编译两个文件
+（`CleanTablesCacheUtils.java` + `PushMsgJob.java`，后者依赖前者）。产出 `build\com\...`，
+覆盖到 `ecology\classbean\`，然后到后台定时任务里点一次保存触发重新加载。
+
+**改完代码一定要改 `BUILD_TAG`**，否则无法从日志确认服务器上跑的是新是旧。
+
 ---
 
 ## 七、类信息
@@ -205,6 +332,8 @@ VALUES (2505, 36, '报销单待审批', '您有 1 张报销单待审批，请及
 | 基类 | `weaver.interfaces.schedule.BaseCronJob` |
 | 主表 | `uf_push_msg` |
 | 依赖 | `Util_Message`、`MessageBean`、`MessageType`（位于 `ecology/WEB-INF/lib` 的 cloudstore 开发包） |
+| 依赖 | `weaver.monitor.cache.CacheFactory`（泛微表缓存，用于 `CleanTablesCacheUtils`） |
+| 依赖 | `org.apache.commons.lang3.StringUtils`（`WEB-INF/lib` 自带） |
 
 cloudstore 是泛微云商店模块的包。本环境已具备 —— 证据不是查文件，是任务真的发出去了：
 7 条推送全部 `status=1`，泛微归档表里能看到对应的测评标题。类缺失的话

@@ -66,6 +66,14 @@ export interface PaRater360ItemBrief {
   raterText: string | null
 }
 
+/** 一个没收到消息的评价人 */
+export interface PaSkippedNotice {
+  receiverId: number
+  name: string
+  /** 直接展示给操作人看的原因 */
+  reason: string
+}
+
 /** 发起结果 */
 export interface PaTaskCreateResult {
   taskId: number
@@ -77,6 +85,8 @@ export interface PaTaskCreateResult {
   raters: PaRaterLink[]
   noticeCount: number
   noticeError: string | null
+  /** 没收到消息的评价人；消息按收件人所属维度分流后，算不出维度的人不推 */
+  skipped: PaSkippedNotice[] | null
 }
 
 /** 一个登不进系统的人 */
@@ -214,6 +224,9 @@ export interface PaFillPage {
   draft?: Record<string, number>
   draftVersion?: number
   comment?: string | null
+  /** 有这个身份的这一栏（上级/360 有，自评没有）—— 决定这一步显不显示 */
+  commentEnabled?: boolean
+  /** 必须填（仅上级）—— 只影响能不能提交 */
   commentRequired?: boolean
   submittedCount?: number
   raterTotal?: number

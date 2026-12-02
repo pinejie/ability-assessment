@@ -89,6 +89,34 @@ jwt:
   secret: ${JWT_SECRET:your-secret-key-must-be-at-least-32-characters-long}
   expiration: 7200  # 2小时（秒）
 
+# 消息推送的部署级配置。
+# ------------------------------------------------------------
+# 维度配置页只记「渠道 + 目标名字」，连接信息全在这里 —— 数据库账号不该能从页面上填。
+# 一个渠道可以挂多个目标：两套泛微的代码完全一样，只是连的库不同、人员 id 不通用。
+# 维度没指定目标时用 default-target。
+#
+# 老泛微用 primary: true —— 它与测评同库，复用应用自己的数据源，不额外建池。
+# 新泛微填 url/username/password（走环境变量，仓库零明文），
+# 且 resolve-by 必须写 workcode：两套泛微的同一个人 id 完全不同（实测老 4345 / 新 1414），
+# 拿老 id 往新库写会把消息发给一个不相干的人。
+push:
+  weaver:
+    default-target: oa-8080
+    targets:
+      oa-8080:
+        primary: true
+        default-msg-type: 596
+        resolve-by: none
+      oa-7080:
+        url: ${PUSH_WEAVER_NEW_DB_URL:}
+        username: ${PUSH_WEAVER_NEW_DB_USER:}
+        password: ${PUSH_WEAVER_NEW_DB_PASSWORD:}
+        # 新泛微的消息类型码要单独登记，不能沿用 596（那是老库的自增 id）。
+        # 0 ＝ 还没登记：此时往这个目标入队会被拒绝并记 ERROR，不会拿 596 硬写 ——
+        # 596 在新库里可能是完全另一个分类。登记后把新库的 id 填进 PUSH_WEAVER_NEW_MSG_TYPE。
+        default-msg-type: ${PUSH_WEAVER_NEW_MSG_TYPE:0}
+        resolve-by: workcode
+
 # 能力结构导入（sql/55 会话表 + POI 读表 + 模型认结构）
 pa:
   import:

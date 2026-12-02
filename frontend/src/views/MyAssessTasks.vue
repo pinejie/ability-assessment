@@ -157,52 +157,103 @@
           您作为直接上级可以直接查看下属的测评结果（只读，不含测评人姓名）
         </p>
 
-        <el-table
-          v-if="subReports.length"
-          v-loading="subLoading"
-          :data="subReports"
-          border
-          @row-click="openSubReport"
-        >
-          <el-table-column prop="year" label="年度" width="90" />
-          <el-table-column prop="resourceName" label="姓名" width="110">
-            <template #default="{ row }">{{ row.resourceName || '—' }}</template>
-          </el-table-column>
-          <el-table-column prop="dimensionName" label="测评维度" width="120">
-            <template #default="{ row }">{{ row.dimensionName || '—' }}</template>
-          </el-table-column>
-          <el-table-column prop="deptName" label="部门" min-width="160" show-overflow-tooltip>
-            <template #default="{ row }">{{ row.deptName || '—' }}</template>
-          </el-table-column>
-          <el-table-column prop="postName" label="岗位" min-width="150" show-overflow-tooltip>
-            <template #default="{ row }">{{ row.postName || '—' }}</template>
-          </el-table-column>
-          <el-table-column label="状态" width="100">
-            <template #default="{ row }">
-              <el-tag :type="reportStatusTagType(row.status)" size="small">{{ row.statusName }}</el-tag>
-            </template>
-          </el-table-column>
-          <el-table-column label="360 测评人" width="110" align="center">
-            <template #default="{ row }">{{ row.rater360Count }} 人</template>
-          </el-table-column>
-          <el-table-column label="总得分" width="110" align="right">
-            <template #default="{ row }">
-              <span v-if="row.totalScore != null" class="num">{{ row.totalScore.toFixed(2) }}</span>
-              <span v-else class="muted">—</span>
-            </template>
-          </el-table-column>
-          <el-table-column label="等级说明" width="120">
-            <template #default="{ row }">
-              <el-tag v-if="row.bandName" :type="bandTagType(row.bandName)" effect="light">{{ row.bandName }}</el-tag>
-              <span v-else class="muted">—</span>
-            </template>
-          </el-table-column>
-          <el-table-column label="操作" width="100" fixed="right">
-            <template #default="{ row }">
-              <el-button link type="primary" @click.stop="openSubReport(row)">查看报告</el-button>
-            </template>
-          </el-table-column>
-        </el-table>
+        <template v-if="subReports.length">
+          <!-- 明细表：这个 tab 从 2026-11-24 上线起就是这张表，2026-12-01 加评语汇总时保留原样 -->
+          <el-table
+            v-loading="subLoading"
+            :data="subReports"
+            border
+            @row-click="openSubReport"
+          >
+            <el-table-column prop="year" label="年度" width="90" />
+            <el-table-column prop="resourceName" label="姓名" width="110">
+              <template #default="{ row }">{{ row.resourceName || '—' }}</template>
+            </el-table-column>
+            <el-table-column prop="dimensionName" label="测评维度" width="120">
+              <template #default="{ row }">{{ row.dimensionName || '—' }}</template>
+            </el-table-column>
+            <el-table-column prop="deptName" label="部门" min-width="160" show-overflow-tooltip>
+              <template #default="{ row }">{{ row.deptName || '—' }}</template>
+            </el-table-column>
+            <el-table-column prop="postName" label="岗位" min-width="150" show-overflow-tooltip>
+              <template #default="{ row }">{{ row.postName || '—' }}</template>
+            </el-table-column>
+            <el-table-column label="状态" width="100">
+              <template #default="{ row }">
+                <el-tag :type="reportStatusTagType(row.status)" size="small">{{ row.statusName }}</el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column label="360 测评人" width="110" align="center">
+              <template #default="{ row }">{{ row.rater360Count }} 人</template>
+            </el-table-column>
+            <el-table-column label="总得分" width="110" align="right">
+              <template #default="{ row }">
+                <span v-if="row.totalScore != null" class="num">{{ row.totalScore.toFixed(2) }}</span>
+                <span v-else class="muted">—</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="等级说明" width="120">
+              <template #default="{ row }">
+                <el-tag v-if="row.bandName" :type="bandTagType(row.bandName)" effect="light">{{ row.bandName }}</el-tag>
+                <span v-else class="muted">—</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="操作" width="100" fixed="right">
+              <template #default="{ row }">
+                <el-button link type="primary" @click.stop="openSubReport(row)">查看报告</el-button>
+              </template>
+            </el-table-column>
+          </el-table>
+
+          <!--
+            评语汇总（2026-12-01 业务需求，新增，不改上面的明细表）：只留三件事 —— 谁、多少分、给他的评价建议。
+            评分结果与等级说明合并成一列（和「综合得分」同一个渲染组件），节省横向空间给评语。
+          -->
+          <h4 class="sub-section-title">评价建议汇总</h4>
+          <el-table
+            v-loading="subLoading"
+            :data="subReports"
+            border
+            class="sub-report-table"
+            @row-click="openSubReport"
+          >
+            <el-table-column label="姓名" width="150">
+              <template #default="{ row }">
+                <div class="sub-name">{{ row.resourceName || '—' }}</div>
+                <!-- 同一人可能在不同维度下各有一份报告，姓名下带一行小字标出归属：
+                     这张汇总表没留维度列，不标就分不清两行同名的是不是同一个人 -->
+                <div v-if="row.dimensionName" class="sub-dim">{{ row.dimensionName }}</div>
+              </template>
+            </el-table-column>
+            <el-table-column label="评分结果" width="170">
+              <template #default="{ row }">
+                <ScoreWithBand :score="row.totalScore" :band="row.bandName" />
+              </template>
+            </el-table-column>
+            <!-- 评价建议：上级 + 各 360 的已提交评语（业务确认方案 A，2026-12-01）。
+                 默认两行截断，全文靠悬浮看 —— 一格里塞几百字会把这张表撑成文章。
+                 white-space 用 pre-line（不是 pre-wrap）：后端用「／」拼段，段内的换行要保留，
+                 段与段之间不该再各自换行。 -->
+            <el-table-column label="评价建议" min-width="320">
+              <template #default="{ row }">
+                <el-tooltip
+                  v-if="row.suggestion"
+                  :content="row.suggestion"
+                  placement="top"
+                  popper-class="sub-suggestion-tip"
+                >
+                  <span class="sub-suggestion">{{ row.suggestion }}</span>
+                </el-tooltip>
+                <span v-else class="muted">未填写</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="操作" width="100" fixed="right">
+              <template #default="{ row }">
+                <el-button link type="primary" @click.stop="openSubReport(row)">查看报告</el-button>
+              </template>
+            </el-table-column>
+          </el-table>
+        </template>
 
         <el-empty v-else-if="!subLoading" description="该年度没有下属的测评报告">
           <p class="empty-hint">
@@ -252,6 +303,7 @@ import {
   listSubordinateReports,
 } from '@/api/paReport'
 import PaReportDrawer from '@/components/PaReportDrawer.vue'
+import { ScoreWithBand } from '@/components/ScoreWithBand'
 import type { PaMyTaskItem } from '@/types/paTask'
 import type { PaReportDetail, PaReportListItem, PaReportMyYear } from '@/types/paReport'
 
@@ -524,5 +576,55 @@ onMounted(async () => {
 .empty-hint {
   font-size: 13px;
   color: #909399;
+}
+/* ============ 下属测评报告：评语汇总（2026-12-01 新增，明细表保持原样） ============ */
+/* 两块表格之间的分隔标题：不加的话两张表挨着，看不出是两份不同的东西 */
+.sub-section-title {
+  margin: 20px 0 10px;
+  padding-left: 8px;
+  font-size: 14px;
+  font-weight: 600;
+  color: #303133;
+  border-left: 3px solid #409eff;
+  line-height: 1.4;
+}
+/* 姓名 + 维度两行：维度作为附注压在姓名下面，字号小一档、颜色淡一档 */
+.sub-name {
+  line-height: 1.3;
+}
+.sub-dim {
+  font-size: 12px;
+  color: #909399;
+  line-height: 1.3;
+}
+/*
+ * 评语格子固定两行截断。
+ * -webkit-box 这套只在需要截断时才无副作用，且这里必须用，不能用 text-overflow：
+ * 后者只对单行生效，而评语天然是多段的。全文走 el-tooltip。
+ */
+.sub-suggestion {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  white-space: pre-line;
+  line-height: 1.5;
+  font-size: 13px;
+  color: #303133;
+}
+:deep(.sub-report-table .el-table__cell) {
+  vertical-align: middle;
+}
+</style>
+
+<style>
+/*
+ * 评语悬浮框：max-width 是必须的。
+ * el-tooltip 默认不换行、宽度跟着内容走 —— 一段两百字的评语会拉成横贯整屏的一行。
+ */
+.sub-suggestion-tip {
+  max-width: 480px;
+  line-height: 1.6;
+  white-space: pre-line;
 }
 </style>

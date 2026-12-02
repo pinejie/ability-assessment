@@ -31,6 +31,8 @@ public final class PaTestData {
     public static final long DIM = 1L;
     /** 部门：人力资源部 */
     public static final long DEPT = 801L;
+    /** 分部：所有人都在这个分部下，维度授权按它来做「按人找维度」 */
+    public static final long SUBCOMPANY = 800L;
     /** 被测人 */
     public static final long TARGET = 8101L;
     /** 直接上级（被测人的 managerid） */
@@ -72,6 +74,9 @@ public final class PaTestData {
         jdbc.update("DELETE FROM uf_assess_dimension");
         jdbc.update("DELETE FROM HrmDepartment");
         jdbc.update("DELETE FROM HrmResource");
+        // 分部表也要清：它由 seedSubcompanyAuth 按固定 id 插入，不清就会撞主键。
+        // 之前不清是因为没人往里插；现在「按人找维度」要靠它，它成了夹具的一部分。
+        jdbc.update("DELETE FROM HrmSubCompany");
         jdbc.update("DELETE FROM uf_push_msg");
         seedIntegration();
     }
@@ -92,10 +97,29 @@ public final class PaTestData {
         // 密钥用明文：测试环境没配 integration.master-key，写 enc:v1: 前缀会解密失败。
         // 服务本身兼容明文（手工填库调试路径），这里正好走那条分支。
         jdbc.update("INSERT INTO uf_assess_dimension_integration (dimension_id, sso_enabled, sso_provider_type,"
-                        + " sso_client_id, sso_client_secret, sso_base_url, sso_userinfo_field, sso_match_field,"
-                        + " push_enabled, push_channel) VALUES (?, 1, 'weaver', ?, ?, ?, 'id', 'loginid', 1, 'weaver')",
+                        + " sso_client_id, sso_client_secret, sso_base_url, sso_userinfo_field,"
+                        + " push_enabled, push_channel) VALUES (?, 1, 'weaver', ?, ?, ?, 'attributes.workcode', 1, 'weaver')",
                 DIM, "test-client", "test-secret", "http://oa.example.com");
         // 配置是整表缓存的：上一条用例读过的快照会盖住这里刚插的行，必须清掉
+        if (integrationService != null) {
+            integrationService.invalidate();
+        }
+        seedSubcompanyAuth();
+    }
+
+    /**
+     * 维度授权（分部级）：所有测试人员都在 {@link #SUBCOMPANY} 下，把它授权给 {@link #DIM}。
+     *
+     * <p><b>为什么必须有这行</b>：2026-12-02 起推送按「收件人本人所属维度」选推送目标，
+     * 而「他属于哪个维度」就是查这张授权表。不种这行，反查会返回 null，按 B 方案
+     * 一律不推 —— 于是所有「应发 N 条」的断言全变 0。这不是被测代码的 bug，
+     * 是夹具缺了真实环境里必然存在的那条配置。</p>
+     */
+    private void seedSubcompanyAuth() {
+        jdbc.update("INSERT INTO HrmSubCompany (id, subcompanyname, supsubcomid, canceled)"
+                + " VALUES (?, '测试分部', 0, '0')", SUBCOMPANY);
+        jdbc.update("INSERT INTO uf_assess_dimension_auth (dimension_id, auth_type, auth_id)"
+                + " VALUES (?, 1, ?)", DIM, SUBCOMPANY);
         if (integrationService != null) {
             integrationService.invalidate();
         }
@@ -127,9 +151,13 @@ public final class PaTestData {
     }
 
     private void person(long id, String name, String loginid, int status, long managerId, long jobTitle) {
-        jdbc.update("INSERT INTO HrmResource (id, lastname, status, loginid, departmentid, jobtitle, managerid," +
-                        " subcompanyid1) VALUES (?, ?, ?, ?, ?, ?, ?, 1)",
-                id, name, status, loginid, DEPT, jobTitle, managerId);
+        // 工号必须一起写：2026-11-26 起 PersonStatusPolicy 的判据是「在岗 + 有工号」，
+        // 只给 loginid 的种子数据会让所有用例卡在「在岗但没有 工号」这一步。
+        // 工号用「W+id」而不是真的工号规则 —— 测试不关心格式，只要求唯一且非空。
+        String workcode = loginid == null ? null : "W" + id;
+        jdbc.update("INSERT INTO HrmResource (id, lastname, status, loginid, workcode, departmentid,"
+                        + " jobtitle, managerid, subcompanyid1) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                id, name, status, loginid, workcode, DEPT, jobTitle, managerId, SUBCOMPANY);
     }
 
     /** 建岗位并挂一套能力项。返回 postId */

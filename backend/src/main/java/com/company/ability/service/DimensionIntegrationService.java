@@ -44,6 +44,12 @@ public class DimensionIntegrationService {
     /** 整表缓存：dimensionId -> 配置行 */
     private volatile Map<Long, IntegrationRow> cache;
 
+    /** 分部授权缓存：dimensionId -> 授权分部；与 {@link #cache} 同生共死 */
+    private volatile Map<Long, List<Long>> authCache;
+
+    /** 分部树缓存：分部 id -> 上级分部 id */
+    private volatile Map<Long, Long> parentCache;
+
     private final Object loadLock = new Object();
 
     // ==================== 读取 ====================
@@ -116,18 +122,6 @@ public class DimensionIntegrationService {
         IntegrationRow row = rowOf(dimensionId);
         return row == null ? null : row.ssoCallbackParam();
     }
-    /**
-     * 该维度的匹配字段：认证中心返回的身份值去人员表哪一列比。
-     *
-     * <p>泛微维度是 {@code loginid}（它返回的就是登录名），其它系统是 {@code workcode}（工号）。
-     * 不用猜：实测 164 人的 loginid 与工号不同，猜错就是这些人登不进来。</p>
-     *
-     * @return {@code loginid} 或 {@code workcode}；该维度未配置时返回 null
-     */
-    public String matchFieldOf(Long dimensionId) {
-        IntegrationRow row = rowOf(dimensionId);
-        return row == null ? null : row.ssoMatchField();
-    }
 
     /**
      * 默认维度：没有指定维度时的兜底（泛微门户里已经挂出去的旧链接不带维度号）。
@@ -158,13 +152,19 @@ public class DimensionIntegrationService {
         return false;
     }
 
-    /** 该维度配的推送渠道；未配置或停用时返回 null（调用方据此跳过推送） */
+    /**
+     * 该维度配的推送渠道与目标；未配置或停用时返回 null（调用方据此跳过推送）
+     *
+     * <p>{@code target} 是<b>部署名</b>（如 {@code oa-8080}），对应的连接信息在
+     * 部署配置 {@code push.<渠道>.targets} 里，<b>不在这张表里</b> ——
+     * 数据库账号不该能从页面上填。值为 null 表示用该渠道的默认目标。</p>
+     */
     public PushTarget pushTarget(Long dimensionId) {
         IntegrationRow row = rowOf(dimensionId);
         if (row == null || !row.pushEnabled()) {
             return null;
         }
-        return new PushTarget(row.pushChannel(), row.pushExtraJson());
+        return new PushTarget(row.pushChannel(), row.pushTarget(), row.pushExtraJson());
     }
 
     /**
@@ -251,6 +251,8 @@ public class DimensionIntegrationService {
     /** 清缓存（配置变更后调用） */
     public void invalidate() {
         cache = null;
+        authCache = null;
+        parentCache = null;
     }
 
     private Map<Long, IntegrationRow> all() {
@@ -293,12 +295,10 @@ public class DimensionIntegrationService {
                             rs.getString("sso_token_method"),
                             rs.getString("sso_profile_method"),
                             rs.getString("sso_access_token_field"),
-                            rs.getString("sso_match_field"),
                             rs.getString("sso_redirect_path"),
                             rs.getBoolean("push_enabled"),
                             rs.getString("push_channel"),
-                            rs.getString("push_agent_id"),
-                            decryptOrPending(rs.getString("push_secret")),
+                            rs.getString("push_target"),
                             rs.getString("push_extra_json"));
                     map.put(row.dimensionId(), row);
                 });
@@ -317,26 +317,70 @@ public class DimensionIntegrationService {
         return secretCipher.decrypt(stored);
     }
 
-    /** 分部授权：维度 ID → 授权分部列表（仅 auth_type=1，排除项 auth_type=3 不参与） */
+    /**
+     * 分部授权：维度 ID → 授权分部列表（仅 auth_type=1，排除项 auth_type=3 不参与）
+     *
+     * <p><b>为什么也缓存</b>：2026-12-02 起推送要按「收件人本人所属维度」分流，
+     * 一次发起有几个评价人就要反查几次。这两张表（授权 + 分部树）加起来上万分部行，
+     * 每人重查两次等于把发起测评变成 N×2 次全表扫描。缓存与集成配置共用一个
+     * {@link #invalidate()} —— 它们都是「配置页改了就该失效」的东西。</p>
+     */
     private Map<Long, List<Long>> subcompanyAuths() {
-        Map<Long, List<Long>> map = new HashMap<>();
-        jdbc.query("SELECT dimension_id, auth_id FROM uf_assess_dimension_auth "
-                        + "WHERE auth_type = 1",
-                rs -> {
-                    map.computeIfAbsent(rs.getLong("dimension_id"), k -> new ArrayList<>())
-                            .add(rs.getLong("auth_id"));
-                });
-        return map;
+        Map<Long, List<Long>> snapshot = authCache;
+        if (snapshot != null) {
+            return snapshot;
+        }
+        synchronized (loadLock) {
+            if (authCache == null) {
+                Map<Long, List<Long>> map = new HashMap<>();
+                jdbc.query("SELECT dimension_id, auth_id FROM uf_assess_dimension_auth "
+                                + "WHERE auth_type = 1",
+                        rs -> {
+                            map.computeIfAbsent(rs.getLong("dimension_id"), k -> new ArrayList<>())
+                                    .add(rs.getLong("auth_id"));
+                        });
+                authCache = map;
+            }
+            return authCache;
+        }
     }
 
     private Map<Long, Long> loadSubcompanyParents() {
-        Map<Long, Long> parents = new HashMap<>();
-        jdbc.query("SELECT id, supsubcomid FROM HrmSubCompany WHERE COALESCE(canceled, 0) = 0",
-                rs -> {
-                    Object sup = rs.getObject("supsubcomid");
-                    parents.put(rs.getLong("id"), sup == null ? null : ((Number) sup).longValue());
-                });
-        return parents;
+        Map<Long, Long> snapshot = parentCache;
+        if (snapshot != null) {
+            return snapshot;
+        }
+        synchronized (loadLock) {
+            if (parentCache == null) {
+                Map<Long, Long> parents = new HashMap<>();
+                jdbc.query("SELECT id, supsubcomid FROM HrmSubCompany WHERE COALESCE(canceled, 0) = 0",
+                        rs -> {
+                            Object sup = rs.getObject("supsubcomid");
+                            parents.put(rs.getLong("id"), sup == null ? null : ((Number) sup).longValue());
+                        });
+                parentCache = parents;
+            }
+            return parentCache;
+        }
+    }
+
+    /**
+     * 维度名，仅用于给人看的告警文案（如「他属于「美克斯」，该维度未配置推送」）。
+     *
+     * <p>取不到时回退成 {@code 维度#id}：文案里宁可难看，也不能因为一个名字缺失
+     * 让整条告警变成 null —— 那句话存在的意义就是让人看懂漏了谁、为什么漏。</p>
+     */
+    public String dimensionName(Long dimensionId) {
+        if (dimensionId == null) {
+            return null;
+        }
+        try {
+            String name = jdbc.queryForObject(
+                    "SELECT dimension_name FROM uf_assess_dimension WHERE id = ?", String.class, dimensionId);
+            return name == null || name.isBlank() ? "维度#" + dimensionId : name;
+        } catch (Exception e) {
+            return "维度#" + dimensionId;
+        }
     }
 
     /** 回调地址：配置了相对路径就用站点根拼，否则用默认 /sso/callback */
@@ -390,48 +434,79 @@ public class DimensionIntegrationService {
      * <p>与 {@link #loginConfig} 的区别：这个方法<b>不做可用性校验</b>。
      * 配置页要能打开一个还没配好的维度让人去补，而 {@code loginConfig} 会直接抛异常。</p>
      *
+     * <p><b>2026-11-27 改为直读库，不走缓存。</b>原来它调的是 {@code rowOf()}（读缓存），
+     * 而缓存只在应用自己保存时失效。若有人直接改库加了一行（这次接入易捷宝就是这么加的），
+     * 缓存里没有那一行，于是：保存时读到的 {@code existingRow == null}，
+     * 而保存逻辑「把库里现有的回调路径写回去」就写了个 NULL ——
+     * 把刚配好的 {@code /sso/callback/8} 清空，登录当场坏掉。</p>
+     *
+     * <p>代价是每次打开配置页多一条按主键的查询。这个页面是管理员偶尔打开的低频页，
+     * 而登录链路（真正在意性能的地方）走的仍是 {@link #loginConfig} 的缓存，不受影响。
+     * 拿一次主键查询换掉「配好却被下一次保存清空」这种故障，很划算。</p>
+     *
      * @return 配置；该维度还没有配置行时返回 null（页面据此显示「尚未配置」）
      */
     public IntegrationRow find(Long dimensionId) {
-        return rowOf(dimensionId);
+        if (dimensionId == null) {
+            return null;
+        }
+        List<IntegrationRow> rows = jdbc.query(
+                "SELECT * FROM uf_assess_dimension_integration WHERE dimension_id = ?",
+                (rs, i) -> new IntegrationRow(
+                        rs.getLong("dimension_id"),
+                        rs.getBoolean("sso_enabled"),
+                        rs.getString("sso_provider_type"),
+                        rs.getString("sso_client_id"),
+                        decryptOrPending(rs.getString("sso_client_secret")),
+                        rs.getString("sso_base_url"),
+                        rs.getString("sso_authorize_url"),
+                        rs.getString("sso_token_url"),
+                        rs.getString("sso_profile_url"),
+                        rs.getString("sso_userinfo_field"),
+                        rs.getString("sso_callback_param"),
+                        rs.getString("sso_token_method"),
+                        rs.getString("sso_profile_method"),
+                        rs.getString("sso_access_token_field"),
+                        rs.getString("sso_redirect_path"),
+                        rs.getBoolean("push_enabled"),
+                        rs.getString("push_channel"),
+                        rs.getString("push_target"),
+                        rs.getString("push_extra_json")),
+                dimensionId);
+        return rows.isEmpty() ? null : rows.get(0);
     }
 
     /**
      * 库里存的<b>原始</b>密钥（密文原样返回，不解密）。
      *
      * <p><b>为什么必须单独有这么个方法</b>：{@link #find} 返回的是<b>已解密</b>的行，
-     * 供登录/推送去用。但「保存时用户没改密钥」这条路径要的是<b>原密文</b>——
+     * 供登录去用。但「保存时用户没改密钥」这条路径要的是<b>原密文</b>——
      * 若把 {@code find()} 里的明文当原值写回去，那一列就从 {@code enc:v1:…} 变成明文，
      * 主密钥当场白配。这个 bug 真发生过（2026-11-24 实机保存后库里出现明文），
      * 所以两个入口分开，别图省事复用。</p>
      *
-     * @param field sso_client_secret 或 push_secret
      * @return 原始值；没配或没这行时返回 null
      */
-    public String rawSecret(Long dimensionId, String field) {
-        String column = "push_secret".equals(field) ? "push_secret" : "sso_client_secret";
-        // 列名来自上面这个三元判断，不是调用方透传，因此不存在注入面
+    public String rawClientSecret(Long dimensionId) {
         List<String> values = jdbc.queryForList(
-                "SELECT " + column + " FROM uf_assess_dimension_integration WHERE dimension_id = ?",
+                "SELECT sso_client_secret FROM uf_assess_dimension_integration WHERE dimension_id = ?",
                 String.class, dimensionId);
         return values.isEmpty() ? null : values.get(0);
     }
 
     /**
-     * 取某个密钥字段的明文，供超管「查看」。
+     * 取 client_secret 的明文，供超管「查看」。
      *
      * <p>放在服务层而不是控制器里就地取，是为了让「没配」「还没回填」这两种状态
      * 只有一处判断 —— 控制器只管记录谁看过。</p>
      *
-     * @param field sso_client_secret 或 push_secret（白名单由入参 DTO 约束）
      * @throws com.company.ability.exception.BusinessException 维度没配、字段为空、或仍是占位符
      */
-    public String revealSecret(Long dimensionId, String field) {
+    public String revealClientSecret(Long dimensionId) {
         IntegrationRow row = rowOf(dimensionId);
-        String value = row == null ? null
-                : ("push_secret".equals(field) ? row.pushSecretOrNull() : row.ssoClientSecret());
+        String value = row == null ? null : row.ssoClientSecret();
         if (value == null || value.isBlank()) {
-            throw new BusinessException(404, "该维度还没有设置这个密钥");
+            throw new BusinessException(404, "该维度还没有设置 client_secret");
         }
         if (PENDING.equals(value)) {
             // 种子还没回填成功，这时返回的 "__PENDING__" 不是密钥，给个能查的提示
@@ -460,16 +535,16 @@ public class DimensionIntegrationService {
                         + " sso_base_url = ?, sso_authorize_url = ?, sso_token_url = ?, sso_profile_url = ?, "
                         + " sso_userinfo_field = ?, sso_callback_param = ?, sso_token_method = ?, "
                         + " sso_profile_method = ?, sso_access_token_field = ?, "
-                        + " sso_match_field = ?, sso_redirect_path = ?, "
-                        + " push_enabled = ?, push_channel = ?, push_agent_id = ?, push_secret = ?, "
+                        + " sso_redirect_path = ?, "
+                        + " push_enabled = ?, push_channel = ?, push_target = ?, "
                         + " push_extra_json = ?, update_time = SYSDATETIME() "
                         + "WHEN NOT MATCHED THEN INSERT (dimension_id, sso_enabled, sso_provider_type, "
                         + " sso_client_id, sso_client_secret, sso_base_url, sso_authorize_url, sso_token_url, "
                         + " sso_profile_url, sso_userinfo_field, sso_callback_param, sso_token_method, "
                         + " sso_profile_method, sso_access_token_field, "
-                        + " sso_match_field, sso_redirect_path, "
-                        + " push_enabled, push_channel, push_agent_id, push_secret, push_extra_json, update_time) "
-                        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, SYSDATETIME());",
+                        + " sso_redirect_path, "
+                        + " push_enabled, push_channel, push_target, push_extra_json, update_time) "
+                        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, SYSDATETIME());",
                 row.dimensionId(),
                 row.ssoEnabled(), row.ssoProviderType(), row.ssoClientId(), row.ssoClientSecret(),
                 blankToNull(row.ssoBaseUrl()), blankToNull(row.ssoAuthorizeUrl()),
@@ -477,9 +552,9 @@ public class DimensionIntegrationService {
                 blankToNull(row.ssoUserinfoField()), blankToNull(row.ssoCallbackParam()),
                 blankToNull(row.ssoTokenMethod()), blankToNull(row.ssoProfileMethod()),
                 blankToNull(row.ssoAccessTokenField()),
-                row.ssoMatchField(), blankToNull(row.ssoRedirectPath()),
-                row.pushEnabled(), row.pushChannel(), blankToNull(row.pushAgentId()),
-                blankToNull(row.pushSecret()), blankToNull(row.pushExtraJson()),
+                blankToNull(row.ssoRedirectPath()),
+                row.pushEnabled(), row.pushChannel(), blankToNull(row.pushTarget()),
+                blankToNull(row.pushExtraJson()),
                 row.dimensionId(),
                 row.ssoEnabled(), row.ssoProviderType(), row.ssoClientId(), row.ssoClientSecret(),
                 blankToNull(row.ssoBaseUrl()), blankToNull(row.ssoAuthorizeUrl()),
@@ -487,12 +562,12 @@ public class DimensionIntegrationService {
                 blankToNull(row.ssoUserinfoField()), blankToNull(row.ssoCallbackParam()),
                 blankToNull(row.ssoTokenMethod()), blankToNull(row.ssoProfileMethod()),
                 blankToNull(row.ssoAccessTokenField()),
-                row.ssoMatchField(), blankToNull(row.ssoRedirectPath()),
-                row.pushEnabled(), row.pushChannel(), blankToNull(row.pushAgentId()),
-                blankToNull(row.pushSecret()), blankToNull(row.pushExtraJson()));
+                blankToNull(row.ssoRedirectPath()),
+                row.pushEnabled(), row.pushChannel(), blankToNull(row.pushTarget()),
+                blankToNull(row.pushExtraJson()));
         invalidate();
-        log.info("维度集成配置已保存 dimension={} provider={} channel={}",
-                row.dimensionId(), row.ssoProviderType(), row.pushChannel());
+        log.info("维度集成配置已保存 dimension={} provider={} channel={} target={}",
+                row.dimensionId(), row.ssoProviderType(), row.pushChannel(), row.pushTarget());
     }
 
     /** 空串统一存 NULL：空串和 NULL 在「有没有配」的判断上会打架，只留一种表示 */
@@ -522,25 +597,22 @@ public class DimensionIntegrationService {
             String ssoProfileMethod,
             /** 兑换响应里取票据的字段名；null 取协议默认 */
             String ssoAccessTokenField,
-            String ssoMatchField,
             String ssoRedirectPath,
             boolean pushEnabled,
             String pushChannel,
-            String pushAgentId,
-            String pushSecret,
+            /**
+             * 推送目标的<b>部署名</b>（如 {@code oa-8080}），连接信息在部署配置里。
+             * null＝用该渠道的默认目标
+             */
+            String pushTarget,
             String pushExtraJson
     ) {
         public boolean secretPending() {
             return PENDING.equals(ssoClientSecret);
         }
-
-        /** 推送密钥：列可为空，record 里保持 null 语义方便判「有没有配」 */
-        public String pushSecretOrNull() {
-            return pushSecret == null || pushSecret.isBlank() ? null : pushSecret;
-        }
     }
 
-    /** 推送目标：渠道 + 该渠道专有参数 */
-    public record PushTarget(String channel, String extraJson) {
+    /** 推送目标：渠道 + 部署目标名 + 该渠道专有参数 */
+    public record PushTarget(String channel, String target, String extraJson) {
     }
 }

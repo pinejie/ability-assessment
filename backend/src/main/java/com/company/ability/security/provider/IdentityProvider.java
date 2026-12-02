@@ -39,15 +39,38 @@ public interface IdentityProvider {
     String buildAuthorizeUrl(ProviderConfig config, String state);
 
     /**
+     * 带<b>透传参数</b>的发起地址（易捷宝 2.0 的 {@code token} 就是这样要的）。
+     *
+     * <p><b>为什么单开一个重载、而不是把参数塞进 {@link ProviderConfig}</b>：
+     * 这个值来自<b>本次点击</b>的入口链接，每次都不一样，用完即弃；
+     * ProviderConfig 描述的是「这个维度怎么配的」，是长期的、静态的。
+     * 把一次性的请求值放进配置对象，等于让所有读配置的地方都得想一想
+     * 「这个字段这次有没有意义」—— 那正是配置类腐化的开始。</p>
+     *
+     * <p><b>默认实现直接忽略它</b>：泛微与标准 OAuth2 的 authorize 都没有这个口子，
+     * 给它们加一个没定义过的 query 参数，好的实现会忽略、严格的实现会判参数错误。
+     * 只有协议自己知道要不要带、带成什么名字，所以由协议覆盖。</p>
+     *
+     * <p><b>只能放 query，不能放请求头</b>（易捷宝文档 §6.1）：authorize 是浏览器 302
+     * 跳过去的，浏览器发起的跳转带不了自定义请求头。这是 HTTP 协议层面的限制，
+     * 不是实现选择。</p>
+     *
+     * @param passthrough 入口链接上带的一次性凭证；null 或空表示本次没有，不拼这个参数
+     */
+    default String buildAuthorizeUrl(ProviderConfig config, String state, String passthrough) {
+        return buildAuthorizeUrl(config, state);
+    }
+
+    /**
      * 用回调拿到的票据换出身份值。
      *
-     * <p>返回的是「对方系统里的用户标识」，具体是登录名还是工号取决于对方。
-     * 拿它去人员表哪一列匹配，由配置的 {@code sso_match_field} 决定 ——
-     * Provider 不关心，也不该关心。</p>
+     * <p>返回的是「对方系统里的用户标识」—— <b>契约上必须是工号</b>。
+     * 拿到之后由 {@code SsoLoginServiceImpl} 去 {@code HrmResource.workcode} 查人，
+     * 这一列全系统唯一，不再按维度配置切换。Provider 只负责把工号取出来。</p>
      *
      * @param config 该维度的登录配置
      * @param ticket 回调携带的临时票据（各协议叫法不同：ticket / code）
-     * @return 身份值，非空
+     * @return 工号，非空
      * @throws com.company.ability.exception.BusinessException 兑换失败（票据过期、对方报错等）
      */
     String exchange(ProviderConfig config, String ticket);
@@ -56,6 +79,25 @@ public interface IdentityProvider {
      * 拼装统一注销地址。不需要统一注销的协议返回 null。
      */
     default String buildLogoutUrl(ProviderConfig config) {
+        return null;
+    }
+
+    /**
+     * 本协议返回身份值的<b>字段是否由协议固定</b>。
+     *
+     * <p>返回非 null 表示「这个协议的响应结构是标准化的，工号永远在那一层」——
+     * 泛微 profile 就是这样（文档 §1.3：{@code attributes.workcode}）。
+     * 这时配置里的 {@code sso_userinfo_field} 不参与取身份值，配置页也不显示这个输入框：
+     * 让每个维度手填一个不可能填错、也不该有第二个答案的值，只是多一处能配错的地方。</p>
+     *
+     * <p>返回 null 表示各家字段名不一样（标准 OAuth2 / OIDC 的 claim、票据模式自定义的
+     * JSON），必须逐维度问对方、再显式填。</p>
+     *
+     * <p><b>不管哪种协议，返回的都必须是工号</b>：本系统认人只认
+     * {@code HrmResource.workcode}。第三方接入时这条要写进对接文档的验收项 ——
+     * 对方想用登录名、手机号还是身份证登录都可以，但<b>兑换出来的必须是工号</b>。</p>
+     */
+    default String fixedIdentityField() {
         return null;
     }
 

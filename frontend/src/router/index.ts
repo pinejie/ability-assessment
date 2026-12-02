@@ -65,17 +65,18 @@ const routes: RouteRecordRaw[] = [
     component: () => import('@/views/AdminList.vue'),
     meta: { title: '管理员配置', super: true },
   },
-  // 能力结构导入：本轮只留入口占位（方案 17 §7.4），导入器下一轮随 Excel 映射一起接
+  // 能力结构导入：2026-12-01 起不设写权（方案 C），能看到菜单就能用，
+  // 所以不标 meta.admin；未登录仍由 SecurityConfig 统一 401。
   {
     path: '/ability-structure-import',
     name: 'AbilityStructureImport',
     component: () => import('@/views/AbilityStructureImport.vue'),
-    meta: { title: '能力结构导入', admin: true },
+    meta: { title: '能力结构导入' },
   },
   {
     // 年度设置 2026-11-23 从前端「管理员设置」搬到「基础数据维护」：
-    // 年度挂在维度上，维护权给该维度的管理员（后端判 uf_assess_dimension_auth，不再看系统管理员）。
-    // 因此这里不能标 meta.admin —— 否则维度管理员会被路由守卫挡回首页。
+    // 年度挂在维度上，但 2026-12-01 起不设写权（方案 C）：能看到菜单就能用，
+    // 因此不标 meta.admin。维度隔离由后端每条 SQL 的 dimension_id 条件保证。
     path: '/assess-periods',
     name: 'AssessPeriods',
     component: () => import('@/views/AssessPeriodList.vue'),
@@ -88,6 +89,15 @@ const routes: RouteRecordRaw[] = [
     name: 'AssessSheets',
     component: () => import('@/views/PaReportList.vue'),
     meta: { title: '测评报告' },
+  },
+  {
+    // 看板（2026-12-02 从「测评报表」改名）：维度 × 当前激活年度下的等级分布，
+    // 只算已封存的报告。与 /assess-sheets 是两回事 —— 那个是人级明细（一份报告一行），
+    // 这个是群级统计。路径保留不改：OA 门户与书签里挂的是这个地址。
+    path: '/pa-report-board',
+    name: 'PaReportBoard',
+    component: () => import('@/views/PaReportBoard.vue'),
+    meta: { title: '看板' },
   },
   // 评价填写页：无菜单、无导航的沉浸式页面。点消息链接或「我的评价」列表进入（方案 17 §7.2）。
   // P3 起旧链路 /assess/fill 已删除：旧表与旧 token 随 sql/51 一起清理，

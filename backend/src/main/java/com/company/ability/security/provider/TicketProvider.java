@@ -4,11 +4,11 @@ import com.company.ability.exception.BusinessException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.boot.web.client.RestTemplateBuilder;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.util.LinkedMultiValueMap;
 import org.springframework.util.MultiValueMap;
@@ -20,7 +20,6 @@ import org.springframework.web.client.RestTemplate;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
-import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -55,6 +54,10 @@ public class TicketProvider implements IdentityProvider {
 
     public static final String TYPE = "ticket";
 
+    /** 连接/读取超时（毫秒）。与泛微适配器保持同一组值 */
+    private static final int CONNECT_TIMEOUT = 5000;
+    private static final int READ_TIMEOUT = 10000;
+
     /**
      * 对方 userinfo 的错误码 → 给人看的中文（规范附录 B）。
      *
@@ -78,13 +81,40 @@ public class TicketProvider implements IdentityProvider {
     private final RestTemplate restTemplate;
     private final ObjectMapper objectMapper;
 
-    public TicketProvider(RestTemplateBuilder builder, ObjectMapper objectMapper) {
+    /**
+     * 超时与泛微适配器同样：对方是另一套系统，但「连不上就尽快报错」这条没有区别。
+     *
+     * <p><b>不再用 RestTemplateBuilder 建</b>：这里必须把「跟随 3xx」关掉，
+     * 而 Boot 默认挑的工厂（JDK 的 {@code SimpleClientHttpRequestFactory}）
+     * 在 GET 时强制 {@code setInstanceFollowRedirects(true)}，没有开关可关。
+     * 显式建一个自己关掉的工厂，比在 builder 上绕一圈再猜哪些设置生效更清楚。</p>
+     */
+    public TicketProvider(ObjectMapper objectMapper) {
         this.objectMapper = objectMapper;
-        // 与泛微适配器同样的超时。对方是另一套系统，但「连不上就尽快报错」这条没有区别
-        this.restTemplate = builder
-                .setConnectTimeout(Duration.ofMillis(5000))
-                .setReadTimeout(Duration.ofMillis(10000))
-                .build();
+        NoRedirectRequestFactory factory = new NoRedirectRequestFactory();
+        factory.setConnectTimeout(CONNECT_TIMEOUT);
+        factory.setReadTimeout(READ_TIMEOUT);
+        this.restTemplate = new RestTemplate(factory);
+    }
+
+    /**
+     * 不跟随 3xx 的请求工厂。
+     *
+     * <p><b>为什么必须关</b>（2026-11-27 实测）：易捷宝 2.0 在「密钥不对」和
+     * 「票据无效」两种情况下，都不是像文档写的那样回 401/400 + JSON 错误码，
+     * 而是 <b>302 到自己的登录页</b>。跟随过去会拿到 200 + 一整页 HTML 登录页 ——
+     * {@code tryParseJson} 解析失败，用户看到的是「对方返回的内容无法解析（HTTP 200）」，
+     * 于是拿着一个「HTTP 200」却登不进去，不知道该改密钥还是该重新登录。</p>
+     *
+     * <p>关掉之后能拿到 302 本身，就能翻译成一句人能用的提示（见 {@link #explainRedirect}）。</p>
+     */
+    static class NoRedirectRequestFactory extends SimpleClientHttpRequestFactory {
+        @Override
+        protected void prepareConnection(java.net.HttpURLConnection connection, String httpMethod)
+                throws java.io.IOException {
+            super.prepareConnection(connection, httpMethod);
+            connection.setInstanceFollowRedirects(false);
+        }
     }
 
     @Override
@@ -126,6 +156,26 @@ public class TicketProvider implements IdentityProvider {
      */
     @Override
     public String buildAuthorizeUrl(ProviderConfig config, String state) {
+        return buildAuthorizeUrl(config, state, null);
+    }
+
+    /**
+     * 带透传参数的发起地址（易捷宝 2.0 文档 §3.2 / §6.1）。
+     *
+     * <p><b>这个 token 是什么</b>：对方钉钉端在用户点菜单时生成的一个 60 秒凭证，
+     * 只用来让 authorize 认出「当前是谁」。本端不解析、不存储、不理解 ——
+     * 当作不透明字符串原样带过去就行。文档 §6.3 特别强调：<b>有或没有都不代表任何业务含义</b>，
+     * 不要据此走不同分支。所以这里没有 if (token != null) 之外的处理逻辑。</p>
+     *
+     * <p><b>它不能省</b>：入口链接 {@code ?p=8&token=T} 上带了它、却没往 authorize 传，
+     * 对方识别不出用户，会 302 到自己的登录页 —— 用户明明已经在易捷宝登录着，
+     * 却要再登一次。不报错、只是体验差，所以最容易漏。</p>
+     *
+     * <p><b>不需要 URL 编码</b>（文档 §6.2：32 位十六进制）。但这里仍走 {@link #encode} ——
+     * 万一对方哪天改了格式，编码过的不吃亏；十六进制编码前后是同一个字符串，成本为零。</p>
+     */
+    @Override
+    public String buildAuthorizeUrl(ProviderConfig config, String state, String passthrough) {
         String base = requireUrl(config, config.authorizeUrl(), "发起认证地址（sso_authorize_url）");
         StringBuilder sb = new StringBuilder(base);
         char sep = base.indexOf('?') >= 0 ? '&' : '?';
@@ -134,6 +184,10 @@ public class TicketProvider implements IdentityProvider {
         if (state != null && !state.isBlank()) {
             // state 对方会原样带回，本端靠它恢复回跳地址与维度号，不能省
             sb.append('&').append("state=").append(encode(state));
+        }
+        if (passthrough != null && !passthrough.isBlank()) {
+            // 参数名固定叫 token（对方定的），不是本端随便挑的
+            sb.append('&').append("token=").append(encode(passthrough.trim()));
         }
         return sb.toString();
     }
@@ -191,15 +245,16 @@ public class TicketProvider implements IdentityProvider {
                             + "请到「维度管理 → 集成配置」里填写对方返回工号的字段名");
         }
         String field = configured.trim();
-        String value = response.path(field).asText(null);
-        if (value == null || value.isBlank()) {
+        // 支持点号路径，与 weaver / oauth2 两个协议同一套行为
+        String value = JsonFieldPath.text(response, field);
+        if (value == null) {
             log.warn("票据兑换成功但响应里没有字段 {}（维度 {}），实际字段：{}",
                     field, config.dimensionId(), fieldNames(response));
             throw new BusinessException(401,
                     "对方返回的用户信息缺少字段 " + field + "，请检查「用户标识字段」配置");
         }
         // 前导零是工号的一部分（00123 与 123 是两个不同的人），只去前后空白
-        return value.trim();
+        return value;
     }
 
     /**
@@ -233,16 +288,20 @@ public class TicketProvider implements IdentityProvider {
     private JsonNode doCall(String url, String action, Supplier<ResponseEntity<String>> call) {
         try {
             ResponseEntity<String> resp = call.get();
+            // 3xx：对方把「密钥不对」「票据无效」「client_id 不认」全部处理成了
+            // 「跳去我的登录页」。RestTemplate 已经不再跟随，这里能拿到 302 本身
+            if (resp.getStatusCode().is3xxRedirection()) {
+                throw explainRedirect(resp, action);
+            }
             JsonNode node = tryParseJson(resp.getBody());
             if (node == null) {
-                log.error("{}：对方返回 HTTP {} 且响应体不是 JSON", action, resp.getStatusCode().value());
-                throw new BusinessException(502,
-                        action + "失败：对方返回的内容无法解析（HTTP " + resp.getStatusCode().value() + "）");
+                throw nonJsonError(resp.getStatusCode().value(), resp.getBody(), action);
             }
             return node;
         } catch (HttpStatusCodeException e) {
-            // 4xx/5xx：响应体里是 {code,message}，翻成人话再抛
-            throw translateError(tryParseJson(e.getResponseBodyAsString()), e.getStatusCode().value(), action);
+            // 4xx/5xx：文档说响应体是 {code,message}，实测是一句纯文本（见 nonJsonError）
+            throw translateError(e.getResponseBodyAsString(),
+                    e.getStatusCode().value(), action);
         } catch (ResourceAccessException e) {
             log.error("{}：无法连接对方系统 url={}", action, maskUrl(url), e);
             throw new BusinessException(502, action + "失败：无法连接对方系统");
@@ -253,14 +312,73 @@ public class TicketProvider implements IdentityProvider {
     }
 
     /**
-     * 把对方的错误码翻译成能直接给人看的一句话。
+     * 3xx 的处理：对方让浏览器/客户端去登录页 = 它没认出这次请求是谁。
      *
-     * <p>优先级：认识的码 > 对方给的 message > 原样带出码 > 只有 HTTP 状态。
+     * <p><b>这不是「未知错误」</b>，而是三种很具体的情况之一，而它们是同一句话：
+     * 凭证不对。实测（2026-11-27）易捷宝 2.0 对「client_secret 错」「client_id 未注册」
+     * 「ticket 无效」统统 302 到 {@code /loginV.htm}，HTTP 层完全不给区分。</p>
+     *
+     * <p>给用户的提示按<b>最可能的原因</b>排序，并把对方的跳转目标写出来 ——
+     * 运维看到 {@code /loginV.htm} 能立刻确认「是对方把请求当成了未登录的浏览器」，
+     * 而不是以为我方请求发错了地方。</p>
+     */
+    private BusinessException explainRedirect(ResponseEntity<String> resp, String action) {
+        String location = resp.getHeaders().getFirst("Location");
+        log.warn("票据模式{}返回重定向（对方未认可本次请求）：status={} location={}",
+                action, resp.getStatusCode().value(), location == null ? "(无)" : maskUrl(location));
+        return new BusinessException(401, action + "失败：对方未认可以此次调用"
+                + "（应用密钥、client_id 或票据有误，或对方要求先登录）。"
+                + "对方跳转到了：" + (location == null ? "（未给出地址）" : maskUrl(location)));
+    }
+
+    /**
+     * 非 JSON 错误体：把正文原文（截断）带出来。
+     *
+     * <p><b>为什么不写字面量「无法解析」</b>：实测对方参数错误时返回的是
+     * 15 字节的 {@code 错误的请求}，正文本身就是全部线索。原来那句
+     * 「对方返回的内容无法解析（HTTP 400）」把唯一的线索扔了，
+     * 排查时只能抓包。这里把正文交出去，让人一眼看到对方到底说了什么。</p>
+     */
+    private BusinessException nonJsonError(int httpStatus, String body, String action) {
+        String text = body == null ? "" : body.strip();
+        // HTML 页面（比如登录页）整段带出来没用，只报长度与类型
+        boolean looksHtml = text.startsWith("<!DOCTYPE") || text.startsWith("<html")
+                || text.startsWith("<HTML");
+        String detail;
+        if (text.isEmpty()) {
+            detail = "对方返回 HTTP " + httpStatus + "，响应体为空";
+        } else if (looksHtml) {
+            detail = "对方返回 HTTP " + httpStatus + " 和一个 HTML 页面（" + text.length()
+                    + " 字节，多半是登录页或错误页），不是身份信息";
+        } else {
+            detail = "对方返回 HTTP " + httpStatus + "：" + truncate(text, 200);
+        }
+        log.error("{}：{}", action, detail);
+        return new BusinessException(httpStatus >= 500 ? 502 : 401, action + "失败：" + detail);
+    }
+
+    private String truncate(String text, int max) {
+        String oneLine = text.replaceAll("\\s+", " ").trim();
+        return oneLine.length() <= max ? oneLine : oneLine.substring(0, max) + "…";
+    }
+
+    /**
+     * 把对方的错误翻译成能直接给人看的一句话。
+     *
+     * <p><b>先试 JSON，再退回纯文本</b>：文档 §4.4 说错误体是 {@code {code,message}}，
+     * 但实测（2026-11-27）对方回的是纯文本 {@code 错误的请求}，两种都得接。
+     * 纯文本时原文就是最好的信息，逐字带出来。</p>
+     *
+     * <p>优先级：认识的码 &gt; 对方给的 message &gt; 纯文本原文 &gt; 原样带出码 &gt; 只有 HTTP 状态。
      * 最后一档故意不写「未知错误」——那等于把排查线索丢干净了。</p>
      */
-    private BusinessException translateError(JsonNode body, int httpStatus, String action) {
-        String code = body == null ? "" : body.path("code").asText("");
-        String message = body == null ? "" : body.path("message").asText("");
+    private BusinessException translateError(String body, int httpStatus, String action) {
+        JsonNode parsed = tryParseJson(body);
+        if (parsed == null) {
+            return nonJsonError(httpStatus, body, action);
+        }
+        String code = parsed.path("code").asText("");
+        String message = parsed.path("message").asText("");
         String translated = ERROR_MESSAGES.get(code);
         String detail;
         if (translated != null) {
@@ -274,7 +392,7 @@ public class TicketProvider implements IdentityProvider {
         }
         log.warn("票据模式{}失败 code={} message={} http={}", action, code, message, httpStatus);
         // 401：对方明确说「是谁不对」，这是登录失败；502：对方自己出问题，与我方配置无关
-        return new BusinessException(httpStatus == 500 ? 502 : 401, action + "失败：" + detail);
+        return new BusinessException(httpStatus >= 500 ? 502 : 401, action + "失败：" + detail);
     }
 
     /** 取地址；没配就报可操作的错，而不是拿 null 拼出 "null?client_id=..." */

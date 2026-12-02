@@ -17,7 +17,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * 年度设置服务测试：维度内「进行中」年度唯一不变式（激活/新增自动关闭其他）
- * + 维护权限（方案 B：维度管理员/系统管理员可写，分部授权的普通用户只读）。
+ * + 登录即可写（方案 C，2026-12-01：取消维度管理员写权判定）。
  *
  * <p>P3 起不再验证「报告快照冻结」：快照表 {@code uf_assess_report_snapshot}
  * 随方案 17 清理删除，年度关闭的语义只剩「不再接受新评价、已提交的仍可查看」。</p>
@@ -116,68 +116,44 @@ class AssessPeriodServiceTest {
         assertEquals(1, statusOf(nextClosed));
     }
 
-    // ========== 维护权限（方案 B） ==========
+    // ========== 写权（方案 C：登录即可写） ==========
 
     @Test
-    @DisplayName("权限：维度管理员可写，只有分部授权的普通用户只读")
-    void dimensionAdminCanWritePlainUserCannot() {
-        assertTrue(periodService.canWrite(), "维度管理员应可维护年度");
+    @DisplayName("权限：维度管理员与只有分部授权的普通用户都能写")
+    void anyLoggedInUserCanWrite() {
+        periodService.create(2027);
+        assertEquals(0, statusOf(periodIdOfYear(2027, DIM)), "维度管理员新增年度应成功");
 
         PaTestData.login(PLAIN_USER);
-        assertFalse(periodService.canWrite(), "分部授权用户只读");
-        BusinessException createErr = assertThrows(BusinessException.class,
-                () -> periodService.create(2027), "只读用户新增年度应被拒");
-        assertEquals(403, createErr.getCode());
-        long id = insertPeriod(2026, 0, DIM);
-        BusinessException statusErr = assertThrows(BusinessException.class,
-                () -> periodService.changeStatus(id, 1), "只读用户关闭年度应被拒");
-        assertEquals(403, statusErr.getCode());
-        assertEquals(0, statusOf(id), "被拒后状态不应变化");
+        periodService.create(2028);
+        assertEquals(0, statusOf(periodIdOfYear(2028, DIM)), "普通用户新增年度应成功");
+
+        long id = periodIdOfYear(2027, DIM);
+        periodService.changeStatus(id, 1);
+        assertEquals(1, statusOf(id), "普通用户关闭年度应成功");
     }
 
     @Test
-    @DisplayName("权限：系统管理员不占维度授权也能写")
-    void systemAdminCanWriteWithoutDimensionAuth() {
-        PaTestData.loginAs(PLAIN_USER, "boot-admin1");
-        assertTrue(periodService.canWrite());
-        periodService.create(2027);
-        assertEquals(0, statusOf(periodIdOfYear(2027, DIM)));
-    }
-
-    @Test
-    @DisplayName("权限：未登录不给写，但列表仍可读")
+    @DisplayName("权限：未登录不给写（401），但列表仍可读")
     void anonymousCannotWriteButCanList() {
         PaTestData.logout();
-        assertFalse(periodService.canWrite());
         assertEquals(401, assertThrows(BusinessException.class,
                 () -> periodService.create(2027)).getCode());
         assertTrue(periodService.list().isEmpty(), "无年度时列表为空，不因未登录报错");
     }
 
     @Test
-    @DisplayName("跨维度隔离：A 维度管理员看不到也改不了 B 维度的年度")
-    void dimensionAdminIsScopedToOneDimension() {
+    @DisplayName("跨维度隔离：拿别的维度的年度 ID 改不动")
+    void cannotChangePeriodOfAnotherDimension() {
         long dimB = 2L;
-        long otherAdmin = 9003L;
-        person(otherAdmin, "dim_b_admin");
-        jdbc.update("INSERT INTO uf_assess_dimension_auth (dimension_id, auth_type, auth_id) VALUES (?, 2, ?)",
-                dimB, otherAdmin);
         long periodB = insertPeriod(2026, 0, dimB);
         insertPeriod(2025, 1, DIM);
 
-        // 维度 1 管理员在维度 1 上下文里：看不到 B 的年度，也动不了 B 的年度
+        // 维度隔离不是权限：当前上下文是维度 1，维度 2 的年度 ID 一律视为不存在
         assertEquals(1, periodService.list().size(), "只应看到本维度年度");
-        assertEquals(2025, periodService.list().get(0).getYear());
         assertThrows(BusinessException.class, () -> periodService.changeStatus(periodB, 1),
                 "改其他维度的年度应被拒");
         assertEquals(0, statusOf(periodB), "B 维度年度状态不应变化");
-
-        // 切到维度 2 上下文同样是 B 的管理员才行；A 的管理员在 B 里连写都不行
-        DimensionContext.set(dimB);
-        assertFalse(periodService.canWrite(), "A 维度管理员在 B 维度里不是管理员");
-        PaTestData.login(otherAdmin);
-        assertTrue(periodService.canWrite());
-        assertEquals(1, periodService.list().size());
     }
 
     @Test

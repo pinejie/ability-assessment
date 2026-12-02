@@ -217,8 +217,12 @@ public class PaTaskServiceImpl implements PaTaskService {
 
         // 9. 邀请消息。写失败不影响发起本身 —— 链接已在响应里返回，HR 可手工转达。
         try {
-            result.setNoticeCount(pushService.writeInvites(taskId, req.getYear(), task.getRatingCount(),
-                    queryName(req.getResourceId()), links));
+            AssessPushService.PushOutcome outcome = pushService.writeInvites(taskId, req.getYear(),
+                    task.getRatingCount(), queryName(req.getResourceId()), links);
+            result.setNoticeCount(outcome.written());
+            // 按收件人维度分流后，某些人可能算不出所属维度而不推（B 方案）。
+            // 那种情况必须让发起人当场看到「谁没收到、为什么」，否则他会以为全都通知到了。
+            applySkipped(result, outcome);
         } catch (Exception e) {
             log.warn("发起邀请消息写入失败 taskId={}: {}", taskId, e.getMessage());
             result.setNoticeCount(0);
@@ -231,6 +235,30 @@ public class PaTaskServiceImpl implements PaTaskService {
                 links.size(), assign.raters.size(), assign.byItem.size(),
                 assign.legacy ? "，旧入参按全部 360 项分发" : "");
         return result;
+    }
+
+    /**
+     * 把「谁没收到消息」放进发起结果。
+     *
+     * <p>单独一个方法是为了让调用点读起来还是「写消息 → 设结果」两件事。用
+     * {@code noticeError} 而不是新开一个字段承载：前端已经有地方展示它，
+     * 而漏发的语义就是「发了但没发全」，与写失败属于同一类，不该让人在两处看。</p>
+     */
+    private static void applySkipped(PaTaskVO.CreateResult result,
+                                     AssessPushService.PushOutcome outcome) {
+        if (outcome.skipped().isEmpty()) {
+            return;
+        }
+        List<PaTaskVO.SkippedNotice> notices = new ArrayList<>();
+        for (AssessPushService.Skipped s : outcome.skipped()) {
+            PaTaskVO.SkippedNotice n = new PaTaskVO.SkippedNotice();
+            n.setReceiverId(s.receiverId());
+            n.setName(s.name());
+            n.setReason(s.reason());
+            notices.add(n);
+        }
+        result.setSkipped(notices);
+        result.setNoticeError(outcome.warningText());
     }
 
     // ================================================================ 预检

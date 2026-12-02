@@ -116,6 +116,37 @@ export interface SsoShape {
   derivableFromBase: boolean
 }
 
+/**
+ * 推送渠道在配置页上的一个输入项（后端 PushField 的镜像）。
+ *
+ * 与 SsoField 同一个思路：页面显示哪几个框由渠道自己声明，不按渠道名写死 ——
+ * 接第二个渠道时页面一行不用改。
+ */
+export interface PushField {
+  key: string
+  label: string
+  /** 必填（后端保存时按渠道的 shape 查，前端用它显示红星） */
+  required: boolean
+  hint?: string | null
+  /** 控件形态：文本框 / 数字 / 目标下拉 */
+  kind: 'TEXT' | 'NUMBER' | 'TARGET'
+}
+
+/**
+ * 推送渠道在配置页上的形态（后端 PushShape 的镜像）。
+ *
+ * `ready=false` 时页面必须明确提示：那不是「还没配」，而是服务器上根本没有可用的
+ * 推送目标 —— 用户在页面上改任何东西都修不好，得让运维补部署配置。
+ */
+export interface PushShape {
+  fields: PushField[]
+  /** 当前部署里已就绪的目标名（如 oa-8080），供目标下拉框使用 */
+  targets: string[]
+  ready: boolean
+  /** ready=false 的原因；ready=true 时为 null */
+  readyHint?: string | null
+}
+
 /** 维度集成配置（读） */
 export interface DimensionIntegrationVO {
   dimensionId: number
@@ -144,8 +175,6 @@ export interface DimensionIntegrationVO {
   ssoTokenMethod?: string | null
   ssoProfileMethod?: string | null
   ssoAccessTokenField?: string | null
-  /** loginid（OA 登录名）或 workcode（工号） */
-  ssoMatchField?: string
   ssoRedirectPath?: string
   // 协议固定路径：只用于「按根地址填上面三个」按钮代填，不参与保存
   defaultAuthorizePath?: string
@@ -160,9 +189,11 @@ export interface DimensionIntegrationVO {
   callbackUrl?: string | null
   pushEnabled: boolean
   pushChannel?: string
-  pushAgentId?: string
-  pushSecret?: string | null
+  /** 推送目标名（部署里配好的，如 oa-8080）；空＝用该渠道默认目标 */
+  pushTarget?: string
   pushExtraJson?: string
+  /** 当前渠道的形态；渠道没实现时为 null，页面据此显示「该渠道没有实现」 */
+  pushShape?: PushShape | null
 }
 
 /** 维度集成配置（写）。密钥三语义见 SECRET_MASK 注释 */
@@ -185,12 +216,10 @@ export interface DimensionIntegrationSaveDTO {
   ssoTokenMethod?: string
   ssoProfileMethod?: string
   ssoAccessTokenField?: string
-  ssoMatchField: string
   ssoRedirectPath?: string
   pushEnabled?: boolean
   pushChannel: string
-  pushAgentId?: string
-  pushSecret?: string | null
+  pushTarget?: string
   pushExtraJson?: string
 }
 
@@ -210,14 +239,21 @@ export interface ProviderOptionVO {
   defaultAuthorizePath: string | null
   defaultTokenPath: string | null
   defaultProfilePath: string | null
+  /**
+   * 协议规定的身份字段路径（泛微是 `attributes.workcode`）；null 表示由用户逐维度填。
+   * 非空时页面隐藏「用户标识字段」输入框 —— 一个不可能配错的项不该留在页面上。
+   */
+  fixedIdentityField: string | null
 }
 
 export interface IntegrationOptions {
   providerTypes: string[]
   /** 每个协议各自的形态与默认值，key 是协议类型名 */
   providerOptions?: Record<string, ProviderOptionVO>
-  matchFields: string[]
+  /** 只含已实现且有消费端的渠道（老页面列了 5 个，其中 4 个从来没人发） */
   pushChannels: string[]
+  /** 每个渠道的形态，key 是渠道类型名；切换渠道时页面立刻变样 */
+  pushShapes?: Record<string, PushShape>
   /** false 表示服务端没配 integration.master-key，此时保存密钥会失败 */
   secretCipherReady: boolean
 }

@@ -40,6 +40,13 @@ export interface PaReportListItem {
   sealTime: string | null
   /** 封存操作人姓名：未封存为 null */
   sealByName: string | null
+  /**
+   * 评价建议汇总（2026-12-01）：已提交评语拼成「测评人1：…／测评人2：…」。
+   *
+   * 只有下属报告列表接口会填（后端要展示文字评语的列表才拼），其余列表恒为 null。
+   * null 表示没有任何人写过评语，前端显示「未填写」—— 与「写了但内容为空」不是一回事。
+   */
+  suggestion?: string | null
 }
 
 /** 明细行：一个能力项一行 */
@@ -83,6 +90,16 @@ export interface PaReportRow {
    * 没出分、岗位没配区间、分值命中不到任何区间时为 null（只显示分数）。
    */
   itemBandName: string | null
+  /**
+   * 自评 / 上级得分落在岗位分值区间上的档位名（2026-12-01）。
+   *
+   * 与 `itemBandName` 同一套 `uf_pa_band` 判法，只是判的是这两格的分值。
+   * 页面把自评 / 各测评人 / 综合得分四类格子统一渲染成「分数 · 档位」
+   * （ScoreWithBand），档位名都由后端给 —— 前端不做分值到档位的映射，
+   * 否则区间表一改前端就得跟着改。
+   */
+  selfBandName: string | null
+  leaderBandName: string | null
 }
 
 /** 单个 360 测评人对某能力项的评级 */
@@ -92,6 +109,11 @@ export interface PaReportRaterEntry {
   raterName: string | null
   levelName: string | null
   score: number | null
+  /**
+   * 该分值落在岗位分值区间上的档位名（2026-12-01），如「高手」。
+   * 格子本体显示「4.00 · 高手」，`levelName`（「4分 · 引领/高手」）留作悬浮提示。
+   */
+  bandName?: string | null
   /**
    * 这个人是否被指派到本项（2026-11-23）。
    * false = 未分配（报告里显示「未分配」而不是「未评」——「未评」会让人以为该催办）；

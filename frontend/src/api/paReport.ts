@@ -6,6 +6,7 @@ import type {
   PaReportPageQuery,
 } from '@/types/paReport'
 import type { PageResult } from '@/types/common'
+import type { PaReportStats, PaReportStatsMode } from '@/types/paReportStats'
 
 /**
  * 个人测评报告（方案 17 §7.2）：只读，读的是算分落库后的结果。
@@ -81,3 +82,17 @@ export const sealReport = (sheetId: number): Promise<PaReportDetail> =>
 /** 解除封存：自助视角立刻重新不可见，快照一并清掉（下次封存重新拍一份） */
 export const unsealReport = (sheetId: number): Promise<void> =>
   request.post(`/pa/reports/${sheetId}/unseal`)
+
+// ==================== 看板（2026-12-02，原名「测评报表」） ====================
+
+/**
+ * 等级分布统计。
+ *
+ * 年度不在参数里：后端固定取当前维度「进行中」的那一个年度。
+ * 报表读的是「今年这一年的结论」，让调用方传年度等于允许看历史年度的分布，
+ * 而历史年度有自己的一套报告口径，不是同一张表能回答的问题。
+ *
+ * 只统计已封存的报告（{@code seal_status = 1}），未封存的草稿不进报表。
+ */
+export const getPaReportStats = (mode: PaReportStatsMode): Promise<PaReportStats> =>
+  request.get('/pa/reports/stats', { params: { mode } })

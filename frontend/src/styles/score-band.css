@@ -1,0 +1,26 @@
+/*
+ * 「分数 · 档位」这一组样式（2026-12-01 从 PaReportDrawer 的非 scoped 块抽成全局）。
+ *
+ * 为什么必须全局、且不能被 scoped 包裹：ScoreWithBand 是函数式组件，内部节点由 h() 现造，
+ * 不带 data-v-xxx 哈希 —— 使用方的 scoped 规则匹配不到它们，表现为「·」分隔符不出现、
+ * 档位名是黑字同字号，数字和档位名糊成一串。
+ *
+ * 类名统一 sc- 前缀，避免漏到别处；只有这一组名字属于它。
+ */
+.sc-wrap {
+  white-space: nowrap;
+}
+.sc-value {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+/* 档位名跟在分值后面：同色但更淡更小，读起来是「3.67 · 能手」一个词组，不是两列数据 */
+.sc-band {
+  margin-left: 4px;
+  font-size: 12px;
+  color: #909399;
+}
+.sc-band::before {
+  content: '·';
+  margin-right: 4px;
+}

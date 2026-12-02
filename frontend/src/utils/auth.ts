@@ -66,14 +66,60 @@ export const redirectToSsoLogin = (from?: string, force = false): boolean => {
   const last = Number(sessionStorage.getItem(SSO_REDIRECT_TS_KEY) || '0')
   if (!force && Date.now() - last < LOOP_GUARD_MS) return false
   sessionStorage.setItem(SSO_REDIRECT_TS_KEY, String(Date.now()))
-  const target = encodeURIComponent(from ?? window.location.pathname + window.location.search)
+  const rawFrom = from ?? window.location.pathname + window.location.search
+  const target = encodeURIComponent(stripEntryToken(rawFrom))
   const dimensionId = ssoDimensionId()
   // 维度号必须带上：不带的话后端会落到「排序最靠前的启用维度」（目前是泛微），
   // 从三方门户进来的人会拿着泛微的配置去登，必失败。
   // 旧链接（泛微门户里挂的菜单）本来就没有维度号，那种情况仍然不带，行为不变。
   const p = dimensionId == null ? '' : `&p=${dimensionId}`
-  window.location.assign(`${import.meta.env.VITE_API_BASE_URL}/auth/sso/login?from=${target}${p}`)
+  // 入口一次性凭证要单独交给后端 `/auth/sso/login?…&token=T`，不能只留在 from 里：
+  // 后端凭它往 authorize 上透传，少了对方就认不出人（后端 AuthController#login 收这个参数）
+  const token = entryToken(from)
+  const t = token ? `&token=${encodeURIComponent(token)}` : ''
+  window.location.assign(`${import.meta.env.VITE_API_BASE_URL}/auth/sso/login?from=${target}${p}${t}`)
   return true
+}
+
+/** 入口一次性凭证的参数名（易捷宝 2.0 钉钉菜单，见 docs/21-…对接说明 §6） */
+const ENTRY_TOKEN_PARAM = 'token'
+
+/**
+ * 入口链接带来的一次性凭证（易捷宝 2.0，60 秒有效）。
+ *
+ * 钉钉菜单直接指向前端页面（`/my-assess-tasks?bare=1&p=8&token=T`），
+ * 而真正发起登录的是 `redirectToSsoLogin` —— 不把它转交给后端，后端的 authorize
+ * 就没有 token 可透传，对方认不出「当前点菜单的是谁」，会 302 到它自己的登录页：
+ * 用户明明在钉钉里登着，却要再登一次。不报错，所以最容易漏。
+ *
+ * 优先认当前地址；`from` 是显式传入的路径时也认（站内别处调用可能把整条带 token 的路径传进来）。
+ */
+const entryToken = (from?: string): string | null => {
+  const own = new URLSearchParams(window.location.search).get(ENTRY_TOKEN_PARAM)
+  if (own) return own
+  if (!from) return null
+  const q = from.indexOf('?')
+  if (q < 0) return null
+  return new URLSearchParams(from.slice(q + 1)).get(ENTRY_TOKEN_PARAM)
+}
+
+/**
+ * 回跳地址去掉一次性凭证。
+ *
+ * 登录完成时这个 60 秒凭证早已过期，页面也不读它；留在地址里只会进浏览器历史与
+ * Referer —— 本项目刚因 Referer 带裸 IP 被入口 WAF 拦过，不往 URL 里留无用凭证。
+ */
+const stripEntryToken = (path: string): string => {
+  const q = path.indexOf('?')
+  if (q < 0) return path
+  const hashAt = path.indexOf('#', q)
+  const search = path.slice(q + 1, hashAt < 0 ? undefined : hashAt)
+  const params = new URLSearchParams(search)
+  if (!params.has(ENTRY_TOKEN_PARAM)) return path
+  params.delete(ENTRY_TOKEN_PARAM)
+  const qs = params.toString()
+  const hash = hashAt < 0 ? '' : path.slice(hashAt)
+  return path.slice(0, q) + (qs ? `?${qs}` : '') + hash
 }
 
 /**

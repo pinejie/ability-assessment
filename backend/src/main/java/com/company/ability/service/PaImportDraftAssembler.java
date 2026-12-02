@@ -203,9 +203,10 @@ public class PaImportDraftAssembler {
         item.setRaterText(raterText);
         int[] rater = parseRater(raterText);
         if (rater == null && raterText != null) {
-            // 识别不了不猜默认值：默认成 LEADER 等于替客户决定了评级关系
-            draft.getReconciles().add(reconcile("REWRITTEN", sheet.getName(),
-                    cellAt(cols.getRater(), row), raterText, null, "rater"));
+            // 识别不了不猜默认值：默认成 LEADER 等于替客户决定了评级关系。
+            // 这里**不**记对账：对账槽位（reconcile.xxx）没有回答分支，记了就一直阻断，
+            // 用户答完能力主体问题也到不了 READY。提示统一交给
+            // PaImportQuestionBuilder 的阻断问题（答完即消失）。
             item.setRaterLeader(-1);
             item.setRater360(-1);
         } else if (rater != null) {
@@ -392,9 +393,8 @@ public class PaImportDraftAssembler {
         item.setRaterText(raterText);
         int[] rater = parseRater(raterText);
         if (rater == null) {
-            // 识别不了的取值不猜成默认值：默认成 LEADER 等于替客户改了评级关系
-            draft.getReconciles().add(reconcile("REWRITTEN", sheet.getName(),
-                    cellOf(im.getRater()), valueOf(im.getRater()), raterText, "rater"));
+            // 识别不了的取值不猜成默认值：默认成 LEADER 等于替客户改了评级关系。
+            // 不记对账的原因同上（逐格 AI 路径）：对账槽位答不掉，会让会话永远卡在 NEEDS_CONFIRM。
             item.setRaterLeader(-1);
             item.setRater360(-1);
         } else {
@@ -663,23 +663,101 @@ public class PaImportDraftAssembler {
     }
 
     /**
+     * 括号注解：{@code 「直接上级（人力资源部主任）」} 里的括号部分只是在说明「这个上级是谁」，
+     * 不是第二个评价方。不剥掉的话「人力资源部主任」会被当成残余，整项误判成也要 360 评。
+     */
+    private static final java.util.regex.Pattern RATER_ANNOTATION =
+            java.util.regex.Pattern.compile("[（(\\[【][^）)\\]】]*[）)\\]】]");
+
+    /**
+     * 上级的写法。按「长的在前」排：先匹配「直接上级」再匹配「上级」，
+     * 否则「直接领导」会被「领导」抢先扣掉、剩一个「直接」被当成另一个评价方。
+     */
+    private static final java.util.regex.Pattern RATER_LEADER =
+            java.util.regex.Pattern.compile("直接上级|上级|直接领导|领导|主管|leader");
+
+    /**
+     * 分隔符与标点。残余判定只关心「扣掉上级之后还剩不剩字」，
+     * 所以这些一律删掉 —— 客户写 {@code +}、{@code ＋}、{@code \}、{@code 、}、
+     * {@code ，}、{@code ;}、{@code &} 还是干脆不写，结果都一样。
+     */
+    private static final java.util.regex.Pattern RATER_SEPARATOR =
+            java.util.regex.Pattern.compile("[+＋\\\\/、,，;；&＆|｜·・\\-—_~～>》]+");
+
+    /**
      * 评级主体解析。
      *
-     * @return {leader, rater360}；识别不了返回 null（<b>不给默认值</b> — 默认成上级等于替客户改评级关系）
+     * <p>口径（2026-12-02 定）：<b>除了「直接上级」，其余一律算 360</b>。
+     * 不维护 360 那边的词表 —— 客户会写「同级」「协作方」「子公司反馈」「用餐者」
+     * 「会议室使用部门」「内部客户360」……永远列不全，列漏一个就静默丢一个评价方。
+     * 反过来只认上级、剩下的有字就算 360，不管写成什么、用什么分隔符都不会漏。</p>
+     *
+     * <p>曾经这里是「词表匹配」：认出了上级就 {@code {1,0}} 收工。于是
+     * 「直接上级+同级」被压成「直接上级」，后半截<b>没报错、没记对账</b>，
+     * 恰好绕过了「认不出来不能默认成上级」那条防线 —— 防线只拦整串不认识，
+     * 拦不住「认出一半」。这是 2026-12-01 用户报的那个 bug 的根因。</p>
+     *
+     * @return {leader, rater360}；上级和残余都没有时返回 null，
+     *         由调用方标 -1 并生成必答问题（<b>不猜默认值</b> — 默认成上级等于替客户改评级关系）
      */
     static int[] parseRater(String text) {
         if (text == null || text.isBlank()) {
             return null;
         }
-        String t = text.replaceAll("\\s+", "").toLowerCase()
-                .replace("３６０", "360");
-        boolean leader = t.contains("上级") || t.contains("领导") || t.contains("leader")
-                || t.contains("主管");
-        boolean r360 = t.contains("360") || t.contains("rater360") || t.contains("测评审")
-                || t.contains("测评人");
+        String t = RATER_ANNOTATION.matcher(text.replace("３６０", "360"))
+                .replaceAll("")
+                .replaceAll("\\s+", "")
+                .toLowerCase();
+        boolean leader = RATER_LEADER.matcher(t).find();
+        // 扣掉上级写法，再扣掉所有分隔/标点，剩下的就是「别的评价方」
+        String rest = RATER_SEPARATOR.matcher(RATER_LEADER.matcher(t).replaceAll("")).replaceAll("");
+        boolean r360 = !rest.isEmpty();
         if (!leader && !r360) {
             return null;
         }
         return new int[]{leader ? 1 : 0, r360 ? 1 : 0};
+    }
+
+    /**
+     * 残余里的评价方是否其实只是「另一个上级层级」。
+     *
+     * <p>{@code 部门负责人+直接上级} 在业务上是两级上级，但系统只有一个上级槽位
+     * （{@code uf_pa_sheet.leader_id} 取自 OA 组织关系，不可人工指定）。
+     * 按「除上级外都算 360」的口径它会被设成 360，用户就得为它挑一个「代打分」的人。
+     * 这里只做<b>提示</b>，不改判定 —— 让用户在预览里看见，自己决定要不要在表格里改。</p>
+     */
+    static boolean raterHasExtraLeader(String text) {
+        if (text == null || text.isBlank()) {
+            return false;
+        }
+        String t = RATER_ANNOTATION.matcher(text.replace("３６０", "360"))
+                .replaceAll("").replaceAll("\\s+", "");
+        return t.contains("负责人");
+    }
+
+    /**
+     * 残余里指的是不是「数据源」而不是「人」。
+     *
+     * <p>{@code +考试/测评}、{@code +绩效数据}、{@code +检评系统数据}、{@code +OA执行记录}、
+     * {@code +安环部事故档案} 这些项，业务上不是某个真人来打分，而是取一份既有数据。
+     * 按规则它们照样算 360（除上级外都算），但发起测评时必须为 360 项挑人，
+     * 用户只好随手挑一个「代打分」的 —— 这一项就废了。</p>
+     *
+     * <p>所以这里只用来<b>出提醒</b>，不改判定：让用户看见「这项其实依赖外部数据」，
+     * 由他决定是照常设测评人，还是把它当外部数据项只留上级评分。</p>
+     */
+    static boolean raterDependsOnDataSource(String text) {
+        if (text == null || text.isBlank()) {
+            return false;
+        }
+        String t = RATER_ANNOTATION.matcher(text.replace("３６０", "360"))
+                .replaceAll("").replaceAll("\\s+", "");
+        String rest = RATER_SEPARATOR.matcher(RATER_LEADER.matcher(t).replaceAll("")).replaceAll("");
+        if (rest.isEmpty()) {
+            return false;
+        }
+        return rest.contains("考试") || rest.contains("绩效") || rest.contains("数据")
+                || rest.contains("记录") || rest.contains("档案") || rest.contains("台账")
+                || rest.contains("报告") || rest.contains("系统") || rest.contains("平台");
     }
 }

@@ -10,6 +10,7 @@ import com.company.ability.exception.BusinessException;
 import com.company.ability.mapper.AssessDimensionAuthMapper;
 import com.company.ability.mapper.AssessDimensionMapper;
 import com.company.ability.service.AssessDimensionService;
+import com.company.ability.service.DimensionIntegrationService;
 import com.company.ability.vo.AssessDimensionAuthVO;
 import com.company.ability.vo.AssessDimensionVO;
 import com.company.ability.vo.DimensionScopeVO;
@@ -54,6 +55,14 @@ public class AssessDimensionServiceImpl implements AssessDimensionService {
     private final AssessDimensionMapper dimensionMapper;
     private final AssessDimensionAuthMapper authMapper;
     private final JdbcTemplate jdbc;
+    /**
+     * 授权变了必须让 {@link DimensionIntegrationService} 的缓存失效。
+     *
+     * <p>以前授权表只被「数据范围」用，每次现查；2026-12-02 起推送按收件人反查维度，
+     * 那份缓存会被用来决定消息投到哪套泛微 —— 改了授权不清缓存，
+     * 新加进去的人就还按旧范围走，消息投错平台且没有任何报错。</p>
+     */
+    private final DimensionIntegrationService integrationService;
 
     @Override
     public List<AssessDimensionVO> listAll() {
@@ -232,6 +241,7 @@ public class AssessDimensionServiceImpl implements AssessDimensionService {
         authMapper.delete(new LambdaQueryWrapper<AssessDimensionAuth>()
                 .eq(AssessDimensionAuth::getDimensionId, id));
         dimensionMapper.deleteById(id);
+        integrationService.invalidate();
         log.info("删除测评维度成功，ID: {}", id);
     }
 
@@ -319,6 +329,8 @@ public class AssessDimensionServiceImpl implements AssessDimensionService {
             }
         }
         log.info("保存维度授权成功，维度ID: {}, 条目数: {}", dimensionId, items == null ? 0 : items.size());
+        // 授权范围决定「这个人属于哪个维度」，进而决定消息投到哪套系统 —— 必须让缓存立刻失效
+        integrationService.invalidate();
     }
 
     @Override

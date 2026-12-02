@@ -82,7 +82,10 @@ export function usePaFill(token: Ref<string> | ComputedRef<string>, ui: PaFillUi
   /** 当前题号（0 起） */
   const currentIndex = ref(0)
 
-  /** 评价意见（口径 #14）：直接上级 / 360 必填，自评不显示 */
+  /**
+   * 评价意见（口径 #14，2026-11-28 调整）：
+   * 直接上级必填、360 选填、自评不显示这一步。
+   */
   const comment = ref('')
 
   let draftTimer: ReturnType<typeof setTimeout> | null = null
@@ -97,13 +100,16 @@ export function usePaFill(token: Ref<string> | ComputedRef<string>, ui: PaFillUi
   /** 已提交：整页只读，不再提供任何写入入口 */
   const submitted = computed(() => page.value?.status === 'SUBMITTED')
 
+  /** 有这个身份的这一栏（上级/360 有，自评没有）—— 与「必须填」是两件事 */
+  const commentEnabled = computed(() => page.value?.commentEnabled === true)
+  /** 必须填（仅上级）—— 只影响能不能提交，不影响这一步显不显示 */
   const commentRequired = computed(() => page.value?.commentRequired === true)
 
   /**
    * 评价意见是独立的一步，排在所有能力项之后。所以 currentIndex 的取值范围是
-   * 0..N-1（能力项）再加一格 N（评价意见），N 只在需要评语时存在。
+   * 0..N-1（能力项）再加一格 N（评价意见），N 只在有这个身份的这一栏时存在。
    */
-  const hasCommentStep = computed(() => commentRequired.value && totalElements.value > 0)
+  const hasCommentStep = computed(() => commentEnabled.value && totalElements.value > 0)
   const totalSteps = computed(() => totalElements.value + (hasCommentStep.value ? 1 : 0))
   const onCommentStep = computed(
     () => hasCommentStep.value && currentIndex.value >= totalElements.value
@@ -119,7 +125,11 @@ export function usePaFill(token: Ref<string> | ComputedRef<string>, ui: PaFillUi
     Math.min(currentIndex.value + 1, Math.max(totalElements.value, 1))
   )
 
+  /** 必填但没写 —— 只有上级会为 true，360 选填时恒为 false（不挡提交） */
   const commentMissing = computed(() => commentRequired.value && comment.value.trim().length === 0)
+  /** 实际写了没有 —— 一览里的「已填写/未填写」用它，不能用 commentMissing：
+   *  选填身份没写时 commentMissing 也是 false，会误显示成「已填写」 */
+  const commentFilled = computed(() => comment.value.trim().length > 0)
 
   const currentItem = computed<PaFillItemVO | null>(() => items.value[currentIndex.value] ?? null)
   const isLast = computed(() => currentIndex.value >= totalElements.value - 1)
@@ -327,10 +337,14 @@ export function usePaFill(token: Ref<string> | ComputedRef<string>, ui: PaFillUi
     }
   }
 
-  /** 评语只在需要的身份上发送；自评传 null，服务端也会忽略 */
+  /**
+   * 评语只在有这个身份的这一栏上发送；自评传 null，服务端也会忽略。
+   * 判定用 commentEnabled 而不是 commentRequired —— 360 是选填，
+   * 用「必填」判定会把 360 自愿写的意见丢掉。
+   */
   const currentComment = (): string | null => {
     const text = comment.value.trim()
-    return commentRequired.value && text.length > 0 ? text : null
+    return commentEnabled.value && text.length > 0 ? text : null
   }
 
   const onCommentInput = () => {
@@ -423,6 +437,7 @@ export function usePaFill(token: Ref<string> | ComputedRef<string>, ui: PaFillUi
     progressPercent,
     submitted,
     commentRequired,
+    commentFilled,
     commentMissing,
     hasCommentStep,
     totalSteps,

@@ -119,6 +119,7 @@ class PaFillServiceTest {
         // 进度条含自评（HR 要看自评交了没），「能不能出分」另按不含自评的口径判定
         assertEquals(3, page.getRaterTotal());
         assertEquals(0, page.getSubmittedCount());
+        assertTrue(page.getCommentEnabled(), "上级要看到评价意见这一栏");
         assertTrue(page.getCommentRequired(), "上级必须写评价意见");
     }
 
@@ -134,7 +135,9 @@ class PaFillServiceTest {
         assertEquals(List.of(item360Too), itemIds(page));
         assertEquals(0, new BigDecimal("100").compareTo(page.getWeightTotal()),
                 "权重徽标说的是「岗位模型配得对不对」，按整份页面算；按可见项算会一直误报 50%");
-        assertTrue(page.getCommentRequired());
+        // 2026-11-28：360 的意见由必填改为选填 —— 这一步还显示，但不再卡提交
+        assertTrue(page.getCommentEnabled(), "360 仍要能看到评价意见这一栏");
+        assertFalse(page.getCommentRequired(), "360 的评价意见是选填");
     }
 
     @Test
@@ -146,6 +149,7 @@ class PaFillServiceTest {
 
         assertEquals("SELF", page.getRaterType());
         assertEquals(List.of(itemLeaderOnly, item360Too), itemIds(page));
+        assertFalse(page.getCommentEnabled(), "自评没有评价意见这一栏（口径 #14）");
         assertFalse(page.getCommentRequired(), "自评不写评语（口径 #14）");
     }
 
@@ -402,6 +406,31 @@ class PaFillServiceTest {
                 () -> fillService.submit(leaderToken, submit("  ", itemLeaderOnly, "优秀", item360Too, "优秀")));
         assertEquals(40409, e.getCode());
         assertEquals(0, count("SELECT COUNT(*) FROM uf_pa_rating"), "闸门要在写库之前");
+    }
+
+    @Test
+    @DisplayName("360 不写评价意见也能提交（2026-11-28 改为选填）")
+    void rater360SubmitsWithoutComment() {
+        PaTestData.login(PaTestData.RATER_A);
+
+        fillService.submit(raterToken, submitOf(null, item360Too, "待提升"));
+
+        assertNull(jdbc.queryForObject(
+                        "SELECT comment FROM uf_assess_task_rater WHERE access_token = ?", String.class, raterToken),
+                "没写就是没有，不能存成空串");
+        assertEquals(1, count("SELECT COUNT(*) FROM uf_assess_task_rater WHERE access_token = '" + raterToken
+                + "' AND status = 1"), "选填不挡提交，应当已经提交成功");
+    }
+
+    @Test
+    @DisplayName("360 自愿写了的评价意见要存下来（选填 ≠ 丢弃）")
+    void rater360CommentIsStoredWhenGiven() {
+        PaTestData.login(PaTestData.RATER_A);
+
+        fillService.submit(raterToken, submitOf("协作上配合顺畅，跨部门推动力不错", item360Too, "优秀"));
+
+        assertEquals("协作上配合顺畅，跨部门推动力不错", jdbc.queryForObject(
+                "SELECT comment FROM uf_assess_task_rater WHERE access_token = ?", String.class, raterToken));
     }
 
     @Test

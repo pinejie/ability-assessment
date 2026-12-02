@@ -3,6 +3,7 @@ package com.company.ability.service;
 import com.company.ability.client.PaImportAiClient;
 import com.company.ability.dto.PaImportQuestion;
 import com.company.ability.dto.PaImportRound;
+import com.company.ability.exception.PaImportCancelledException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -159,6 +160,8 @@ public class PaImportDialogAi {
             }
             log.info("问题改写完成：{} 条（模型返回 {} 条）", list.size(), byNo.size());
             return new Reworded(intro, list);
+        } catch (PaImportCancelledException e) {
+            throw e;
         } catch (Exception e) {
             // 措辞失败不影响功能：topic 本身就是完整可读的问题
             log.warn("问题改写失败，用代码文案兜底：{}", e.getMessage());
@@ -232,6 +235,8 @@ public class PaImportDialogAi {
                     round.getUnanswered().size(),
                     round.getOutOfScope() == null ? "" : "，判定越界");
             return round;
+        } catch (PaImportCancelledException e) {
+            throw e;
         } catch (Exception e) {
             log.warn("回答抽取失败，按未识别处理：{}", e.getMessage());
             round.setReply("我没能从中解析出确认信息，请再用一句话说明，或直接在上面逐条选择。");

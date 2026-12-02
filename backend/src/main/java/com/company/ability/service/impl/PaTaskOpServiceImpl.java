@@ -31,6 +31,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * 测评任务运营实现（方案 17 §7.2）。
@@ -180,13 +182,16 @@ public class PaTaskOpServiceImpl implements PaTaskOpService {
                 result.setNotifiedRaterCount(0);
                 return;
             }
-            int written = pushService.writeVoids(taskId, str(row.get("target_name")),
-                    intOf(row.get("year")), reason, submitted);
+            AssessPushService.PushOutcome outcome = pushService.writeVoids(taskId,
+                    str(row.get("target_name")), intOf(row.get("year")), reason, submitted);
             result.setNoticeWritten(true);
-            result.setNotifiedRaterCount(written);
+            result.setNotifiedRaterCount(outcome.written());
+            // 算不出所属维度的人不会被推送（B 方案），必须回给操作人，否则「已通知 3 人」是假的
+            result.setNoticeError(outcome.warningText());
             try {
                 jdbc.update("UPDATE uf_assess_task SET void_notice_json = ? WHERE id = ?",
-                        noticeSnapshot(str(row.get("target_name")), intOf(row.get("year")), reason, written), taskId);
+                        noticeSnapshot(str(row.get("target_name")), intOf(row.get("year")), reason,
+                                outcome.written()), taskId);
             } catch (Exception e) {
                 log.warn("留存通知快照失败 taskId={}: {}", taskId, e.getMessage());
             }
@@ -237,12 +242,21 @@ public class PaTaskOpServiceImpl implements PaTaskOpService {
 
         int round = pushService.remindRound(taskId) + 1;
         Map<String, Object> row = taskHeadRow(taskId);
-        int written = pushService.writeReminds(taskId, round, intOf(row.get("year")),
-                str(row.get("target_name")), pending);
+        AssessPushService.PushOutcome outcome = pushService.writeReminds(taskId, round,
+                intOf(row.get("year")), str(row.get("target_name")), pending);
+        int written = outcome.written();
 
         // 只累加真正被催到的人：指定催办时若按 status=0 全表更新，
         // 没被催的人 remind_count 也会涨，详情页的「已催 N 次」就失真了。
-        Long[] reminded = pending.stream().map(r -> num(r.get("rater_resource_id"))).toArray(Long[]::new);
+        // 2026-12-02 起还要再排掉「算不出所属维度、本次没推」的人 —— 他们没收到催办，
+        // 计入轮次会让操作人以为已经催过一轮，下次不会再催。
+        Set<Long> skippedIds = outcome.skipped().stream()
+                .map(AssessPushService.Skipped::receiverId)
+                .collect(Collectors.toSet());
+        Long[] reminded = pending.stream()
+                .map(r -> num(r.get("rater_resource_id")))
+                .filter(id -> !skippedIds.contains(id))
+                .toArray(Long[]::new);
         if (reminded.length > 0) {
             String in = String.join(",", java.util.Collections.nCopies(reminded.length, "?"));
             Object[] args = new Object[reminded.length + 1];
@@ -255,7 +269,10 @@ public class PaTaskOpServiceImpl implements PaTaskOpService {
 
         result.setRound(round);
         result.setPushedCount(written);
-        result.setMessage("已向 " + written + " 位未提交的评价人发送催办提醒");
+        String warning = outcome.warningText();
+        result.setMessage(warning == null
+                ? "已向 " + written + " 位未提交的评价人发送催办提醒"
+                : "已向 " + written + " 位未提交的评价人发送催办提醒。" + warning);
         return result;
     }
 

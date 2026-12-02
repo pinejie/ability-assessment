@@ -7,6 +7,21 @@
     destroy-on-close
   >
     <div v-loading="loading" class="integration-body">
+      <!--
+        只读态（2026-11-27）：配置页对管理员开放为「能看不能改」，用来排查
+        「这个维度到底接的是哪套系统、地址填的对不对」。变更走改代码发版，
+        所以页面上不给任何编辑入口 —— 顶部这句话要说在明处，否则人会把
+        「灰掉」当成权限没配好，反复找地方点。
+      -->
+      <el-alert
+        v-if="readonly"
+        type="info"
+        :closable="false"
+        show-icon
+        title="本页仅供查看"
+        description="登录与推送配置的变更走发版流程，页面上不能修改。需要调整请联系开发。"
+        class="body-alert"
+      />
       <el-alert
         v-if="!secretCipherReady"
         type="error"
@@ -49,6 +64,7 @@
             :model="form"
             :rules="ssoRules"
             label-position="top"
+            :disabled="readonly"
           >
             <!--
               字段分四组（2026-11-25 重排）：协议与凭证 / 接口地址 / 接口参数 / 身份匹配与回调。
@@ -93,8 +109,13 @@
                   @update:model-value="onSsoSecretInput"
                 >
                   <template #suffix>
+                    <!--
+                      眼睛（看密钥明文）同时受两层限制：按钮本身只在非只读时渲染，
+                      接口那头也仍然是超管专属。只读态下连「这里存了值」都只表现为掩码，
+                      不把明文送进浏览器 —— 看配置排查问题不需要密钥内容。
+                    -->
                     <el-icon
-                      v-if="ssoSecretConfigured"
+                      v-if="ssoSecretConfigured && !readonly"
                       class="secret-eye"
                       :title="ssoSecretPlain ? '隐藏' : '查看明文（会记入日志）'"
                       @click="toggleSsoSecret"
@@ -106,7 +127,12 @@
                   </template>
                 </el-input>
                 <div class="form-hint">
-                  本维度登录用的密钥，不填就不走单点登录。
+                  <template v-if="readonly">
+                    {{ ssoSecretConfigured ? '已配置（内容仅超级管理员可查看）' : '未配置：本维度不走单点登录' }}
+                  </template>
+                  <template v-else>
+                    本维度登录用的密钥，不填就不走单点登录。
+                  </template>
                 </div>
               </el-form-item>
             </div>
@@ -148,11 +174,25 @@
             <div class="field-group">
               <div class="group-title">接口参数</div>
 
+              <!--
+                协议把身份字段定死时（泛微 = attributes.workcode）这里只显示不可改：
+                认人一律按工号，页面上留一个能填错的框没有任何意义。
+                未定死的协议（票据 / 标准 OAuth2）仍要人自己填对方返回的字段名。
+              -->
               <el-form-item label="用户标识字段" prop="ssoUserinfoField">
                 <el-input
+                  v-if="fixedIdentityField"
+                  :model-value="fixedIdentityField"
+                  readonly
+                />
+                <el-input
+                  v-else
                   v-model="form.ssoUserinfoField"
                   placeholder="对方返回身份值的字段名"
                 />
+                <div v-if="fixedIdentityField" class="form-hint">
+                  本协议固定返回工号（{{ fixedIdentityField }}），不可修改
+                </div>
               </el-form-item>
 
               <el-form-item label="回调票据参数名" prop="ssoCallbackParam">
@@ -198,22 +238,6 @@
             <div class="field-group">
               <div class="group-title">身份匹配与回调</div>
 
-              <!--
-                身份匹配字段不预选（2026-11-25）：泛微必须 loginid（164 人登录名与工号不同），
-                票据模式对方返回的是工号。这两个值配错的后果是那批人登不进来，
-                所以必须由人明确选一次，而不是跟着协议默认走、也不是换协议时自动带默认。
-              -->
-              <el-form-item label="身份匹配字段" prop="ssoMatchField" class="span-2">
-                <el-radio-group v-model="form.ssoMatchField">
-                  <el-radio v-for="field in options.matchFields" :key="field" :value="field">
-                    {{ matchFieldLabel(field) }}
-                  </el-radio>
-                </el-radio-group>
-                <div class="form-hint">
-                  {{ matchFieldHint }}
-                </div>
-              </el-form-item>
-
               <el-form-item
                 v-if="shape.derivableFromBase"
                 label="认证中心根地址"
@@ -223,7 +247,7 @@
                 <el-input v-model="form.ssoBaseUrl" placeholder="如 http://oa.example.com:8080" />
                 <div class="form-hint">
                   认证中心的站点根，用于拼注销地址。
-                  <el-button v-if="canRederive" link type="primary" @click="rederiveUrls">
+                  <el-button v-if="canRederive && !readonly" link type="primary" @click="rederiveUrls">
                     按根地址填上面的地址
                   </el-button>
                 </div>
@@ -257,17 +281,36 @@
             <el-tag v-if="optionsLoaded && !form.pushEnabled" size="small" type="info" class="collapse-tag">
               已关闭
             </el-tag>
+            <!-- 渠道没实现或服务器没配目标：明确挂个标签，别让人以为配好了 -->
+            <el-tag
+              v-else-if="optionsLoaded && pushShape && !pushShape.ready"
+              size="small"
+              type="warning"
+              class="collapse-tag"
+            >
+              不可用
+            </el-tag>
           </template>
-          <el-form :model="form" label-position="top">
-            <div class="form-grid">
+          <el-form :model="form" label-position="top" :disabled="readonly">
+            <div class="field-group">
+              <div class="group-title">渠道</div>
               <el-form-item label="启用推送">
                 <el-switch v-model="form.pushEnabled" />
                 <div class="form-hint">
                   关闭后本维度不产生推送消息。
                 </div>
               </el-form-item>
-              <el-form-item label="推送渠道" required>
-                <el-select v-model="form.pushChannel" class="full-width">
+
+              <!--
+                渠道下拉只列<b>已实现</b>的渠道（2026-11-27）。原来列了五个，
+                其中四个没有任何消费端 —— 选了下场是「配置页看着好好的，消息永远不发」。
+              -->
+              <el-form-item label="推送渠道">
+                <el-select
+                  v-model="form.pushChannel"
+                  class="full-width"
+                  @change="onChannelChange"
+                >
                   <el-option
                     v-for="channel in options.pushChannels"
                     :key="channel"
@@ -276,60 +319,84 @@
                   />
                 </el-select>
                 <div class="form-hint">
-                  目前只有 {{ implementedChannels }} 已实现消费端。
+                  下拉里只出现已在服务器上实现并配好的渠道。
                 </div>
               </el-form-item>
             </div>
 
-            <div class="form-grid">
-              <el-form-item label="渠道 agentId（可选）">
-                <el-input v-model="form.pushAgentId" placeholder="留空用渠道默认" />
-              </el-form-item>
-              <el-form-item label="渠道密钥（可选）">
-                <el-input
-                  :model-value="pushSecretDisplay"
-                  :type="pushSecretPlain ? 'text' : 'password'"
-                  :placeholder="pushSecretPlaceholder"
-                  @update:model-value="onPushSecretInput"
-                >
-                  <template #suffix>
-                    <el-icon
-                      v-if="pushSecretConfigured"
-                      class="secret-eye"
-                      :title="pushSecretPlain ? '隐藏' : '查看明文（会记入日志）'"
-                      @click="togglePushSecret"
-                    >
-                      <Loading v-if="revealingPush" class="is-loading" />
-                      <Hide v-else-if="pushSecretPlain" />
-                      <View v-else />
-                    </el-icon>
-                  </template>
-                </el-input>
-                <div class="form-hint">
-                  渠道推送用的密钥，留空则不带。
-                </div>
-              </el-form-item>
-            </div>
+            <!--
+              渠道没实现：把话说清楚，并且不给可保存的表单 ——
+              留一份能编辑的假表单，人就会以为改点什么能修好，实际要改的是代码/部署。
+            -->
+            <el-alert
+              v-if="optionsLoaded && !pushShape"
+              type="error"
+              :closable="false"
+              show-icon
+              title="这个渠道在当前版本里没有实现"
+              description="库里存着的渠道名对应不到任何实现，消息不会发出去。请改选一个已实现的渠道。"
+              class="body-alert"
+            />
 
-            <el-form-item label="渠道扩展参数（JSON，可选）">
-              <el-input
-                v-model="form.pushExtraJson"
-                type="textarea"
-                :rows="3"
-                placeholder='如 {"msgType": 596}'
+            <template v-else-if="pushShape">
+              <!--
+                推送块由渠道自己声明（后端 PushShape）：显示哪几个框、哪个必填、
+                目标下拉里有哪些选项，全来自渠道实现。页面不按渠道名写死 ——
+                将来接企微加一个实现类，这里一行不用改。
+              -->
+              <el-alert
+                v-if="!pushShape.ready"
+                type="warning"
+                :closable="false"
+                show-icon
+                title="服务器上还没有可用的推送目标"
+                :description="pushShape.readyHint || ''"
+                class="body-alert"
               />
-              <div class="form-hint">
-                原样传给渠道消费端。
+
+              <div v-for="field in pushShape.fields" :key="field.key" class="field-group">
+                <el-form-item :label="field.label" :required="field.required">
+                  <el-select
+                    v-if="field.kind === 'TARGET'"
+                    v-model="form.pushTarget"
+                    class="full-width"
+                    placeholder="请选择"
+                  >
+                    <el-option
+                      v-for="target in pushShape.targets"
+                      :key="target"
+                      :label="targetLabel(target)"
+                      :value="target"
+                    />
+                  </el-select>
+                  <el-input
+                    v-else-if="field.key === 'pushExtraJson'"
+                    v-model="form.pushExtraJson"
+                    type="textarea"
+                    :rows="3"
+                    :placeholder="extraJsonPlaceholder"
+                  />
+                  <!--
+                    未识别的字段不渲染输入框：宁可不显示，也不能绑错变量 ——
+                    绑到 pushExtraJson 上会让人在一个框里改出两处的值，
+                    而这种错在页面上看不出来。新增渠道加字段时同步补这里的分支。
+                  -->
+                  <div v-else class="form-hint">
+                    这个字段（{{ field.key }}）页面还不支持编辑，请联系开发补上。
+                  </div>
+                  <div v-if="field.hint" class="form-hint">{{ field.hint }}</div>
+                </el-form-item>
               </div>
-            </el-form-item>
+            </template>
           </el-form>
         </el-collapse-item>
       </el-collapse>
     </div>
 
     <template #footer>
-      <el-button @click="visible = false">取消</el-button>
-      <el-button type="primary" :loading="saving" @click="handleSave">保存</el-button>
+      <el-button @click="visible = false">{{ readonly ? '关闭' : '取消' }}</el-button>
+      <!-- 只读态没有「保存」：留一个能点的保存按钮，人就会以为改得动 -->
+      <el-button v-if="!readonly" type="primary" :loading="saving" @click="handleSave">保存</el-button>
     </template>
 
     <!--
@@ -409,10 +476,21 @@ import {
   type DimensionIntegrationSaveDTO,
   type IntegrationOptions,
   type ProviderOptionVO,
+  type PushShape,
   type SsoShape,
 } from '@/types/assessDimension'
 
-const props = defineProps<{ dimensionId: number; dimensionName: string }>()
+/**
+ * 只读态：能看不能改。由调用方传，页面据此收掉保存按钮、全部输入框与看密钥的眼睛。
+ *
+ * <p>不按「当前登录人是不是超管」在组件内自行判断，是因为这件事由调用方决定 ——
+ * 同一个弹窗将来若出现在别的页面（如只读巡检页），权限口径应该跟着那个页面走。</p>
+ */
+const props = defineProps<{
+  dimensionId: number
+  dimensionName: string
+  readonly?: boolean
+}>()
 const visible = defineModel<boolean>({ required: true })
 
 const loading = ref(false)
@@ -422,8 +500,8 @@ const configured = ref(false)
 
 const emptyOptions: IntegrationOptions = {
   providerTypes: [],
-  matchFields: [],
   pushChannels: [],
+  pushShapes: {},
   secretCipherReady: true,
 }
 const options = ref<IntegrationOptions>(emptyOptions)
@@ -448,11 +526,10 @@ const form = reactive({
   ssoTokenMethod: '',
   ssoProfileMethod: '',
   ssoAccessTokenField: '',
-  ssoMatchField: '',
   ssoRedirectPath: '',
   pushEnabled: true,
-  pushChannel: 'weaver',
-  pushAgentId: '',
+  pushChannel: '',
+  pushTarget: '',
   pushExtraJson: '',
 })
 
@@ -473,8 +550,11 @@ const ssoFormRef = ref<FormInstance>()
  * 后面那一步才是权威，它按协议形态决定「本协议到底要哪几项」。</p>
  *
  * <p><b>必填范围跟「这一维度要不要用单点登录」走</b>（2026-11-25）：填了密钥才算要用，
- * 这时每一项都要填；没填密钥（＝这个维度不提供单点登录）时，只有协议类型、client_id、
- * 身份匹配字段这几项仍然必填 —— 它们是库里的非空列，也是以后要补配置时的落点。</p>
+ * 这时每一项都要填；没填密钥（＝这个维度不提供单点登录）时，只有协议类型和 client_id
+ * 仍然必填 —— 它们是库里的非空列，也是以后要补配置时的落点。</p>
+ *
+ * <p><b>用户标识字段只在协议没定死时才必填</b>（2026-11-26）：泛微的身份字段固定为
+ * {@code attributes.workcode}，页面上那栏是只读展示，不该为一个用户改不了的值拦保存。</p>
  */
 const ssoRules = computed<FormRules>(() => {
   const required = (message: string, trigger: 'blur' | 'change' = 'blur') =>
@@ -482,8 +562,8 @@ const ssoRules = computed<FormRules>(() => {
   const rules: FormRules = {
     ssoProviderType: [{ required: true, message: '请选择协议类型', trigger: 'change' }],
     ssoClientId: [{ required: true, message: '请填写 client_id', trigger: 'blur' }],
-    ssoMatchField: [{ required: true, message: '请选择身份匹配字段', trigger: 'change' }],
-    ssoUserinfoField: required('请填写用户标识字段'),
+    // 协议已定死身份字段时这一栏不可改，也就不该拦保存
+    ssoUserinfoField: fixedIdentityField.value ? [] : required('请填写用户标识字段'),
     ssoCallbackParam: required('请填写回调票据参数名'),
     ssoTokenMethod: required('请选择兑换请求方式', 'change'),
   }
@@ -525,6 +605,19 @@ const providerPaths = ref({
   tokenPath: '',
   profilePath: '',
 })
+
+/**
+ * 当前协议把身份字段定死了吗？非空时页面把「用户标识字段」显示成只读。
+ *
+ * <p>取的是<b>页面上此刻选中的协议</b>（{@code form.ssoProviderType}）而不是库里存的那个：
+ * 用户刚在下拉里换过协议、还没保存，这时形态就该跟着换过的那个走。</p>
+ *
+ * <p>为什么由协议声明而不是页面按协议名写死：接第四个协议时页面不该再改一次，
+ * 改漏了的表现是「页面上有个能填错的框」，而配错的代价是整批人登不进来。</p>
+ */
+const fixedIdentityField = computed(
+  () => options.value.providerOptions?.[form.ssoProviderType]?.fixedIdentityField ?? null
+)
 
 /** key → 表单字段，读写都走这里，避免在模板里写一堆 if */
 const URL_KEY_MAP = {
@@ -623,20 +716,14 @@ const rederiveUrls = () => {
  * 明文只有在第一次点眼睛时才向服务端取，且不缓存到下次打开。
  */
 const ssoSecretInput = ref('')
-const pushSecretInput = ref('')
 /** 输入框当前显示的是明文（true）还是掩码（false） */
 const ssoSecretPlain = ref(false)
-const pushSecretPlain = ref(false)
 /** 用户是否改过内容（只有敲键盘才算） */
 const ssoSecretDirty = ref(false)
-const pushSecretDirty = ref(false)
 /** 明文是否已经取回来了（眼睛第二次点击起只在本地切换，不重复请求也不重复留痕） */
 const ssoSecretFetched = ref(false)
-const pushSecretFetched = ref(false)
 const ssoSecretConfigured = ref(false)
-const pushSecretConfigured = ref(false)
 const revealingSso = ref(false)
-const revealingPush = ref(false)
 
 /** 掩码长度固定 12 个点：真实长度也属于「密钥信息」，不透露 */
 const SECRET_DOTS = '••••••••••••'
@@ -675,11 +762,6 @@ const ssoSecretDisplay = computed(() => {
   return ssoSecretInput.value
 })
 
-const pushSecretDisplay = computed(() => {
-  if (!pushSecretPlain.value) return pushSecretConfigured.value ? SECRET_DOTS : ''
-  return pushSecretInput.value
-})
-
 /**
  * 用户敲键时把掩码收掉。
  *
@@ -698,11 +780,6 @@ const onSsoSecretInput = (value: string) => {
   ssoSecretInput.value = stripMask(value)
 }
 
-const onPushSecretInput = (value: string) => {
-  pushSecretDirty.value = true
-  pushSecretPlain.value = true
-  pushSecretInput.value = stripMask(value)
-}
 
 /**
  * 眼睛：掩码 ↔ 明文。
@@ -730,26 +807,6 @@ const toggleSsoSecret = async () => {
   ssoSecretPlain.value = true
 }
 
-const togglePushSecret = async () => {
-  if (pushSecretPlain.value) {
-    pushSecretPlain.value = false
-    return
-  }
-  if (!pushSecretFetched.value) {
-    revealingPush.value = true
-    try {
-      pushSecretInput.value = await revealDimensionSecret(props.dimensionId, 'push_secret')
-      pushSecretFetched.value = true
-    } catch (error) {
-      console.error('查看密钥失败:', error)
-      return
-    } finally {
-      revealingPush.value = false
-    }
-  }
-  pushSecretPlain.value = true
-}
-
 const secretCipherReady = computed(() => options.value.secretCipherReady)
 
 // 不填也能保存（＝这个维度不提供单点登录），所以不写「必填」—— 它没有必填星号，
@@ -757,21 +814,6 @@ const secretCipherReady = computed(() => options.value.secretCipherReady)
 const ssoSecretPlaceholder = computed(() =>
   ssoSecretConfigured.value ? '已保存（点右侧眼睛显示，直接输入则覆盖）' : '填写后本维度启用单点登录'
 )
-const pushSecretPlaceholder = computed(() =>
-  pushSecretConfigured.value ? '已保存（点右侧眼睛显示，直接输入则覆盖）' : '未设置'
-)
-
-const implementedChannels = 'weaver'
-
-const matchFieldHint = computed(() => {
-  if (!form.ssoMatchField) {
-    return '对方返回的身份值去人员表哪一列匹配。'
-  }
-  return form.ssoMatchField === 'workcode'
-    ? '按工号匹配，可覆盖没有 OA 账号的人。'
-    : '按 OA 登录名匹配，只覆盖有 OA 账号的人。'
-})
-
 const providerLabel = (type: string) => {
   const map: Record<string, string> = {
     weaver: 'weaver（泛微 e-cology）',
@@ -784,28 +826,53 @@ const providerLabel = (type: string) => {
 
 const channelLabel = (channel: string) => {
   const map: Record<string, string> = {
-    weaver: 'weaver（OA 消息）',
-    wecom: 'wecom（企业微信）',
-    dingtalk: 'dingtalk（钉钉）',
-    email: 'email（邮件）',
-    sms: 'sms（短信）',
+    weaver: 'weaver（泛微 OA 站内消息）',
+    yijiebao: 'yijiebao（钉钉工作通知 · 易捷宝）',
   }
+  // 下拉里只出现已实现的渠道，所以这里不需要为未实现的渠道准备名字；
+  // 真出现没登记的实现，显示原值比显示空白好排查
   return map[channel] ?? channel
 }
 
-const matchFieldLabel = (field: string) =>
-  field === 'workcode' ? '工号（workcode）' : 'OA 登录名（loginid）'
+/**
+ * 推送块当前渠道的形态（后端 PushShape 原样回传）。
+ *
+ * <p>哪几个框、哪个必填、目标下拉里有什么，全由渠道声明。页面不按渠道名写死 ——
+ * 将来接企微加一个实现类，这里不用改。null 表示这个渠道在代码里没有实现。</p>
+ */
+const pushShape = ref<PushShape | null>(null)
+
+/** 换渠道：立刻换成新渠道的形态，并把上一个渠道的目标名清掉（目标名跨渠道不通用） */
+const onChannelChange = (channel: string) => {
+  if (!channel) {
+    pushShape.value = null
+    return
+  }
+  pushShape.value = options.value.pushShapes?.[channel] ?? null
+  form.pushTarget = ''
+  form.pushExtraJson = ''
+}
+
+/** 目标名直接显示：它就是运维在部署配置里写的那个名字（如 oa-8080） */
+const targetLabel = (target: string) => target
+
+/**
+ * 高级项输入框的占位提示。
+ *
+ * <p>两个渠道的扩展参数完全不是一个东西（泛微覆盖消息类型码、易捷宝覆盖卡片按钮文字），
+ * 所以占位不能写死一个。表单里已经没有这个框以外的能改错的地方，
+ * 提示写对了能省掉一次「填了没生效」的问询。</p>
+ */
+const extraJsonPlaceholder = computed(() =>
+  form.pushChannel === 'yijiebao' ? '如 {"singleTitle": "立即测评"}' : '如 {"msgType": 596}',
+)
 
 const handleOpen = async () => {
   loading.value = true
   ssoSecretInput.value = ''
-  pushSecretInput.value = ''
   ssoSecretPlain.value = false
-  pushSecretPlain.value = false
   ssoSecretDirty.value = false
-  pushSecretDirty.value = false
   ssoSecretFetched.value = false
-  pushSecretFetched.value = false
   try {
     const [vo, opts] = await Promise.all([
       getDimensionIntegration(props.dimensionId),
@@ -833,7 +900,7 @@ const handleOpen = async () => {
     callbackUrl.value = vo.callbackUrl ?? null
     // 已配置 → 眼睛闭着显示掩码：空框会让人以为「没有密钥」，从而误填一个覆盖掉正确的
     ssoSecretConfigured.value = !!vo.ssoClientSecret
-    pushSecretConfigured.value = !!vo.pushSecret
+    pushShape.value = vo.pushShape ?? null
     // 库里没配的项就是空字符串 —— 不用协议默认值填进来，让「这一栏确实没配」看得见
     Object.assign(form, {
       ssoProviderType: vo.ssoProviderType || '',
@@ -847,11 +914,12 @@ const handleOpen = async () => {
       ssoTokenMethod: vo.ssoTokenMethod || '',
       ssoProfileMethod: vo.ssoProfileMethod || '',
       ssoAccessTokenField: vo.ssoAccessTokenField || '',
-      ssoMatchField: vo.ssoMatchField || '',
       ssoRedirectPath: vo.ssoRedirectPath || '',
       pushEnabled: vo.pushEnabled ?? true,
-      pushChannel: vo.pushChannel || 'weaver',
-      pushAgentId: vo.pushAgentId || '',
+      // 渠道留空时取第一个已实现的：空下拉在页面上等于「没配」，而后端还有默认目标兜底，
+      // 两边说法不一致。取一个真实的渠道名，保存时服务端还会再校验一次。
+      pushChannel: vo.pushChannel || opts.pushChannels[0] || '',
+      pushTarget: vo.pushTarget || '',
       pushExtraJson: vo.pushExtraJson || '',
     })
     // 回填完再清一次校验红框：否则上次留下的错误标记会挂在新数据上
@@ -928,9 +996,6 @@ const pendingClears = () => {
   if (ssoSecretConfigured.value && ssoSecretDirty.value && ssoSecretInput.value.trim() === '') {
     fields.push({ label: '单点登录 client_secret', value: true })
   }
-  if (pushSecretConfigured.value && pushSecretDirty.value && pushSecretInput.value.trim() === '') {
-    fields.push({ label: '推送渠道密钥', value: true })
-  }
   return fields
 }
 
@@ -966,6 +1031,20 @@ const confirmSecretClear = async (labels: string[]): Promise<boolean> => {
 const validateForm = async (): Promise<string | null> => {
   if (!form.pushChannel) {
     return '请选择推送渠道'
+  }
+  // 渠道没实现：库里的值可能是老页面配的 dingtalk，保存时必须改掉，
+  // 否则存回去还是那个永远不发的渠道
+  if (!pushShape.value) {
+    return `推送渠道「${form.pushChannel}」在当前版本里没有实现，请改选一个已实现的渠道`
+  }
+  // 必填的目标没选：两套泛微的人员 id 不通用，这里选错会把消息发给另一个人，
+  // 所以宁可拦下来也不让后端按「默认目标」猜
+  const targetField = pushShape.value.fields.find((f) => f.kind === 'TARGET')
+  if (targetField?.required && !form.pushTarget) {
+    return `请选择「${targetField.label}」`
+  }
+  if (!pushShape.value.ready) {
+    return pushShape.value.readyHint || '服务器上还没有可用的推送目标，请联系运维'
   }
   const extra = form.pushExtraJson.trim()
   if (extra) {
@@ -1021,13 +1100,11 @@ const handleSave = async () => {
       ssoTokenMethod: form.ssoTokenMethod || undefined,
       ssoProfileMethod: form.ssoProfileMethod || undefined,
       ssoAccessTokenField: form.ssoAccessTokenField.trim() || undefined,
-      ssoMatchField: form.ssoMatchField,
       // 不传 ssoRedirectPath：回调路径在页面上是只读的，后端也忽略这个字段的入参，
       // 库里原有的值由后端原样写回（见 DimensionIntegrationController.save）。
       pushEnabled: form.pushEnabled,
       pushChannel: form.pushChannel,
-      pushAgentId: form.pushAgentId.trim() || undefined,
-      pushSecret: resolveOutgoingSecret(pushSecretInput.value, pushSecretDirty.value),
+      pushTarget: form.pushTarget.trim() || undefined,
       pushExtraJson: form.pushExtraJson.trim() || undefined,
     }
     await saveDimensionIntegration(props.dimensionId, payload)

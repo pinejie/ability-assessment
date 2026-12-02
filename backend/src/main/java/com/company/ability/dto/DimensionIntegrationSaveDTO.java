@@ -81,8 +81,13 @@ public class DimensionIntegrationSaveDTO {
     @Deprecated
     private String ssoProfileUrl;
 
-    /** 对方响应里取哪个字段作身份值，如 id；必填，不再回退协议默认 */
-    @NotBlank(message = "用户标识字段不能为空")
+    /**
+     * 对方响应里取哪个字段作身份值，如 {@code workcode}。
+     *
+     * <p>2026-11-26 起<b>不再无条件必填</b>：泛微那种把字段固定下来的协议
+     * （{@link com.company.ability.security.provider.IdentityProvider#fixedIdentityField()}）
+     * 页面上根本没有这个框，服务端也不再读它。必填校验挪到服务层，按协议决定。</p>
+     */
     private String ssoUserinfoField;
 
     /** 回调 URL 里携带票据的参数名：泛微 {@code ticket}，标准 OAuth2 {@code code}。必填 */
@@ -101,11 +106,6 @@ public class DimensionIntegrationSaveDTO {
     /** 兑换响应里取票据的字段名，如 access_token。本协议有这一步时必填（服务层按协议查） */
     private String ssoAccessTokenField;
 
-    /** 去人员表哪一列匹配，只能是 loginid / workcode。必填，页面不预选 */
-    @NotBlank(message = "匹配字段不能为空")
-    @Pattern(regexp = "loginid|workcode", message = "匹配字段只能是 loginid 或 workcode")
-    private String ssoMatchField;
-
     /**
      * 回调相对路径。
      *
@@ -117,13 +117,23 @@ public class DimensionIntegrationSaveDTO {
     private String ssoRedirectPath;
 
     // ===== 推送 =====
+    //
+    // 2026-11-27 只留三项：渠道、目标名、高级 JSON。
+    // 删掉的两项（agentId / 渠道密钥）从来没有被任何代码读过 —— 页面上填了不生效，
+    // 比没有这两个框更糟：人以为自己配好了，实际推送走的是别的路径。
+    // 将来接企微那类真需要凭证的渠道时，凭证按「一个渠道一套」放在部署配置里
+    // （与泛微的数据库连接同口径），仍然不会出现在这个页面上。
     private Boolean pushEnabled;
 
     @NotBlank(message = "推送渠道不能为空")
     private String pushChannel;
 
-    private String pushAgentId;
-    /** 见类注释的三种语义 */
-    private String pushSecret;
+    /**
+     * 推送目标名（部署里配好的那个，如 {@code oa-8080}）。
+     *
+     * <p>连接信息不在页面上传，这里只是一个名字。空＝用该渠道的默认目标。</p>
+     */
+    private String pushTarget;
+
     private String pushExtraJson;
 }

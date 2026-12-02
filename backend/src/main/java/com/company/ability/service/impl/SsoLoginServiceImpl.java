@@ -23,13 +23,18 @@ import java.util.Map;
  * <p><b>改造前后差异</b>：原来直接调 {@code OaSsoClient} 并用 loginid 查人；
  * 现在多两步「按维度取配置」「按配置选 Provider」，其余完全一致。</p>
  *
- * <p><b>身份锚定</b>：兑换出的身份值（登录名或工号，由配置的 {@code sso_match_field} 决定）
- * 去 {@code HrmResource} 匹配，要求在岗（status 0/1/2/3）。不建本地账号表 ——
- * 组织与账号权威在泛微，本系统只读。</p>
+ * <p><b>身份锚定：一律按工号（{@code HrmResource.workcode}）认人。</b>
+ * 兑换出的身份值必须是人物的工号，去 {@code HrmResource} 匹配 <b>且要求在岗</b>
+ * （status 0/1/2/3）。不建本地账号表 —— 组织与账号权威在泛微，本系统只读。</p>
  *
- * <p><b>为什么匹配字段要配置而不是写死工号</b>：泛微返回的是 loginid，
- * 而实测 164 人的 loginid 与工号不同。统一按工号匹配会让这些人登不进来。
- * 其它系统返回工号，则按工号匹配。两者必须能分开配。</p>
+ * <p><b>为什么工号是唯一口径</b>（2026-11-26 定）：原来「对方返回的是登录名还是工号」
+ * 做成了每个维度可选的配置项 {@code sso_match_field}，于是每接一个新维度都要先问对方
+ * 返回的是哪一列、再把答案抄进配置页。工号是人事口径里唯一<b>跨系统稳定且全覆盖</b>的
+ * 标识：老库在岗 2309 人 100% 有工号，而登录名只有 773 人有，其中 164 人还不等于工号。
+ * 现在不管对方用登录名、手机号还是身份证登录，都要求它<b>兑换成工号</b>再返回
+ * （泛微 profile 取 {@code attributes.workcode}），本类只认工号这一列。</p>
+ *
+ * <p>新增一个维度时不需要再做任何「匹配字段」决策：对方返回工号即可。</p>
  */
 @Slf4j
 @Service
@@ -56,11 +61,19 @@ public class SsoLoginServiceImpl implements SsoLoginService {
 
     @Override
     public String buildLoginRedirectUrl(Long dimensionId, String from) {
+        return buildLoginRedirectUrl(dimensionId, from, null);
+    }
+
+    @Override
+    public String buildLoginRedirectUrl(Long dimensionId, String from, String passthrough) {
         Long dimId = resolveDimension(dimensionId);
         ProviderConfig config = integrationService.loginConfig(dimId);
         IdentityProvider provider = providerRegistry.get(config.providerType());
         // 维度号随 state 走：回调时浏览器只带回 ticket+state，服务端靠它找回同一套配置
-        return provider.buildAuthorizeUrl(config, stateService.make(from, dimId));
+        String state = stateService.make(from, dimId);
+        // passthrough（易捷宝的 token）只交给协议自己处理：泛微/OAuth2 的默认实现会丢弃它，
+        // 所以从这两个入口进来时行为与改造前逐字一致，不存在回归面
+        return provider.buildAuthorizeUrl(config, state, passthrough);
     }
 
     @Override
@@ -81,9 +94,9 @@ public class SsoLoginServiceImpl implements SsoLoginService {
         IdentityProvider provider = providerRegistry.get(config.providerType());
         String identity = provider.exchange(config, ticket);
 
-        // 3. 按该维度配置的匹配字段查人（泛微 loginid / 其它系统 workcode）
+        // 3. 按工号查人（全系统唯一口径，不再按维度配置挑列）
         SsoLoginServiceImpl.IntegrationRowRef row = rowOf(dimId);
-        LoginUser loginUser = loadActiveResource(identity, row.matchField(), row.providerType());
+        LoginUser loginUser = loadActiveResource(identity, row.providerType());
         String token = jwtTokenProvider.generate(loginUser);
 
         log.info("SSO 登录成功: dimension={} provider={} identity={} resourceId={} name={}",
@@ -124,21 +137,24 @@ public class SsoLoginServiceImpl implements SsoLoginService {
         return dimensionId != null ? dimensionId : integrationService.defaultDimensionId();
     }
 
-    /** 该维度的协议类型与匹配字段（登录配置的可用性已由 loginConfig 校验过） */
+    /** 该维度的协议类型（登录配置的可用性已由 loginConfig 校验过） */
     private IntegrationRowRef rowOf(Long dimensionId) {
         return new IntegrationRowRef(
-                integrationService.loginConfig(dimensionId).providerType(),
-                integrationService.matchFieldOf(dimensionId));
+                integrationService.loginConfig(dimensionId).providerType());
     }
 
     /**
-     * 按身份值查在岗人员。
+     * 按工号查在岗人员。
      *
-     * <p>匹配列名来自配置，受 CHECK 约束限制只能是 loginid / workcode，
-     * 所以这里拼接列名是安全的（不存在注入面）。</p>
+     * <p>列名是写死的常量 {@code workcode}，不再来自配置 —— 拼接没有任何注入面。</p>
+     *
+     * <p><b>唯一性</b>：工号在人事口径上应当是唯一的，但库里没有人给它建唯一索引。
+     * 万一有重复，这里<b>拒绝登录并报出全部候选人</b>，而不是取第一行 ——
+     * 取第一行意味着「两个同工号的人，永远是 id 小的那个登进来」，另一个人被静默冒充。
+     * 这类问题要么是数据错，要么是对方系统给错了值，两种都该让人看见。</p>
      *
      * <p><b>JWT 主体永远非空</b>：按工号匹配进来的人可能没有 loginid
-     * （在岗 2305 人里有 1531 人没有）。若拿空值当 JWT 主体，整个会话就失去了
+     * （在岗 2309 人里有 1536 人没有）。若拿空值当 JWT 主体，整个会话就失去了
      * 稳定标识。所以 {@code sessionId}（JWT subject）在 loginid 为空时用登录身份值兜底，
      * 而 {@code loginid} 保留真实值（可为 null）—— 管理员名单按登录名比对，
      * 拿工号去比对会误判放权。</p>
@@ -148,34 +164,45 @@ public class SsoLoginServiceImpl implements SsoLoginService {
      * 那两处按泛微 loginid 存，而他根本没有 loginid。要让他当管理员，
      * 需要把管理员判定也改成按 {@code resource_id}，那是独立的一项改动。</p>
      *
-     * @throws BusinessException 查不到或已离职
+     * @throws BusinessException 查不到、已离职或工号重复
      */
-    private LoginUser loadActiveResource(String identity, String matchField, String providerType) {
-        String column = "workcode".equals(matchField) ? "workcode" : "loginid";
+    private LoginUser loadActiveResource(String identity, String providerType) {
+        String workcode = trim(identity);
+        if (workcode.isEmpty()) {
+            throw new BusinessException(401, "认证中心返回的工号为空，无法识别身份");
+        }
         String sql = "SELECT id, loginid, workcode, lastname, departmentid, subcompanyid1 " +
-                     "FROM HrmResource WHERE " + column + " = ? AND status IN (" + ACTIVE_STATUSES + ")";
-        List<Map<String, Object>> rows = jdbcTemplate.queryForList(sql, identity);
+                     "FROM HrmResource WHERE workcode = ? AND status IN (" + ACTIVE_STATUSES + ")";
+        List<Map<String, Object>> rows = jdbcTemplate.queryForList(sql, workcode);
         if (rows.isEmpty()) {
-            // 提示语要说明用的是哪个字段：泛微维度下说「工号不存在」会误导排查方向
-            String what = "workcode".equals(column) ? "工号" : "登录名";
-            log.warn("SSO 登录被拒：provider={} 返回的{} [{}] 在人员表中不存在或已离职",
-                    providerType, what, identity);
+            log.warn("SSO 登录被拒：provider={} 返回的工号 [{}] 在人员表中不存在或已离职",
+                    providerType, workcode);
             throw new BusinessException(401,
-                    "账号 " + identity + "（" + what + "）在人员表中不存在或已离职，请联系管理员");
+                    "工号 " + workcode + " 在人员表中不存在或已离职，请联系管理员");
+        }
+        if (rows.size() > 1) {
+            List<Long> ids = rows.stream()
+                    .map(r -> ((Number) r.get("id")).longValue())
+                    .sorted()
+                    .toList();
+            log.error("SSO 登录被拒：工号 [{}] 对应 {} 个在岗人员 {}，无法确定是哪一个",
+                    workcode, ids.size(), ids);
+            throw new BusinessException(401,
+                    "工号 " + workcode + " 对应多个在岗人员（" + ids.size() + " 条），请联系管理员核对人员数据");
         }
         Map<String, Object> row = rows.get(0);
         String lastname = (String) row.get("lastname");
         String loginid = trim((String) row.get("loginid"));
-        // 会话主体（JWT subject）：优先真实登录名，没有就用这次登录拿到的身份值（工号）
-        String sessionId = loginid.isEmpty() ? identity : loginid;
+        // 会话主体（JWT subject）：优先真实登录名，没有就用这次登录拿到的工号
+        String sessionId = loginid.isEmpty() ? workcode : loginid;
         if (loginid.isEmpty()) {
-            log.debug("用户没有 loginid，会话主体改用登录身份值：{}", identity);
+            log.debug("用户没有 loginid，会话主体改用工号：{}", workcode);
         }
         return new LoginUser(
                 loginid.isEmpty() ? null : loginid,
                 sessionId,
                 ((Number) row.get("id")).longValue(),
-                lastname == null ? identity : lastname.trim(),
+                lastname == null ? workcode : lastname.trim(),
                 row.get("departmentid") == null ? null : ((Number) row.get("departmentid")).longValue(),
                 row.get("subcompanyid1") == null ? null : ((Number) row.get("subcompanyid1")).longValue()
         );
@@ -198,7 +225,7 @@ public class SsoLoginServiceImpl implements SsoLoginService {
         return null;
     }
 
-    /** 登录用到的两个配置值，收在一起免得传一长串参数 */
-    private record IntegrationRowRef(String providerType, String matchField) {
+    /** 登录用到的配置值，收在一起免得传一长串参数 */
+    private record IntegrationRowRef(String providerType) {
     }
 }

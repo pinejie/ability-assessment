@@ -21,9 +21,14 @@ import org.mockito.quality.Strictness;
 import org.springframework.boot.web.client.RestTemplateBuilder;
 import org.springframework.jdbc.core.JdbcTemplate;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.company.ability.push.PushChannel;
+import com.company.ability.push.PushField;
+import com.company.ability.push.PushShape;
+import com.company.ability.push.PushChannelRegistry;
 import com.company.ability.security.provider.WeaverProvider;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -57,6 +62,10 @@ class DimensionIntegrationControllerTest {
     @Mock
     private IdentityProviderRegistry providerRegistry;
     @Mock
+    private PushChannelRegistry channelRegistry;
+    @Mock
+    private PushChannel weaverChannel;
+    @Mock
     private AdminService adminService;
     @Mock
     private SecretCipher secretCipher;
@@ -68,12 +77,21 @@ class DimensionIntegrationControllerTest {
     @BeforeEach
     void setUp() {
         controller = new DimensionIntegrationController(
-                integrationService, providerRegistry, adminService, secretCipher, jdbc);
+                integrationService, providerRegistry, channelRegistry, adminService, secretCipher, jdbc);
         when(providerRegistry.supportedTypes()).thenReturn(Set.of("weaver"));
         // 读接口会向协议问四个「留空时的默认值」，用真实现而不是 mock：
         // 这几个默认值本身就是要钉住的行为（泛微是 ticket/GET），mock 掉就等于没测。
         when(providerRegistry.get("weaver")).thenReturn(new WeaverProvider(
                 new RestTemplateBuilder(), new ObjectMapper()));
+        // 推送渠道：控制器保存时会验证「渠道已实现、目标在就绪列表里」。
+        // 这里给一个真实的 weaver 渠道形态，目标列表 oa-8080 与 dtoWithSecret 里选的一致。
+        when(weaverChannel.shape()).thenReturn(new PushShape(
+                List.of(PushField.target("pushTarget", "推送到", "选这套维度的人在哪套泛微里。")),
+                List.of("oa-8080"), true, null));
+        when(weaverChannel.channelType()).thenReturn("weaver");
+        when(channelRegistry.find("weaver")).thenReturn(weaverChannel);
+        when(channelRegistry.supportedTypes()).thenReturn(Set.of("weaver"));
+        when(channelRegistry.all()).thenReturn(Map.of("weaver", weaverChannel));
         when(secretCipher.isConfigured()).thenReturn(true);
         when(secretCipher.encrypt(any())).thenAnswer(inv -> "enc:v1:" + inv.getArgument(0));
         when(jdbc.queryForList(any(String.class), eq(String.class), eq(DIM)))
@@ -109,12 +127,8 @@ class DimensionIntegrationControllerTest {
         // 真实实现里 find() 会把密钥解密后再返回（登录/推送要用明文），
         // rawSecret() 才是库里的原始密文。这两个值长得不一样，取错一个就把
         // 明文写回了库 —— 2026-11-24 实机保存后库里真出现过明文，就是这个原因。
-        when(integrationService.rawSecret(DIM, "sso_client_secret")).thenReturn("enc:v1:ciphertext");
-        when(integrationService.rawSecret(DIM, "push_secret")).thenReturn(null);
-        when(integrationService.find(DIM)).thenReturn(new IntegrationRow(
-                DIM, true, "weaver", "cid", "decrypted-plaintext", "http://oa", null, null, null,
-                "id", null, null, null, null, "loginid", null,
-                true, "weaver", null, null, "{\"msgType\":596}"));
+        when(integrationService.rawClientSecret(DIM)).thenReturn("enc:v1:ciphertext");
+        when(integrationService.find(DIM)).thenReturn(new IntegrationRow(DIM, true, "weaver", "cid", "decrypted-plaintext", "http://oa", null, null, null, "id", null, null, null, null, null, true, "weaver", null, "{\"msgType\":596}"));
 
         controller.save(DIM, dtoWithSecret(DimensionIntegrationVO.SECRET_MASK));
 
@@ -224,21 +238,38 @@ class DimensionIntegrationControllerTest {
         // 没密钥 = 这个维度不提供单点登录。这里回 false 而不是 true：
         // 「能不能用」由配置算出来（原 sso_enabled 开关已删），空壳算出 true 会自相矛盾
         assertThat(vo.getSsoEnabled()).isFalse();
-        // 空壳不给任何预填值：协议与匹配字段都空着，逼用户自己确认一次
+        // 空壳不给任何预填值：协议空着，逼用户自己确认一次
         assertThat(vo.getSsoProviderType()).isNull();
-        assertThat(vo.getSsoMatchField()).isNull();
     }
 
     @Test
-    @DisplayName("读写都要超管权限")
-    void superAdminRequired() {
+    @DisplayName("读配置与选项：管理员即可；保存仍要超管")
+    void readRequiresAdminWriteRequiresSuperAdmin() {
         givenExisting("enc:v1:old");
 
         controller.get(DIM);
-        controller.save(DIM, dtoWithSecret(DimensionIntegrationVO.SECRET_MASK));
         controller.options();
+        // 2026-11-27 配置页改只读：系统管理员要能打开看「这个维度接的是哪套系统」来排查问题，
+        // 所以两个读接口放宽到 requireAdmin。
+        verify(adminService, org.mockito.Mockito.times(2)).requireAdmin();
 
-        verify(adminService, org.mockito.Mockito.times(3)).requireSuperAdmin();
+        controller.save(DIM, dtoWithSecret(DimensionIntegrationVO.SECRET_MASK));
+        // 写接口不跟着放宽：页面上已经没有保存入口，这个口子只留给超管应急
+        verify(adminService).requireSuperAdmin();
+    }
+
+    @Test
+    @DisplayName("普通管理员调保存接口 → 被拦（前端藏按钮不等于接口可裸奔）")
+    void adminCannotSave() {
+        givenExisting("enc:v1:old");
+        org.mockito.Mockito.doThrow(new BusinessException(403, "仅超级管理员可维护管理员名单"))
+                .when(adminService).requireSuperAdmin();
+
+        assertThatThrownBy(() ->
+                controller.save(DIM, dtoWithSecret(DimensionIntegrationVO.SECRET_MASK)))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("超级管理员");
+        verify(integrationService, never()).save(any());
     }
 
     @Test
@@ -255,9 +286,8 @@ class DimensionIntegrationControllerTest {
                 .as("空壳只借形态，借的是泛微那份（两个地址框）")
                 .containsExactly("authorizeUrl", "tokenUrl");
         assertThat(vo.getDefaultAuthorizePath()).isEqualTo("/sso/oauth2.0/authorize");
-        // 协议本身与匹配字段都不预填（2026-11-25）
+        // 协议本身不预填（2026-11-25）
         assertThat(vo.getSsoProviderType()).isNull();
-        assertThat(vo.getSsoMatchField()).isNull();
     }
 
     // ==================== 按需查看明文 ====================
@@ -265,7 +295,7 @@ class DimensionIntegrationControllerTest {
     @Test
     @DisplayName("查看明文：走服务层取，且每次都留一条不含密钥内容的日志")
     void revealReturnsPlaintextAndLogs() {
-        when(integrationService.revealSecret(DIM, "sso_client_secret")).thenReturn("real-secret");
+        when(integrationService.revealClientSecret(DIM)).thenReturn("real-secret");
 
         SecretRevealDTO req = new SecretRevealDTO();
         req.setField("sso_client_secret");
@@ -281,12 +311,12 @@ class DimensionIntegrationControllerTest {
                 .when(adminService).requireSuperAdmin();
 
         SecretRevealDTO req = new SecretRevealDTO();
-        req.setField("push_secret");
+        req.setField("sso_client_secret");
 
         assertThatThrownBy(() -> controller.reveal(DIM, req))
                 .isInstanceOf(BusinessException.class)
                 .hasMessageContaining("超级管理员");
-        verify(integrationService, never()).revealSecret(any(), any());
+        verify(integrationService, never()).revealClientSecret(any());
     }
 
     // ==================== 地址配置：每个地址都必须填，不再由根地址推导 ====================
@@ -455,7 +485,7 @@ class DimensionIntegrationControllerTest {
     private void useTicketProvider() {
         when(providerRegistry.supportedTypes()).thenReturn(Set.of("weaver", "ticket"));
         when(providerRegistry.get("ticket")).thenReturn(new com.company.ability.security.provider.TicketProvider(
-                new RestTemplateBuilder(), new ObjectMapper()));
+                new ObjectMapper()));
     }
 
     // ==================== 第三方提供的参数 ====================
@@ -556,10 +586,7 @@ class DimensionIntegrationControllerTest {
     @Test
     @DisplayName("库里没配用户标识字段就回空，不拿协议默认的 id 顶上")
     void readDoesNotInventUserinfoField() {
-        when(integrationService.find(DIM)).thenReturn(new IntegrationRow(
-                DIM, true, "weaver", "cid", "enc:v1:old", "http://oa", null, null, null,
-                null, null, null, null, null, "loginid", null,
-                true, "weaver", null, null, null));
+        when(integrationService.find(DIM)).thenReturn(new IntegrationRow(DIM, true, "weaver", "cid", "enc:v1:old", "http://oa", null, null, null, null, null, null, null, null, null, true, "weaver", null, null));
 
         assertThat(controller.get(DIM).getData().getSsoUserinfoField())
                 .as("以前这里会回 defaultUserinfoField=id，页面拿它当 placeholder，看着像配过")
@@ -585,11 +612,7 @@ class DimensionIntegrationControllerTest {
     @Test
     @DisplayName("配了完整地址：原样回，不被根地址覆盖")
     void readKeepsExplicitUrls() {
-        when(integrationService.find(DIM)).thenReturn(new IntegrationRow(
-                DIM, true, "weaver", "cid", "enc:v1:old",
-                "http://oa", "http://other/auth", null, "http://other/profile",
-                "id", null, null, null, null, "loginid", null,
-                true, "weaver", null, null, null));
+        when(integrationService.find(DIM)).thenReturn(new IntegrationRow(DIM, true, "weaver", "cid", "enc:v1:old", "http://oa", "http://other/auth", null, "http://other/profile", "id", null, null, null, null, null, true, "weaver", null, null));
 
         DimensionIntegrationVO vo = controller.get(DIM).getData();
 
@@ -602,11 +625,7 @@ class DimensionIntegrationControllerTest {
     @Test
     @DisplayName("根地址和完整地址都没有：三个字段返回 null，页面显示为空让人填")
     void readLeavesUrlsEmptyWhenNothingConfigured() {
-        when(integrationService.find(DIM)).thenReturn(new IntegrationRow(
-                DIM, true, "weaver", "cid", "enc:v1:old",
-                null, null, null, null,
-                "id", null, null, null, null, "loginid", null,
-                true, "weaver", null, null, null));
+        when(integrationService.find(DIM)).thenReturn(new IntegrationRow(DIM, true, "weaver", "cid", "enc:v1:old", null, null, null, null, "id", null, null, null, null, null, true, "weaver", null, null));
 
         DimensionIntegrationVO vo = controller.get(DIM).getData();
 
@@ -674,40 +693,26 @@ class DimensionIntegrationControllerTest {
 
     /** 库里已有一条配了回调路径的记录（用于验证这个值不会被页面覆盖） */
     private void givenExistingWithRedirectPath(String redirectPath) {
-        when(integrationService.find(DIM)).thenReturn(new IntegrationRow(
-                DIM, true, "weaver", "cid", "enc:v1:old", "http://oa", null, null, null,
-                "id", null, null, null, null, "loginid", redirectPath,
-                true, "weaver", null, null, "{\"msgType\":596}"));
-        when(integrationService.rawSecret(DIM, "sso_client_secret")).thenReturn("enc:v1:old");
-        when(integrationService.rawSecret(DIM, "push_secret")).thenReturn(null);
+        when(integrationService.find(DIM)).thenReturn(new IntegrationRow(DIM, true, "weaver", "cid", "enc:v1:old", "http://oa", null, null, null, "id", null, null, null, null, redirectPath, true, "weaver", null, "{\"msgType\":596}"));
+        when(integrationService.rawClientSecret(DIM)).thenReturn("enc:v1:old");
     }
 
     /** 库里有一条已配了用户信息地址的记录（用于验证这一栏不会被页面传值覆盖或清空） */
     private void givenExistingWithProfileUrl(String profileUrl) {
-        when(integrationService.find(DIM)).thenReturn(new IntegrationRow(
-                DIM, true, "weaver", "cid", "enc:v1:old", "http://oa",
-                null, null, profileUrl,
-                "id", null, null, null, null, "loginid", null,
-                true, "weaver", null, null, "{\"msgType\":596}"));
-        when(integrationService.rawSecret(DIM, "sso_client_secret")).thenReturn("enc:v1:old");
-        when(integrationService.rawSecret(DIM, "push_secret")).thenReturn(null);
+        when(integrationService.find(DIM)).thenReturn(new IntegrationRow(DIM, true, "weaver", "cid", "enc:v1:old", "http://oa", null, null, profileUrl, "id", null, null, null, null, null, true, "weaver", null, "{\"msgType\":596}"));
+        when(integrationService.rawClientSecret(DIM)).thenReturn("enc:v1:old");
     }
 
     private void givenExisting(String clientSecret) {
         if (clientSecret == null) {
             when(integrationService.find(DIM)).thenReturn(null);
-            when(integrationService.rawSecret(DIM, "sso_client_secret")).thenReturn(null);
-            when(integrationService.rawSecret(DIM, "push_secret")).thenReturn(null);
+            when(integrationService.rawClientSecret(DIM)).thenReturn(null);
             return;
         }
-        when(integrationService.find(DIM)).thenReturn(new IntegrationRow(
-                DIM, true, "weaver", "cid", clientSecret, "http://oa", null, null, null,
-                "id", null, null, null, null, "loginid", null,
-                true, "weaver", null, null, "{\"msgType\":596}"));
+        when(integrationService.find(DIM)).thenReturn(new IntegrationRow(DIM, true, "weaver", "cid", clientSecret, "http://oa", null, null, null, "id", null, null, null, null, null, true, "weaver", null, "{\"msgType\":596}"));
         // 保存路径取的是库里原始密文（rawSecret），不是 find() 里那份已解密的行。
         // 两者在真实实现里不同：find() 解密，rawSecret 不解密。
-        when(integrationService.rawSecret(DIM, "sso_client_secret")).thenReturn(clientSecret);
-        when(integrationService.rawSecret(DIM, "push_secret")).thenReturn(null);
+        when(integrationService.rawClientSecret(DIM)).thenReturn(clientSecret);
     }
 
     private IntegrationRow saved() {
@@ -740,9 +745,9 @@ class DimensionIntegrationControllerTest {
         dto.setSsoTokenMethod("GET");
         dto.setSsoProfileMethod("GET");
         dto.setSsoAccessTokenField("access_token");
-        dto.setSsoMatchField("loginid");
         dto.setPushEnabled(true);
         dto.setPushChannel("weaver");
+        dto.setPushTarget("oa-8080");
         dto.setPushExtraJson("{\"msgType\":596}");
         return dto;
     }

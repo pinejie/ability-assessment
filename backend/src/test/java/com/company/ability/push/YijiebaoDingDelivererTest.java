@@ -292,7 +292,7 @@ class YijiebaoDingDelivererTest {
 
     private PushDeliverer.QueueRow row() {
         return new PushDeliverer.QueueRow(1L, 2505L, "能力测评 · 请完成您的自评",
-                "2026 年度能力测评已发起，共 12 个能力项，请完成您本人的能力测评自评。",
+                "2026 年度能力测评已发起，请完成您本人的能力测评自评。",
                 "https://ca.zhongda.cn/pa/assess-fill/tok?p=8",
                 "https://ca.zhongda.cn/m/pa/assess-fill/tok?p=8",
                 "yijiebao-ding", null, 0);

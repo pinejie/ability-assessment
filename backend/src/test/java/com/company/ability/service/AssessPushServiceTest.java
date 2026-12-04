@@ -96,7 +96,9 @@ class AssessPushServiceTest {
         // 同一个地址在手机上排版不可用（2026-11-14）。
         assertThat(msg.mobileUrl()).isEqualTo(BASE + "/m/pa/assess-fill/tok-self?p=3");
         assertThat(msg.content()).doesNotContain("tok-self");
-        assertThat(msg.content()).contains("2026").contains("20 个能力项");
+        assertThat(msg.content()).contains("2026");
+        // 项数不进正文（2026-12-02）：评价人关心评谁、什么时候评完，项数在填写页有进度条
+        assertThat(msg.content()).doesNotContain("能力项");
         // 入口说明：链接会过期、也可能在消息列表里翻不到，用户得知道自己能去哪儿进
         assertThat(msg.content()).contains("我的门户").contains("工作台");
     }

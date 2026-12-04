@@ -417,8 +417,10 @@ public class AssessPushService {
             case "RATER360" -> "请对 " + safe(targetName) + " 进行 360 评价";
             default -> "请完成能力测评评价";
         };
-        // 旧模型说「要素」，新模型叫「能力项」（方案 17）
-        return year + " 年度能力测评已发起，共 " + itemCount + " 个能力项，" + action + "。";
+        // 项数不进正文（2026-12-02）：评价人关心的是「评谁、什么时候评完」，
+        // 项数在填写页里有进度条，消息里写「共 N 个能力项」只是噪音。
+        // itemCount 参数保留：调用方语义上仍按项数算链接份数，撤销会牵连调用链。
+        return year + " 年度能力测评已发起，" + action + "。";
     }
 
     /**

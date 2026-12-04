@@ -131,6 +131,7 @@
         <div class="m-header-top">
           <span class="m-year">{{ page?.year }} 年度</span>
           <span v-if="page?.dimensionName" class="m-dim">{{ page.dimensionName }}</span>
+          <span v-if="deadlineText" class="m-deadline">⏰ 截止 {{ deadlineText }}</span>
           <span class="m-role">{{ page?.raterTypeName }}</span>
         </div>
         <div class="m-target">
@@ -439,6 +440,9 @@ const weightTotal = computed(() =>
   page.value?.weightTotal == null ? null : Number(page.value.weightTotal)
 )
 
+/** 截止日期：后端给的是发起日+5 天，完整 yyyy-MM-dd 直出 */
+const deadlineText = computed(() => page.value?.deadlineDate || '')
+
 const statusTitle = computed(() => {
   if (failed.value) return '链接无效'
   if (page.value?.status === 'CANCELLED') return '该测评已被取消'
@@ -601,6 +605,17 @@ onUnmounted(dispose)
   background: #f2f3f5;
   padding: 1px 7px;
   border-radius: 3px;
+}
+
+/* 截止日期警示标签（2026-12-04）：暖色=时间压力，红留给真正的过期/失败 */
+.m-deadline {
+  font-size: 12px;
+  color: #d46b08;
+  background: #fff7e6;
+  border: 1px solid #ffd591;
+  padding: 1px 7px;
+  border-radius: 3px;
+  font-weight: 600;
 }
 
 .m-role {

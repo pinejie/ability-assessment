@@ -219,6 +219,8 @@ export interface PaFillPage {
   postName?: string | null
   year?: number
   dimensionName?: string | null
+  /** 截止测评日期 = 发起日 + 5 天；纯展示口径 */
+  deadlineDate?: string | null
   items?: PaFillItemVO[]
   /** {itemId: levelId} */
   draft?: Record<string, number>

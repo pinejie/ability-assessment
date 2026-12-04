@@ -37,6 +37,9 @@ public class PaFillPageVO {
     private Integer year;
     private String dimensionName;
 
+    /** 截止测评日期 = 任务发起日 + 5 天；纯展示口径，任务不因它自动关闭 */
+    private java.time.LocalDate deadlineDate;
+
     /** 该身份能看到的全部能力项（按类别 + 排序号） */
     private List<PaFillItemVO> items;
 

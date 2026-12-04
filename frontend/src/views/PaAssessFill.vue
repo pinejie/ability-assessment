@@ -168,6 +168,7 @@
           <div class="fill-title">
             能力测评 · {{ page.year }} 年度
             <span v-if="page.dimensionName" class="fill-dimension">{{ page.dimensionName }}</span>
+            <span v-if="deadlineText" class="fill-deadline">⏰ 截止 {{ deadlineText }}</span>
           </div>
           <div class="fill-meta">
             <span>被测人：{{ page.targetName || '—' }}</span>
@@ -443,6 +444,9 @@ const {
 const overviewVisible = ref(false)
 const openedCategories = ref<string[]>([])
 
+/** 截止日期：后端给的是发起日+5 天，完整 yyyy-MM-dd 直出 */
+const deadlineText = computed(() => page.value?.deadlineDate || '')
+
 const weightTotal = computed(() =>
   page.value?.weightTotal == null ? null : Number(page.value.weightTotal)
 )
@@ -549,6 +553,18 @@ onUnmounted(dispose)
   font-size: 13px;
   font-weight: 400;
   color: #86909c;
+}
+
+/* 截止日期警示标签（2026-12-04）：暖色=时间压力，红留给真正的过期/失败 */
+.fill-deadline {
+  margin-left: 8px;
+  padding: 3px 10px;
+  background: #fff7e6;
+  color: #d46b08;
+  border: 1px solid #ffd591;
+  border-radius: 4px;
+  font-size: 14px;
+  font-weight: 600;
 }
 
 .fill-meta {

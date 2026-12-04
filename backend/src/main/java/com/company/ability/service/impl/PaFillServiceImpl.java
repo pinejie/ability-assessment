@@ -141,6 +141,10 @@ public class PaFillServiceImpl implements PaFillService {
         page.setRaterTypeName(RATER_TYPE_NAMES.getOrDefault(ctx.raterType, ctx.raterType));
         page.setYear(ctx.year);
         page.setDimensionName(ctx.dimensionName);
+        // 截止日期：发起日 + 5 天，纯展示口径（任务不因它关闭，年度关闭才是硬闸门）
+        if (ctx.taskCreateTime != null) {
+            page.setDeadlineDate(ctx.taskCreateTime.plusDays(5).toLocalDate());
+        }
         page.setTargetName(ctx.targetName);
         page.setDeptName(ctx.deptName);
         page.setPostName(ctx.postName);
@@ -322,7 +326,7 @@ public class PaFillServiceImpl implements PaFillService {
         List<Map<String, Object>> rows = jdbc.queryForList(
                 "SELECT tr.id AS rater_id, tr.task_id, tr.rater_type, tr.rater_resource_id, tr.status AS rater_status," +
                 "       tr.draft_json, tr.draft_version, tr.comment, tr.submit_time," +
-                "       t.status AS task_status, t.sheet_id, t.resource_id, t.dimension_id," +
+                "       t.status AS task_status, t.sheet_id, t.resource_id, t.dimension_id, t.create_time AS task_create_time," +
                 "       p.status AS period_status, p.year, d.dimension_name, s.post_name," +
                 "       h.lastname AS target_name, dept.departmentname AS dept_name" +
                 " FROM uf_assess_task_rater tr" +
@@ -356,6 +360,8 @@ public class PaFillServiceImpl implements PaFillService {
         ctx.dimensionId = num(m.get("dimension_id"));
         ctx.year = (int) num(m.get("year"));
         ctx.dimensionName = (String) m.get("dimension_name");
+        ctx.taskCreateTime = m.get("task_create_time") == null
+                ? null : ((java.sql.Timestamp) m.get("task_create_time")).toLocalDateTime();
         ctx.postName = (String) m.get("post_name");
         ctx.targetName = (String) m.get("target_name");
         ctx.deptName = (String) m.get("dept_name");
@@ -638,6 +644,8 @@ public class PaFillServiceImpl implements PaFillService {
         String comment;
         /** 提交时间；未提交为 null */
         java.time.LocalDateTime submitTime;
+        /** 任务发起时间：截止日期 = 它 + 5 天（2026-12-02，任务本身不设截止，纯展示口径） */
+        java.time.LocalDateTime taskCreateTime;
         int taskStatus;
         /** 该任务所属年度的状态：0 进行中 1 已关闭 */
         int periodStatus;

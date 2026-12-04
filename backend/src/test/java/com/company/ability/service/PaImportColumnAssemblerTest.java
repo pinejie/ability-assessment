@@ -379,4 +379,26 @@ class PaImportColumnAssemblerTest {
                 "没给 lastDataRow 就扫到表尾，脚注行会被 isSummaryRow 拦掉");
         assertNotNull(draft.getPosts().get(0).getPostName());
     }
+
+    // ------------------------------------------------------------------ 岗位名清洗
+
+    @Test
+    @DisplayName("岗位名清洗：模型词 + 括号注释整串剥掉；纯括号注释也剥")
+    void normalizePostNameStripsBracketedSuffix() {
+        // 线上真实文件：「出纳能力素质模型（优化版）」整串进了岗位名 —— 应剥成「出纳」
+        assertEquals("出纳", PaImportDraftAssembler.normalizePostName("出纳能力素质模型（优化版）"));
+        assertEquals("人事专员", PaImportDraftAssembler.normalizePostName(
+                "人事专员能力素质模型（按业务场景梳理）"));
+        assertEquals("出纳", PaImportDraftAssembler.normalizePostName("出纳能力素质模型(优化版)"));
+        // 纯括号注释结尾：「主任（修订）」→「主任」
+        assertEquals("主任", PaImportDraftAssembler.normalizePostName("主任（修订）"));
+        // 原有行为不回归：裸模型词结尾照剥
+        assertEquals("技术人员", PaImportDraftAssembler.normalizePostName("技术人员能力素质模型"));
+        assertEquals("中层管理人员", PaImportDraftAssembler.normalizePostName("中层管理人员能力素质模型"));
+        // 括号里本身就是岗位语义，剥掉模型词和括号后为空 → 保留原文
+        assertEquals("能力素质模型（优化版）", PaImportDraftAssembler.normalizePostName("能力素质模型（优化版）"));
+        // 干净名字不动
+        assertEquals("主任", PaImportDraftAssembler.normalizePostName("主任"));
+        assertEquals(null, PaImportDraftAssembler.normalizePostName(null));
+    }
 }

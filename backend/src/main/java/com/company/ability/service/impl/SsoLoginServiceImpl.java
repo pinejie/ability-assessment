@@ -9,6 +9,7 @@ import com.company.ability.security.provider.IdentityProviderRegistry;
 import com.company.ability.security.provider.ProviderConfig;
 import com.company.ability.service.DimensionIntegrationService;
 import com.company.ability.service.SsoLoginService;
+import com.company.ability.service.SsoVariant;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -66,11 +67,18 @@ public class SsoLoginServiceImpl implements SsoLoginService {
 
     @Override
     public String buildLoginRedirectUrl(Long dimensionId, String from, String passthrough) {
+        return buildLoginRedirectUrl(dimensionId, from, passthrough, null);
+    }
+
+    @Override
+    public String buildLoginRedirectUrl(Long dimensionId, String from, String passthrough, String variant) {
+        boolean alt = SsoVariant.isAlt(variant);
         Long dimId = resolveDimension(dimensionId);
-        ProviderConfig config = integrationService.loginConfig(dimId);
+        ProviderConfig config = integrationService.loginConfig(dimId, variant);
         IdentityProvider provider = providerRegistry.get(config.providerType());
-        // 维度号随 state 走：回调时浏览器只带回 ticket+state，服务端靠它找回同一套配置
-        String state = stateService.make(from, dimId);
+        // 维度号与套别都随 state 走：回调时浏览器只带回 ticket+state，服务端靠它找回
+        // 同一维度、同一套配置 —— 两套密钥错配的唯一入口就是这里不记
+        String state = stateService.make(from, dimId, alt ? SsoVariant.VARIANT_ALT : null);
         // passthrough（易捷宝的 token）只交给协议自己处理：泛微/OAuth2 的默认实现会丢弃它，
         // 所以从这两个入口进来时行为与改造前逐字一致，不存在回归面
         return provider.buildAuthorizeUrl(config, state, passthrough);
@@ -78,41 +86,59 @@ public class SsoLoginServiceImpl implements SsoLoginService {
 
     @Override
     public SsoLoginResult authenticate(Long dimensionId, String ticket, String state) {
-        // 1. 校验 state（防 CSRF / 越权回跳），并取回原始回跳地址与发起时的维度号。
+        return authenticate(dimensionId, ticket, state, null);
+    }
+
+    @Override
+    public SsoLoginResult authenticate(Long dimensionId, String ticket, String state, String variant) {
+        // 1. 校验 state（防 CSRF / 越权回跳），并取回原始回跳地址、发起时的维度号与套别。
         //    state 可缺省：泛微文档 §1.1 声明 state 非必须，门户菜单直链 authorize 时无本端
         //    发起动作，不存在 CSRF 会话绑定问题；携带时仍严格校验签名与时效。
         SsoStateService.Payload payload = (state == null || state.isBlank())
-                ? new SsoStateService.Payload(null, null)
+                ? new SsoStateService.Payload(null, null, null)
                 : stateService.consume(state);
         String from = payload.from();
 
-        // 2. 维度号优先取 state 里记的（服务端签发，最可信），
-        //    其次取调用方显式传的，都没有才落到默认维度 —— 门户旧链接两侧都为空。
+        // 2. 维度号与套别都优先取 state 里记的（服务端签发，最可信），
+        //    其次取调用方显式传的，都没有才落到默认维度/主套 —— 门户旧链接两侧都为空。
+        //    套别以 state 为准尤其重要：这次登录是用主套还是备套发起的，只有签发方知道。
+        boolean alt = SsoVariant.isAlt(payload.variant()) || SsoVariant.isAlt(variant);
         Long dimId = resolveDimension(
                 payload.dimensionId() != null ? payload.dimensionId() : dimensionId);
-        ProviderConfig config = integrationService.loginConfig(dimId);
+        ProviderConfig config = integrationService.loginConfig(dimId, alt ? SsoVariant.VARIANT_ALT : null);
         IdentityProvider provider = providerRegistry.get(config.providerType());
         String identity = provider.exchange(config, ticket);
 
-        // 3. 按工号查人（全系统唯一口径，不再按维度配置挑列）
-        SsoLoginServiceImpl.IntegrationRowRef row = rowOf(dimId);
+        // 3. 按工号查人（全系统唯一口径，不再按维度配置挑列；与套别无关 —— 两套兑换出的都是工号）
+        SsoLoginServiceImpl.IntegrationRowRef row = rowOf(dimId, alt);
         LoginUser loginUser = loadActiveResource(identity, row.providerType());
         String token = jwtTokenProvider.generate(loginUser);
 
-        log.info("SSO 登录成功: dimension={} provider={} identity={} resourceId={} name={}",
-                dimId, row.providerType(), identity, loginUser.resourceId(), loginUser.name());
+        log.info("SSO 登录成功: dimension={} variant={} provider={} identity={} resourceId={} name={}",
+                dimId, alt ? "alt" : "main", row.providerType(), identity,
+                loginUser.resourceId(), loginUser.name());
         return new SsoLoginResult(token, loginUser, sanitizeRedirect(from));
     }
 
     @Override
     public String buildLogoutUrl(Long dimensionId) {
+        return buildLogoutUrl(dimensionId, null);
+    }
+
+    @Override
+    public String buildLogoutUrl(Long dimensionId, String variant) {
         Long dimId = resolveDimension(dimensionId);
-        ProviderConfig config = integrationService.loginConfig(dimId);
+        ProviderConfig config = integrationService.loginConfig(dimId, variant);
         return providerRegistry.get(config.providerType()).buildLogoutUrl(config);
     }
 
     @Override
     public String callbackParamOf(Long dimensionId) {
+        return callbackParamOf(dimensionId, null);
+    }
+
+    @Override
+    public String callbackParamOf(Long dimensionId, String variant) {
         // 这里刻意吞掉异常：回调页在登录态建立之前调用，任何 IOException/配置缺失
         // 都不该让登录页白屏。取不到就返回 null，前端按 ticket / code 依次试。
         //
@@ -121,11 +147,12 @@ public class SsoLoginServiceImpl implements SsoLoginService {
         // 「配置没填全」这件事掩盖成了一次偶发的登录失败。
         try {
             Long dimId = resolveDimension(dimensionId);
-            ProviderConfig config = integrationService.loginConfig(dimId);
+            ProviderConfig config = integrationService.loginConfig(dimId, variant);
             String param = config.callbackParam();
             return param == null || param.isBlank() ? null : param.trim();
         } catch (RuntimeException e) {
-            log.debug("取回调参数名失败（按前端兜底处理）dimension={}：{}", dimensionId, e.getMessage());
+            log.debug("取回调参数名失败（按前端兜底处理）dimension={} variant={}：{}",
+                    dimensionId, variant, e.getMessage());
             return null;
         }
     }
@@ -138,9 +165,10 @@ public class SsoLoginServiceImpl implements SsoLoginService {
     }
 
     /** 该维度的协议类型（登录配置的可用性已由 loginConfig 校验过） */
-    private IntegrationRowRef rowOf(Long dimensionId) {
+    private IntegrationRowRef rowOf(Long dimensionId, boolean alt) {
         return new IntegrationRowRef(
-                integrationService.loginConfig(dimensionId).providerType());
+                integrationService.loginConfig(dimensionId, alt ? SsoVariant.VARIANT_ALT : null)
+                        .providerType());
     }
 
     /**

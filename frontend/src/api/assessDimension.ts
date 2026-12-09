@@ -100,10 +100,12 @@ export const getIntegrationOptions = (): Promise<IntegrationOptions> => {
  *
  * <p>单独一个接口是为了让「打开配置页」不产生明文流量 —— 只有点了「查看」才取。
  * 服务端每次调用都会记一条日志（谁、哪个维度、哪个字段，不记值）。</p>
+ *
+ * @param field 主套 sso_client_secret / 备用 alt_sso_client_secret
  */
 export const revealDimensionSecret = (
   id: number,
-  field: 'sso_client_secret' | 'push_secret'
+  field: 'sso_client_secret' | 'alt_sso_client_secret'
 ): Promise<string> => {
   return request.post(`/assess-dimensions/${id}/integration/secret`, { field })
 }

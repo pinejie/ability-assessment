@@ -179,13 +179,48 @@ public class DimensionIntegrationController {
             requireRemainingLoginDimension(id);
         }
 
-        // 回调路径不再由页面提供（2026-11-25）：它必须和对方登记的白名单逐字符一致，
+        // 备用登录（sql/78）：整组可空，协议类型为空 = 不启用备用，其余列直接清空写 NULL。
+        // 启用了就按主套同一套规则校验：协议已注册、必填齐全、密钥三态语义一致。
+        String altProviderType = trimOrNull(dto.getAltSsoProviderType());
+        String altClientSecret;
+        boolean altOn = altProviderType != null;
+        if (altOn) {
+            if (!supported.contains(altProviderType)) {
+                throw new BusinessException(400, "不支持的备用登录类型：" + altProviderType
+                        + "，可选：" + supported);
+            }
+            altClientSecret = resolveSecret(dto.getAltSsoClientSecret(),
+                    rawAltClientSecret(id), "备用登录 client_secret");
+            // 备用「有没有开着」由密钥决定，与主套同一口径：先填了地址、后清掉密钥，
+            // 等于停用备用登录 —— 表单里剩下的地址允许留着不清（下次启用还能用）
+            if (trimOrNull(altClientSecret) != null) {
+                validateAltByProviderShape(dto, altProviderType);
+            }
+        } else {
+            // 关闭备用 = 整组清空（前端也会整组传空）—— 不能只清 secret 留下别的，
+            // 否则「未启用」标签底下还藏着一组半配置，下次启用时直接带着旧值生效
+            altClientSecret = null;
+            setAllAltFieldsNull(dto);
+        }
         // 做成输入框等于给了一个「一改就全员登不进来」的开关（泛微报 1005）。
         // 做法是<b>忽略页面传来的值、把库里现有的写回去</b>，既不能改，也不会被清掉：
         // 若这里写 NULL，某天有人手工把路径设成过 /sso/callback/3，下一次保存就会把它
         // 悄悄改回默认路径，对方的白名单当场对不上 —— 这种「保存一下把人锁在门外」最不该发生。
         IntegrationRow existingRow = integrationService.find(id);
         String redirectPath = existingRow == null ? null : existingRow.ssoRedirectPath();
+        // 备用回调路径与主套同规则：页面上不给人改（改错一个字符 = 集团泛微那侧全员 1005），
+        // 库里现有的原样写回
+        String altRedirectPath = existingRow == null ? null : existingRow.altSsoRedirectPath();
+        // 备用的用户信息地址/身份字段与主套同规则：按协议形态判断要不要采纳页面值
+        IdentityProvider altProvider = altOn ? providerRegistry.get(altProviderType) : null;
+        boolean altProfileFieldUsed = altProvider != null && altProvider.shape().uses("profileUrl");
+        String altProfileUrl = altProfileFieldUsed
+                ? trimOrNull(dto.getAltSsoProfileUrl())
+                : (existingRow == null ? null : existingRow.altSsoProfileUrl());
+        String altFixedIdentityField = altProvider == null ? null : altProvider.fixedIdentityField();
+        String altUserinfoField = altOn && altFixedIdentityField != null
+                ? altFixedIdentityField
+                : trimOrNull(dto.getAltSsoUserinfoField());
         // 用户信息地址同理不再由页面提供：泛微这套协议的路径固定，值只有一个答案，
         // 页面上留个框只会多一处能配错的地方。所以按协议形态判断 —— 本协议声明了这个字段
         // （目前没有协议声明，标准 OAuth2 那套默认形态声明了）才采纳页面值，否则原样写回
@@ -229,6 +264,19 @@ public class DimensionIntegrationController {
                 trimOrNull(dto.getSsoProfileMethod()),
                 trimOrNull(dto.getSsoAccessTokenField()),
                 redirectPath,
+                altProviderType,
+                trimOrNull(dto.getAltSsoClientId()),
+                altClientSecret,
+                trimOrNull(dto.getAltSsoBaseUrl()),
+                trimOrNull(dto.getAltSsoAuthorizeUrl()),
+                trimOrNull(dto.getAltSsoTokenUrl()),
+                altProfileUrl,
+                altUserinfoField,
+                trimOrNull(dto.getAltSsoCallbackParam()),
+                trimOrNull(dto.getAltSsoTokenMethod()),
+                trimOrNull(dto.getAltSsoProfileMethod()),
+                trimOrNull(dto.getAltSsoAccessTokenField()),
+                altRedirectPath,
                 Boolean.TRUE.equals(dto.getPushEnabled()),
                 pushChannel,
                 trimOrNull(dto.getPushTarget()),
@@ -295,7 +343,9 @@ public class DimensionIntegrationController {
     public Result<String> reveal(@PathVariable Long id, @Valid @RequestBody SecretRevealDTO dto) {
         adminService.requireSuperAdmin();
         String field = dto.getField();
-        String value = integrationService.revealClientSecret(id);
+        String value = "alt_sso_client_secret".equals(field)
+                ? integrationService.revealAltClientSecret(id)
+                : integrationService.revealClientSecret(id);
         LoginUser user = UserContext.currentOrNull();
         log.warn("查看集成密钥 dimension={} field={} operator={} resourceId={}",
                 id, field,
@@ -305,6 +355,95 @@ public class DimensionIntegrationController {
     }
 
     // ==================== 内部 ====================
+
+    /**
+     * 库里存的备用登录密钥<b>原始密文</b>（不解密），与主套的 {@code rawClientSecret}
+     * 同一条规矩：保存时「不修改」要把原密文原样写回，拿 find() 里那份已解密的明文
+     * 回写等于把备用密钥降级成明文存库 —— 那个 bug 在主套上真发生过（2026-11-24），
+     * 不给备用套机会重犯。
+     *
+     * @return 原始值；没配或没这行时返回 null
+     */
+    private String rawAltClientSecret(Long dimensionId) {
+        List<String> values = jdbc.queryForList(
+                "SELECT alt_sso_client_secret FROM uf_assess_dimension_integration WHERE dimension_id = ?",
+                String.class, dimensionId);
+        return values.isEmpty() || values.get(0) == null ? null : values.get(0);
+    }
+
+    /** 关闭备用登录时把整组备用列清成 NULL（协议类型为空 = 整组停用） */
+    private static void setAllAltFieldsNull(DimensionIntegrationSaveDTO dto) {
+        dto.setAltSsoClientId(null);
+        dto.setAltSsoClientSecret(null);
+        dto.setAltSsoBaseUrl(null);
+        dto.setAltSsoAuthorizeUrl(null);
+        dto.setAltSsoTokenUrl(null);
+        dto.setAltSsoProfileUrl(null);
+        dto.setAltSsoUserinfoField(null);
+        dto.setAltSsoCallbackParam(null);
+        dto.setAltSsoTokenMethod(null);
+        dto.setAltSsoProfileMethod(null);
+        dto.setAltSsoAccessTokenField(null);
+    }
+
+    /**
+     * 备用登录的保存校验：主套那套逻辑照搬，字段换成备用列。
+     *
+     * <p>两套配置的语义一模一样（同一批协议、同一批必填项），抽出共用方法的收益
+     * 比不上字面复制 + 换字段的明确性，所以各自一份 —— 主套的校验被改过三轮
+     * （删默认值、删 match_field、固定 workcode），改备用套时不用担心理解错主套的
+     * 历史包袱。</p>
+     */
+    private void validateAltByProviderShape(DimensionIntegrationSaveDTO dto, String providerType) {
+        IdentityProvider provider = providerRegistry.get(providerType);
+        var shape = provider.shape();
+
+        List<String> missing = new ArrayList<>();
+        for (var field : shape.fields()) {
+            if (!field.required()) {
+                continue;
+            }
+            if (explicitAltUrlOf(dto, field.key()) == null) {
+                missing.add("备用" + field.label());
+            }
+        }
+        if (shape.derivableFromBase() && trimOrNull(dto.getAltSsoBaseUrl()) == null) {
+            missing.add("备用认证中心根地址");
+        }
+        if (trimOrNull(dto.getAltSsoCallbackParam()) == null) {
+            missing.add("备用回调票据参数名");
+        }
+        if (provider.fixedIdentityField() == null
+                && trimOrNull(dto.getAltSsoUserinfoField()) == null) {
+            missing.add("备用用户标识字段");
+        }
+        if (trimOrNull(dto.getAltSsoTokenMethod()) == null) {
+            missing.add("备用兑换请求方式");
+        }
+        if (shape.accessTokenStep()) {
+            if (trimOrNull(dto.getAltSsoProfileMethod()) == null) {
+                missing.add("备用用户信息请求方式");
+            }
+            if (trimOrNull(dto.getAltSsoAccessTokenField()) == null) {
+                missing.add("备用 access_token 字段名");
+            }
+        }
+        if (missing.isEmpty()) {
+            return;
+        }
+        throw new BusinessException(400, "备用登录以下配置项必填且没有默认值，请填全后再保存："
+                + String.join("、", missing));
+    }
+
+    /** 按 shape 的 key 取备用入参里对应的地址 */
+    private static String explicitAltUrlOf(DimensionIntegrationSaveDTO dto, String key) {
+        return switch (key) {
+            case "authorizeUrl" -> trimOrNull(dto.getAltSsoAuthorizeUrl());
+            case "tokenUrl" -> trimOrNull(dto.getAltSsoTokenUrl());
+            case "profileUrl" -> trimOrNull(dto.getAltSsoProfileUrl());
+            default -> null;
+        };
+    }
 
     /**
      * 把三种密钥语义归一到「最终写库的值」。
@@ -445,6 +584,7 @@ public class DimensionIntegrationController {
         vo.setSsoProfileMethod(row.ssoProfileMethod());
         vo.setSsoAccessTokenField(row.ssoAccessTokenField());
         vo.setSsoRedirectPath(row.ssoRedirectPath());
+        applyAltToVo(vo, row);
         vo.setPushEnabled(row.pushEnabled());
         vo.setPushChannel(row.pushChannel());
         vo.setPushTarget(row.pushTarget());
@@ -503,6 +643,54 @@ public class DimensionIntegrationController {
 
     private static String maskIfPresent(String secret) {
         return secret == null || secret.isBlank() ? null : DimensionIntegrationVO.SECRET_MASK;
+    }
+
+    // ==================== 备用登录（sql/78）====================
+
+    /**
+     * 备用配置有没有「启用」：填了协议类型就算启用。
+     *
+     * <p>判据选协议类型而不是密钥：备用可先填协议与地址、后补密钥，
+     * 页面要在这中间态照样显示备用表单；主套那套「有无 client_secret＝能不能用」
+     * 的口径在这里仍然成立（保存逻辑与 ssoAltConfigured 共用），这里的布尔
+     * 只回答「表单显不显示」。</p>
+     */
+    private static boolean altConfigured(IntegrationRow row) {
+        return row.altSsoProviderType() != null && !row.altSsoProviderType().isBlank();
+    }
+
+    /**
+     * 把库里的备用列装进 VO。备用没启用时全部回 null —— 页面显示「未配置」，
+     * 与主套「库里没配就是空」同一口径，不用协议默认值填进来。
+     */
+    private void applyAltToVo(DimensionIntegrationVO vo, IntegrationRow row) {
+        vo.setAltSsoProviderType(row.altSsoProviderType());
+        vo.setAltSsoClientId(row.altSsoClientId());
+        vo.setAltSsoClientSecret(maskIfPresent(row.altSsoClientSecret()));
+        vo.setAltSsoBaseUrl(row.altSsoBaseUrl());
+        vo.setAltSsoAuthorizeUrl(row.altSsoAuthorizeUrl());
+        vo.setAltSsoTokenUrl(row.altSsoTokenUrl());
+        vo.setAltSsoProfileUrl(row.altSsoProfileUrl());
+        vo.setAltSsoUserinfoField(row.altSsoUserinfoField());
+        vo.setAltSsoCallbackParam(row.altSsoCallbackParam());
+        vo.setAltSsoTokenMethod(row.altSsoTokenMethod());
+        vo.setAltSsoProfileMethod(row.altSsoProfileMethod());
+        vo.setAltSsoAccessTokenField(row.altSsoAccessTokenField());
+        vo.setAltSsoRedirectPath(row.altSsoRedirectPath());
+        if (altConfigured(row)) {
+            // 形态与回调地址按备用协议自己算：备用在集团泛微那侧登记的白名单与主套独立，
+            // altCallbackUrl 是要交去集团泛微注册的精确值，与主套的 callbackUrl 互不借用
+            vo.setAltSsoShape(providerShapeOf(row.altSsoProviderType()));
+            vo.setAltCallbackUrl(integrationService.callbackUrlOf(row.altSsoRedirectPath()));
+        }
+    }
+
+    /** 备用协议的页面形态；类型未注册（老数据/手改库）返回 null，页面按「没有实现」显示 */
+    private com.company.ability.security.provider.SsoShape providerShapeOf(String providerType) {
+        if (providerType == null || !providerRegistry.supportedTypes().contains(providerType)) {
+            return null;
+        }
+        return providerRegistry.get(providerType).shape();
     }
 
     /**

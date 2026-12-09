@@ -18,9 +18,9 @@ import lombok.Data;
 @Data
 public class SecretRevealDTO {
 
-    /** 要查看的密钥字段：目前只有 sso_client_secret */
+    /** 要查看的密钥字段：主套 sso_client_secret / 备用 alt_sso_client_secret */
     @NotBlank(message = "字段名不能为空")
-    @Pattern(regexp = "sso_client_secret",
-            message = "字段名只能是 sso_client_secret")
+    @Pattern(regexp = "sso_client_secret|alt_sso_client_secret",
+            message = "字段名只能是 sso_client_secret 或 alt_sso_client_secret")
     private String field;
 }

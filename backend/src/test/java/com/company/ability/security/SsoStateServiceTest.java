@@ -66,6 +66,41 @@ class SsoStateServiceTest {
     }
 
     @Test
+    @DisplayName("备用套别随 state 往返:make 记下 alt,consume 原样取回")
+    void variantRoundTrips() {
+        String state = service.make("/", 8L, SsoStateService.VARIANT_ALT);
+
+        SsoStateService.Payload payload = service.consume(state);
+        assertEquals(SsoStateService.VARIANT_ALT, payload.variant());
+        assertEquals(8L, payload.dimensionId());
+    }
+
+    @Test
+    @DisplayName("主套(不传 variant)consume 返回 null,旧入口行为不变")
+    void mainVariantIsNull() {
+        String state = service.make("/", 8L);
+        assertNull(service.consume(state).variant());
+    }
+
+    @Test
+    @DisplayName("variant 传了其它值一律归一为主套:备用套别只有一个合法值")
+    void unknownVariantNormalizedToMain() {
+        String state = service.make("/", 8L, "group");
+
+        assertNull(service.consume(state).variant());
+    }
+
+    @Test
+    @DisplayName("单参 make 重载不受影响:variant 为 null")
+    void legacyMakeHasNullVariant() {
+        String state = service.make("/x");
+
+        SsoStateService.Payload payload = service.consume(state);
+        assertNull(payload.variant());
+        assertNull(payload.dimensionId());
+    }
+
+    @Test
     @DisplayName("空 state 被拒绝")
     void blankStateRejected() {
         assertThrows(BusinessException.class, () -> service.verify(null));

@@ -34,6 +34,7 @@ import java.util.Set;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -128,7 +129,7 @@ class DimensionIntegrationControllerTest {
         // rawSecret() 才是库里的原始密文。这两个值长得不一样，取错一个就把
         // 明文写回了库 —— 2026-11-24 实机保存后库里真出现过明文，就是这个原因。
         when(integrationService.rawClientSecret(DIM)).thenReturn("enc:v1:ciphertext");
-        when(integrationService.find(DIM)).thenReturn(new IntegrationRow(DIM, true, "weaver", "cid", "decrypted-plaintext", "http://oa", null, null, null, "id", null, null, null, null, null, true, "weaver", null, "{\"msgType\":596}"));
+        when(integrationService.find(DIM)).thenReturn(new IntegrationRow(DIM, true, "weaver", "cid", "decrypted-plaintext", "http://oa", null, null, null, "id", null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, true, "weaver", null, "{\"msgType\":596}"));
 
         controller.save(DIM, dtoWithSecret(DimensionIntegrationVO.SECRET_MASK));
 
@@ -185,6 +186,169 @@ class DimensionIntegrationControllerTest {
         assertThatThrownBy(() -> controller.save(DIM, dtoWithSecret("new-plain")))
                 .isInstanceOf(BusinessException.class)
                 .hasMessageContaining("master-key");
+    }
+
+    // ==================== 备用登录（sql/78）====================
+
+    @Test
+    @DisplayName("备用整组为空：保存成功，备用列全为 NULL（不启用备用登录是合法状态）")
+    void altAbsentSavesNulls() {
+        givenExisting("enc:v1:old");
+
+        controller.save(DIM, dtoWithSecret(DimensionIntegrationVO.SECRET_MASK));
+
+        IntegrationRow row = saved();
+        assertThat(row.altSsoProviderType()).isNull();
+        assertThat(row.altSsoClientId()).isNull();
+        assertThat(row.altSsoClientSecret()).isNull();
+        assertThat(row.altSsoAuthorizeUrl()).isNull();
+        assertThat(row.altSsoCallbackParam()).isNull();
+    }
+
+    @Test
+    @DisplayName("备用配置完整：备用列按入参落库（密钥走同一套加密语义）")
+    void altFullConfigSaves() {
+        givenExisting("enc:v1:old");
+
+        DimensionIntegrationSaveDTO dto = dtoWithSecret(DimensionIntegrationVO.SECRET_MASK);
+        dto.setAltSsoProviderType("weaver");
+        dto.setAltSsoClientId("group-cid");
+        dto.setAltSsoClientSecret("group-plain");
+        dto.setAltSsoBaseUrl("http://group");
+        dto.setAltSsoAuthorizeUrl("http://group/sso/oauth2.0/authorize");
+        dto.setAltSsoTokenUrl("http://group/sso/oauth2.0/accessToken");
+        dto.setAltSsoUserinfoField("id");
+        dto.setAltSsoCallbackParam("ticket");
+        dto.setAltSsoTokenMethod("GET");
+        dto.setAltSsoProfileMethod("GET");
+        dto.setAltSsoAccessTokenField("access_token");
+
+        controller.save(DIM, dto);
+
+        IntegrationRow row = saved();
+        assertThat(row.altSsoProviderType()).isEqualTo("weaver");
+        assertThat(row.altSsoClientId()).isEqualTo("group-cid");
+        verify(secretCipher).encrypt("group-plain");
+        assertThat(row.altSsoClientSecret()).isEqualTo("enc:v1:group-plain");
+        assertThat(row.altSsoAuthorizeUrl()).isEqualTo("http://group/sso/oauth2.0/authorize");
+        assertThat(row.altSsoCallbackParam()).isEqualTo("ticket");
+    }
+
+    @Test
+    @DisplayName("备用协议类型未注册 → 拒绝（与主套同一道门）")
+    void altUnknownProviderRejected() {
+        givenExisting("enc:v1:old");
+
+        DimensionIntegrationSaveDTO dto = dtoWithSecret(DimensionIntegrationVO.SECRET_MASK);
+        dto.setAltSsoProviderType("oidc");
+        dto.setAltSsoClientId("cid");
+
+        assertThatThrownBy(() -> controller.save(DIM, dto))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("备用登录类型");
+    }
+
+    @Test
+    @DisplayName("备用密钥占位符 __UNCHANGED__：保持库里原密文，不重复加密")
+    void altPlaceholderKeepsExisting() {
+        givenExisting("enc:v1:old");
+        // rawClientSecret 查主列、rawAltClientSecret 查备用列 —— 两条 SQL 不同，
+        // 按列名区分桩：alt_sso_client_secret 回备用的原密文，主列回主密文
+        when(jdbc.queryForList(argThat((String sql) -> sql != null
+                        && sql.contains("SELECT alt_sso_client_secret")),
+                eq(String.class), eq(DIM)))
+                .thenReturn(List.of("enc:v1:alt-cipher"));
+
+        DimensionIntegrationSaveDTO dto = dtoWithSecret(DimensionIntegrationVO.SECRET_MASK);
+        dto.setAltSsoProviderType("weaver");
+        dto.setAltSsoClientId("group-cid");
+        dto.setAltSsoClientSecret(DimensionIntegrationVO.SECRET_MASK);
+        dto.setAltSsoBaseUrl("http://group");
+        dto.setAltSsoAuthorizeUrl("http://group/sso/oauth2.0/authorize");
+        dto.setAltSsoTokenUrl("http://group/sso/oauth2.0/accessToken");
+        dto.setAltSsoCallbackParam("ticket");
+        dto.setAltSsoTokenMethod("GET");
+        dto.setAltSsoProfileMethod("GET");
+        dto.setAltSsoAccessTokenField("access_token");
+
+        controller.save(DIM, dto);
+
+        verify(secretCipher, never()).encrypt(DimensionIntegrationVO.SECRET_MASK);
+        assertThat(saved().altSsoClientSecret()).isEqualTo("enc:v1:alt-cipher");
+    }
+
+    @Test
+    @DisplayName("备用密钥传空串：明确清空（备用登录停用，剩下的地址允许留着）")
+    void altBlankClearsSecret() {
+        givenExisting("enc:v1:old");
+        when(jdbc.queryForList(argThat((String sql) -> sql != null
+                        && sql.contains("SELECT alt_sso_client_secret")),
+                eq(String.class), eq(DIM)))
+                .thenReturn(List.of("enc:v1:alt-cipher"));
+
+        DimensionIntegrationSaveDTO dto = dtoWithSecret(DimensionIntegrationVO.SECRET_MASK);
+        dto.setAltSsoProviderType("weaver");
+        dto.setAltSsoClientId("group-cid");
+        dto.setAltSsoClientSecret("   ");
+        dto.setAltSsoBaseUrl("http://group");
+        dto.setAltSsoAuthorizeUrl("http://group/sso/oauth2.0/authorize");
+        dto.setAltSsoTokenUrl("http://group/sso/oauth2.0/accessToken");
+        dto.setAltSsoCallbackParam("ticket");
+        dto.setAltSsoTokenMethod("GET");
+        dto.setAltSsoProfileMethod("GET");
+        dto.setAltSsoAccessTokenField("access_token");
+
+        controller.save(DIM, dto);
+
+        assertThat(saved().altSsoClientSecret()).isNull();
+    }
+
+    @Test
+    @DisplayName("备用启用但必填缺项 → 一次报全缺的项（不逐项挤牙膏）")
+    void altIncompleteConfigRejected() {
+        givenExisting("enc:v1:old");
+
+        DimensionIntegrationSaveDTO dto = dtoWithSecret(DimensionIntegrationVO.SECRET_MASK);
+        dto.setAltSsoProviderType("weaver");
+        dto.setAltSsoClientId("group-cid");
+        dto.setAltSsoClientSecret("group-plain");
+        // 故意不填 authorizeUrl / tokenUrl / callbackParam / tokenMethod
+
+        assertThatThrownBy(() -> controller.save(DIM, dto))
+                .isInstanceOf(BusinessException.class)
+                .hasMessageContaining("备用")
+                .hasMessageContaining("发起认证地址")
+                .hasMessageContaining("票据兑换地址")
+                .hasMessageContaining("回调票据参数名")
+                .hasMessageContaining("兑换请求方式");
+    }
+
+    @Test
+    @DisplayName("备用回调路径：页面传了新值也不生效，库里原值被原样写回")
+    void altRedirectPathIgnoredFromPage() {
+        givenExisting("enc:v1:old");
+        // 库里备用行已带回调路径 /sso/callback/5（第 28 个参数 = altSsoRedirectPath）
+        when(integrationService.find(DIM)).thenReturn(new IntegrationRow(DIM, true, "weaver", "cid",
+                "enc:v1:old", "http://oa", null, null, null, "id", null, null, null, null, null,
+                null, null, null, null, null, null, null, null, null, null, null, null, "/sso/callback/5",
+                true, "weaver", null, "{\"msgType\":596}"));
+
+        DimensionIntegrationSaveDTO dto = dtoWithSecret(DimensionIntegrationVO.SECRET_MASK);
+        dto.setAltSsoProviderType("weaver");
+        dto.setAltSsoClientId("group-cid");
+        dto.setAltSsoClientSecret("group-plain");
+        dto.setAltSsoBaseUrl("http://group");
+        dto.setAltSsoAuthorizeUrl("http://group/sso/oauth2.0/authorize");
+        dto.setAltSsoTokenUrl("http://group/sso/oauth2.0/accessToken");
+        dto.setAltSsoCallbackParam("ticket");
+        dto.setAltSsoTokenMethod("GET");
+        dto.setAltSsoProfileMethod("GET");
+        dto.setAltSsoAccessTokenField("access_token");
+        dto.setAltSsoRedirectPath("/sso/callback/999");
+
+        controller.save(DIM, dto);
+
+        assertThat(saved().altSsoRedirectPath()).isEqualTo("/sso/callback/5");
     }
 
     // ==================== 协议类型 ====================
@@ -302,6 +466,19 @@ class DimensionIntegrationControllerTest {
 
         assertThat(controller.reveal(DIM, req).getData()).isEqualTo("real-secret");
         verify(adminService).requireSuperAdmin();
+    }
+
+    @Test
+    @DisplayName("查看备用登录明文：按 field 分流到 revealAltClientSecret，不走主套")
+    void revealAltSecretRoutesToAlt() {
+        when(integrationService.revealAltClientSecret(DIM)).thenReturn("alt-plain");
+
+        SecretRevealDTO req = new SecretRevealDTO();
+        req.setField("alt_sso_client_secret");
+
+        assertThat(controller.reveal(DIM, req).getData()).isEqualTo("alt-plain");
+        verify(integrationService).revealAltClientSecret(DIM);
+        verify(integrationService, never()).revealClientSecret(any());
     }
 
     @Test
@@ -586,7 +763,7 @@ class DimensionIntegrationControllerTest {
     @Test
     @DisplayName("库里没配用户标识字段就回空，不拿协议默认的 id 顶上")
     void readDoesNotInventUserinfoField() {
-        when(integrationService.find(DIM)).thenReturn(new IntegrationRow(DIM, true, "weaver", "cid", "enc:v1:old", "http://oa", null, null, null, null, null, null, null, null, null, true, "weaver", null, null));
+        when(integrationService.find(DIM)).thenReturn(new IntegrationRow(DIM, true, "weaver", "cid", "enc:v1:old", "http://oa", null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, true, "weaver", null, null));
 
         assertThat(controller.get(DIM).getData().getSsoUserinfoField())
                 .as("以前这里会回 defaultUserinfoField=id，页面拿它当 placeholder，看着像配过")
@@ -612,7 +789,7 @@ class DimensionIntegrationControllerTest {
     @Test
     @DisplayName("配了完整地址：原样回，不被根地址覆盖")
     void readKeepsExplicitUrls() {
-        when(integrationService.find(DIM)).thenReturn(new IntegrationRow(DIM, true, "weaver", "cid", "enc:v1:old", "http://oa", "http://other/auth", null, "http://other/profile", "id", null, null, null, null, null, true, "weaver", null, null));
+        when(integrationService.find(DIM)).thenReturn(new IntegrationRow(DIM, true, "weaver", "cid", "enc:v1:old", "http://oa", "http://other/auth", null, "http://other/profile", "id", null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, true, "weaver", null, null));
 
         DimensionIntegrationVO vo = controller.get(DIM).getData();
 
@@ -625,7 +802,7 @@ class DimensionIntegrationControllerTest {
     @Test
     @DisplayName("根地址和完整地址都没有：三个字段返回 null，页面显示为空让人填")
     void readLeavesUrlsEmptyWhenNothingConfigured() {
-        when(integrationService.find(DIM)).thenReturn(new IntegrationRow(DIM, true, "weaver", "cid", "enc:v1:old", null, null, null, null, "id", null, null, null, null, null, true, "weaver", null, null));
+        when(integrationService.find(DIM)).thenReturn(new IntegrationRow(DIM, true, "weaver", "cid", "enc:v1:old", null, null, null, null, "id", null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, true, "weaver", null, null));
 
         DimensionIntegrationVO vo = controller.get(DIM).getData();
 
@@ -693,13 +870,13 @@ class DimensionIntegrationControllerTest {
 
     /** 库里已有一条配了回调路径的记录（用于验证这个值不会被页面覆盖） */
     private void givenExistingWithRedirectPath(String redirectPath) {
-        when(integrationService.find(DIM)).thenReturn(new IntegrationRow(DIM, true, "weaver", "cid", "enc:v1:old", "http://oa", null, null, null, "id", null, null, null, null, redirectPath, true, "weaver", null, "{\"msgType\":596}"));
+        when(integrationService.find(DIM)).thenReturn(new IntegrationRow(DIM, true, "weaver", "cid", "enc:v1:old", "http://oa", null, null, null, "id", null, null, null, null, redirectPath, null, null, null, null, null, null, null, null, null, null, null, null, null, true, "weaver", null, "{\"msgType\":596}"));
         when(integrationService.rawClientSecret(DIM)).thenReturn("enc:v1:old");
     }
 
     /** 库里有一条已配了用户信息地址的记录（用于验证这一栏不会被页面传值覆盖或清空） */
     private void givenExistingWithProfileUrl(String profileUrl) {
-        when(integrationService.find(DIM)).thenReturn(new IntegrationRow(DIM, true, "weaver", "cid", "enc:v1:old", "http://oa", null, null, profileUrl, "id", null, null, null, null, null, true, "weaver", null, "{\"msgType\":596}"));
+        when(integrationService.find(DIM)).thenReturn(new IntegrationRow(DIM, true, "weaver", "cid", "enc:v1:old", "http://oa", null, null, profileUrl, "id", null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, true, "weaver", null, "{\"msgType\":596}"));
         when(integrationService.rawClientSecret(DIM)).thenReturn("enc:v1:old");
     }
 
@@ -709,7 +886,7 @@ class DimensionIntegrationControllerTest {
             when(integrationService.rawClientSecret(DIM)).thenReturn(null);
             return;
         }
-        when(integrationService.find(DIM)).thenReturn(new IntegrationRow(DIM, true, "weaver", "cid", clientSecret, "http://oa", null, null, null, "id", null, null, null, null, null, true, "weaver", null, "{\"msgType\":596}"));
+        when(integrationService.find(DIM)).thenReturn(new IntegrationRow(DIM, true, "weaver", "cid", clientSecret, "http://oa", null, null, null, "id", null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, true, "weaver", null, "{\"msgType\":596}"));
         // 保存路径取的是库里原始密文（rawSecret），不是 find() 里那份已解密的行。
         // 两者在真实实现里不同：find() 解密，rawSecret 不解密。
         when(integrationService.rawClientSecret(DIM)).thenReturn(clientSecret);

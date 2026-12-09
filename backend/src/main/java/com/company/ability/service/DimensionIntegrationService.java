@@ -74,15 +74,39 @@ public class DimensionIntegrationService {
     }
 
     /**
-     * 取某维度的登录配置，用于发起或回调。
+     * 取某维度的登录配置（主套），用于发起或回调。
      *
      * @throws BusinessException 该维度未配置单点登录、配置不完整，或密钥尚未回填
      */
     public ProviderConfig loginConfig(Long dimensionId) {
+        return loginConfig(dimensionId, null);
+    }
+
+    /**
+     * 取某维度的登录配置，按套别（主/备）取不同的列。
+     *
+     * <p><b>为什么要分两套</b>：每个维度只有一套配置时，从集团泛微门户进来的人
+     * 拿着集团泛微签发的票，却只能用本维度自己的密钥（如新材泛微）去兑换 —— 必然失败。
+     * 备用套存集团泛微的配置（sql/78），入口链接带 {@code s=alt} 时走这一套。
+     * 两套最终都兑换出工号，认人逻辑（{@code HrmResource.workcode}）完全共用。</p>
+     *
+     * <p><b>备用套「未配置」是明确的业务状态，不是配置缺失</b>：整组列可空（sql/78），
+     * 空着 = 该维度不提供备用登录。此时报错要把「哪一侧去改」说清楚 ——
+     * 主套没配是管理员没填，备用没配还可能是「本来就没打算开备用」，措辞不同。</p>
+     *
+     * @param variant 登录套别：null / "main" = 主套（原行为），"alt" = 备用套；
+     *                其它值按主套处理（备用只有一个合法值，见 SsoStateService.VARIANT_ALT）
+     * @throws BusinessException 该维度未配置单点登录、配置不完整，或密钥尚未回填
+     */
+    public ProviderConfig loginConfig(Long dimensionId, String variant) {
+        boolean alt = SsoVariant.VARIANT_ALT.equals(variant);
         IntegrationRow row = rowOf(dimensionId);
         if (row == null) {
             throw new BusinessException(500, "维度 " + dimensionId + " 未配置单点登录，"
                     + "请先在「维度管理 → 集成配置」里填写");
+        }
+        if (alt) {
+            return altLoginConfig(row, dimensionId);
         }
         if (PENDING.equals(row.ssoClientSecret())) {
             // 占位符不是密钥，拿它去换 token 只会得到一句看不懂的「授权失败」。
@@ -107,20 +131,65 @@ public class DimensionIntegrationService {
                 row.ssoTokenMethod(),
                 row.ssoProfileMethod(),
                 row.ssoAccessTokenField(),
-                redirectUriOf(row, dimensionId),
+                redirectUriOf(row.ssoRedirectPath(), dimensionId),
+                dimensionId);
+    }
+
+    /** 备用套取备用列；「没配」与「没配全」分别报，让人知道往哪儿补 */
+    private ProviderConfig altLoginConfig(IntegrationRow row, Long dimensionId) {
+        if (isBlank(row.altSsoProviderType())) {
+            throw new BusinessException(500, "维度 " + dimensionId + " 没有配置备用登录，"
+                    + "请先在「维度管理 → 集成配置」的「备用登录」里填写（集团泛微的 client_id / client_secret）");
+        }
+        if (PENDING.equals(row.altSsoClientSecret())) {
+            throw new BusinessException(500, "维度 " + dimensionId + " 的备用登录 client_secret 尚未回填完成，"
+                    + "请检查启动日志里维度集成种子的执行结果");
+        }
+        if (isBlank(row.altSsoClientId()) || isBlank(row.altSsoClientSecret())) {
+            throw new BusinessException(500, "维度 " + dimensionId + " 的备用登录未配置完整（缺少 client_id 或 "
+                    + "client_secret），请先在「维度管理 → 集成配置」的「备用登录」里补全");
+        }
+        return new ProviderConfig(
+                row.altSsoProviderType(),
+                row.altSsoClientId(),
+                row.altSsoClientSecret(),   // 已解密
+                row.altSsoBaseUrl(),
+                row.altSsoAuthorizeUrl(),
+                row.altSsoTokenUrl(),
+                row.altSsoProfileUrl(),
+                row.altSsoUserinfoField(),
+                row.altSsoCallbackParam(),
+                row.altSsoTokenMethod(),
+                row.altSsoProfileMethod(),
+                row.altSsoAccessTokenField(),
+                redirectUriOf(row.altSsoRedirectPath(), dimensionId),
                 dimensionId);
     }
 
     /**
-     * 该维度<b>配置的</b>回调票据参数名。
+     * 该维度<b>配置的</b>回调票据参数名（主套）。
      *
      * <p>返回 null 表示这一栏没配 —— 2026-11-25 起这是一个<b>异常状态</b>：
      * 保存时必填，所以库里有值才是正常。原来这里返回 null 时调用方会去问协议默认值，
      * 那层兜底已经删掉，调用方拿到 null 只能按「这个维度没配好」处理。</p>
      */
     public String callbackParamOf(Long dimensionId) {
+        return callbackParamOf(dimensionId, null);
+    }
+
+    /**
+     * 该维度回调票据参数名，按套别取。
+     *
+     * <p>备用套没配置整组时返回 null：回调页拿到 null 就按 ticket / code 依次试兜底，
+     * 与主套没配的路径一致 —— 兜底本来就不是给「配置齐全」的场景准备的，
+     * 没必要为备用套单独发明一个分支。</p>
+     */
+    public String callbackParamOf(Long dimensionId, String variant) {
         IntegrationRow row = rowOf(dimensionId);
-        return row == null ? null : row.ssoCallbackParam();
+        if (row == null) {
+            return null;
+        }
+        return SsoVariant.VARIANT_ALT.equals(variant) ? row.altSsoCallbackParam() : row.ssoCallbackParam();
     }
 
     /**
@@ -296,6 +365,19 @@ public class DimensionIntegrationService {
                             rs.getString("sso_profile_method"),
                             rs.getString("sso_access_token_field"),
                             rs.getString("sso_redirect_path"),
+                            rs.getString("alt_sso_provider_type"),
+                            rs.getString("alt_sso_client_id"),
+                            decryptOrPending(rs.getString("alt_sso_client_secret")),
+                            rs.getString("alt_sso_base_url"),
+                            rs.getString("alt_sso_authorize_url"),
+                            rs.getString("alt_sso_token_url"),
+                            rs.getString("alt_sso_profile_url"),
+                            rs.getString("alt_sso_userinfo_field"),
+                            rs.getString("alt_sso_callback_param"),
+                            rs.getString("alt_sso_token_method"),
+                            rs.getString("alt_sso_profile_method"),
+                            rs.getString("alt_sso_access_token_field"),
+                            rs.getString("alt_sso_redirect_path"),
                             rs.getBoolean("push_enabled"),
                             rs.getString("push_channel"),
                             rs.getString("push_target"),
@@ -468,6 +550,19 @@ public class DimensionIntegrationService {
                         rs.getString("sso_profile_method"),
                         rs.getString("sso_access_token_field"),
                         rs.getString("sso_redirect_path"),
+                        rs.getString("alt_sso_provider_type"),
+                        rs.getString("alt_sso_client_id"),
+                        decryptOrPending(rs.getString("alt_sso_client_secret")),
+                        rs.getString("alt_sso_base_url"),
+                        rs.getString("alt_sso_authorize_url"),
+                        rs.getString("alt_sso_token_url"),
+                        rs.getString("alt_sso_profile_url"),
+                        rs.getString("alt_sso_userinfo_field"),
+                        rs.getString("alt_sso_callback_param"),
+                        rs.getString("alt_sso_token_method"),
+                        rs.getString("alt_sso_profile_method"),
+                        rs.getString("alt_sso_access_token_field"),
+                        rs.getString("alt_sso_redirect_path"),
                         rs.getBoolean("push_enabled"),
                         rs.getString("push_channel"),
                         rs.getString("push_target"),
@@ -517,6 +612,25 @@ public class DimensionIntegrationService {
     }
 
     /**
+     * 备用登录密钥的明文（超管查看密钥专用，每次调用留痕）。
+     *
+     * <p>与主套 {@link #revealClientSecret} 同一套话术：没配 / 未回填分别指路，
+     * 不能返回 {@code __PENDING__} 当成密钥。</p>
+     */
+    public String revealAltClientSecret(Long dimensionId) {
+        IntegrationRow row = rowOf(dimensionId);
+        String value = row == null ? null : row.altSsoClientSecret();
+        if (value == null || value.isBlank()) {
+            throw new BusinessException(404, "该维度还没有设置备用登录 client_secret");
+        }
+        if (PENDING.equals(value)) {
+            throw new BusinessException(500,
+                    "备用登录密钥尚未回填完成，请检查启动日志里维度集成种子的执行结果");
+        }
+        return value;
+    }
+
+    /**
      * 保存配置（新增或覆盖）。
      *
      * <p>密钥三种语义由调用方（控制器）先归一到「最终要写的字符串」，这里只负责写。
@@ -536,6 +650,11 @@ public class DimensionIntegrationService {
                         + " sso_userinfo_field = ?, sso_callback_param = ?, sso_token_method = ?, "
                         + " sso_profile_method = ?, sso_access_token_field = ?, "
                         + " sso_redirect_path = ?, "
+                        + " alt_sso_provider_type = ?, alt_sso_client_id = ?, alt_sso_client_secret = ?, "
+                        + " alt_sso_base_url = ?, alt_sso_authorize_url = ?, alt_sso_token_url = ?, "
+                        + " alt_sso_profile_url = ?, alt_sso_userinfo_field = ?, alt_sso_callback_param = ?, "
+                        + " alt_sso_token_method = ?, alt_sso_profile_method = ?, "
+                        + " alt_sso_access_token_field = ?, alt_sso_redirect_path = ?, "
                         + " push_enabled = ?, push_channel = ?, push_target = ?, "
                         + " push_extra_json = ?, update_time = SYSDATETIME() "
                         + "WHEN NOT MATCHED THEN INSERT (dimension_id, sso_enabled, sso_provider_type, "
@@ -543,8 +662,14 @@ public class DimensionIntegrationService {
                         + " sso_profile_url, sso_userinfo_field, sso_callback_param, sso_token_method, "
                         + " sso_profile_method, sso_access_token_field, "
                         + " sso_redirect_path, "
+                        + " alt_sso_provider_type, alt_sso_client_id, alt_sso_client_secret, "
+                        + " alt_sso_base_url, alt_sso_authorize_url, alt_sso_token_url, "
+                        + " alt_sso_profile_url, alt_sso_userinfo_field, alt_sso_callback_param, "
+                        + " alt_sso_token_method, alt_sso_profile_method, "
+                        + " alt_sso_access_token_field, alt_sso_redirect_path, "
                         + " push_enabled, push_channel, push_target, push_extra_json, update_time) "
-                        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, SYSDATETIME());",
+                        + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, "
+                        + "        ?, ?, ?, ?, ?, ?, ?, ?, ?, SYSDATETIME());",
                 row.dimensionId(),
                 row.ssoEnabled(), row.ssoProviderType(), row.ssoClientId(), row.ssoClientSecret(),
                 blankToNull(row.ssoBaseUrl()), blankToNull(row.ssoAuthorizeUrl()),
@@ -553,6 +678,13 @@ public class DimensionIntegrationService {
                 blankToNull(row.ssoTokenMethod()), blankToNull(row.ssoProfileMethod()),
                 blankToNull(row.ssoAccessTokenField()),
                 blankToNull(row.ssoRedirectPath()),
+                row.altSsoProviderType(), row.altSsoClientId(), row.altSsoClientSecret(),
+                blankToNull(row.altSsoBaseUrl()), blankToNull(row.altSsoAuthorizeUrl()),
+                blankToNull(row.altSsoTokenUrl()), blankToNull(row.altSsoProfileUrl()),
+                blankToNull(row.altSsoUserinfoField()), blankToNull(row.altSsoCallbackParam()),
+                blankToNull(row.altSsoTokenMethod()), blankToNull(row.altSsoProfileMethod()),
+                blankToNull(row.altSsoAccessTokenField()),
+                blankToNull(row.altSsoRedirectPath()),
                 row.pushEnabled(), row.pushChannel(), blankToNull(row.pushTarget()),
                 blankToNull(row.pushExtraJson()),
                 row.dimensionId(),
@@ -563,11 +695,19 @@ public class DimensionIntegrationService {
                 blankToNull(row.ssoTokenMethod()), blankToNull(row.ssoProfileMethod()),
                 blankToNull(row.ssoAccessTokenField()),
                 blankToNull(row.ssoRedirectPath()),
+                row.altSsoProviderType(), row.altSsoClientId(), row.altSsoClientSecret(),
+                blankToNull(row.altSsoBaseUrl()), blankToNull(row.altSsoAuthorizeUrl()),
+                blankToNull(row.altSsoTokenUrl()), blankToNull(row.altSsoProfileUrl()),
+                blankToNull(row.altSsoUserinfoField()), blankToNull(row.altSsoCallbackParam()),
+                blankToNull(row.altSsoTokenMethod()), blankToNull(row.altSsoProfileMethod()),
+                blankToNull(row.altSsoAccessTokenField()),
+                blankToNull(row.altSsoRedirectPath()),
                 row.pushEnabled(), row.pushChannel(), blankToNull(row.pushTarget()),
                 blankToNull(row.pushExtraJson()));
         invalidate();
-        log.info("维度集成配置已保存 dimension={} provider={} channel={} target={}",
-                row.dimensionId(), row.ssoProviderType(), row.pushChannel(), row.pushTarget());
+        log.info("维度集成配置已保存 dimension={} provider={} altProvider={} channel={} target={}",
+                row.dimensionId(), row.ssoProviderType(), row.altSsoProviderType(),
+                row.pushChannel(), row.pushTarget());
     }
 
     /** 空串统一存 NULL：空串和 NULL 在「有没有配」的判断上会打架，只留一种表示 */
@@ -598,6 +738,23 @@ public class DimensionIntegrationService {
             /** 兑换响应里取票据的字段名；null 取协议默认 */
             String ssoAccessTokenField,
             String ssoRedirectPath,
+            /**
+             * 备用登录（sql/78）：集团泛微那一套。整组可空，空 = 该维度不提供备用登录。
+             * 与主套的差异只在「用哪套密钥/地址兑换票据」，认人逻辑两套完全共用。
+             */
+            String altSsoProviderType,
+            String altSsoClientId,
+            String altSsoClientSecret,
+            String altSsoBaseUrl,
+            String altSsoAuthorizeUrl,
+            String altSsoTokenUrl,
+            String altSsoProfileUrl,
+            String altSsoUserinfoField,
+            String altSsoCallbackParam,
+            String altSsoTokenMethod,
+            String altSsoProfileMethod,
+            String altSsoAccessTokenField,
+            String altSsoRedirectPath,
             boolean pushEnabled,
             String pushChannel,
             /**

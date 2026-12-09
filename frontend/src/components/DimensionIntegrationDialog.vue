@@ -275,6 +275,185 @@
           </el-form>
         </el-collapse-item>
 
+        <!--
+          备用登录（sql/78，2026-12-09）：集团泛微。每个维度原本只有一套登录配置，
+          从集团泛微门户进来的人拿着集团泛微签发的票，却只能用本维度自己的密钥去换 —— 必失败。
+          备用套存集团泛微的 client_id / secret，入口链接带 s=alt 时走这一套。
+          整组可空 = 该维度不提供备用登录（大多数维度不需要；三张泛微维度主套本身就是集团泛微）。
+        -->
+        <el-collapse-item name="altSso">
+          <template #title>
+            <span class="collapse-title">备用登录（集团泛微）</span>
+            <el-tag v-if="optionsLoaded && !altOn" size="small" type="info" class="collapse-tag">
+              未启用
+            </el-tag>
+          </template>
+          <el-form ref="altFormRef" :model="form" :rules="altRules" label-position="top" :disabled="readonly">
+            <el-alert
+              type="info"
+              :closable="false"
+              show-icon
+              title="备用登录从集团泛微门户进人时才用到"
+              description="协议类型不选 = 不启用备用登录，原有单点登录不受影响。启用后入口链接需带 s=alt（门户菜单地址我方提供）。"
+              class="body-alert"
+            />
+            <div class="field-group">
+              <div class="group-title">协议与凭证</div>
+              <el-form-item label="协议类型" prop="altSsoProviderType" class="span-2">
+                <el-select
+                  v-model="form.altSsoProviderType"
+                  class="full-width"
+                  placeholder="不启用备用登录"
+                  clearable
+                >
+                  <el-option
+                    v-for="type in options.providerTypes"
+                    :key="type"
+                    :label="providerLabel(type)"
+                    :value="type"
+                  />
+                </el-select>
+              </el-form-item>
+
+              <el-form-item label="client_id" prop="altSsoClientId">
+                <el-input v-model="form.altSsoClientId" placeholder="集团泛微分配的客户端 ID" />
+              </el-form-item>
+              <!-- 密钥同样不走 form（三态管理），不挂 prop —— 原因见主套 client_secret 处的注释 -->
+              <el-form-item label="client_secret">
+                <el-input
+                  :model-value="altSecretDisplay"
+                  :type="altSecretPlain ? 'text' : 'password'"
+                  :placeholder="altSecretPlaceholder"
+                  @update:model-value="onAltSecretInput"
+                >
+                  <template #suffix>
+                    <el-icon
+                      v-if="altSecretConfigured && !readonly"
+                      class="secret-eye"
+                      :title="altSecretPlain ? '隐藏' : '查看明文（会记入日志）'"
+                      @click="toggleAltSecret"
+                    >
+                      <Loading v-if="revealingAlt" class="is-loading" />
+                      <Hide v-else-if="altSecretPlain" />
+                      <View v-else />
+                    </el-icon>
+                  </template>
+                </el-input>
+                <div class="form-hint">
+                  <template v-if="readonly">
+                    {{ altSecretConfigured ? '已配置（内容仅超级管理员可查看）' : '未配置：本维度不提供备用登录' }}
+                  </template>
+                  <template v-else>
+                    集团泛微登录用的密钥。
+                  </template>
+                </div>
+              </el-form-item>
+            </div>
+
+            <div class="field-group">
+              <div class="group-title">接口地址</div>
+              <el-form-item
+                v-for="field in altShape.fields"
+                :key="field.key"
+                :label="field.label"
+                :prop="altUrlPropOf(field.key)"
+                class="span-2"
+                :rules="field.required && altOn
+                  ? [{ required: true, message: `请填写${field.label}`, trigger: 'blur' }]
+                  : []"
+              >
+                <el-input
+                  :model-value="altUrlOf(field.key)"
+                  :placeholder="urlExampleOf(field.key)"
+                  @update:model-value="setAltUrl(field.key, $event)"
+                />
+                <div v-if="field.hint" class="form-hint">{{ field.hint }}</div>
+              </el-form-item>
+            </div>
+
+            <div class="field-group">
+              <div class="group-title">接口参数</div>
+
+              <el-form-item label="用户标识字段" prop="altSsoUserinfoField">
+                <el-input
+                  v-if="altFixedIdentityField"
+                  :model-value="altFixedIdentityField"
+                  readonly
+                />
+                <el-input v-else v-model="form.altSsoUserinfoField" placeholder="对方返回身份值的字段名" />
+                <div v-if="altFixedIdentityField" class="form-hint">
+                  本协议固定返回工号（{{ altFixedIdentityField }}），不可修改
+                </div>
+              </el-form-item>
+
+              <el-form-item label="回调票据参数名" prop="altSsoCallbackParam">
+                <el-input v-model="form.altSsoCallbackParam" placeholder="如 ticket / code" />
+              </el-form-item>
+
+              <el-form-item
+                v-if="altShape.accessTokenStep"
+                label="access_token 字段名"
+                prop="altSsoAccessTokenField"
+              >
+                <el-input v-model="form.altSsoAccessTokenField" placeholder="如 access_token" />
+              </el-form-item>
+
+              <el-form-item label="兑换请求方式" prop="altSsoTokenMethod">
+                <el-select v-model="form.altSsoTokenMethod" class="full-width" placeholder="请选择">
+                  <el-option label="GET" value="GET" />
+                  <el-option label="POST（表单提交）" value="POST" />
+                </el-select>
+              </el-form-item>
+
+              <el-form-item
+                v-if="altShape.accessTokenStep"
+                label="用户信息请求方式"
+                prop="altSsoProfileMethod"
+              >
+                <el-select v-model="form.altSsoProfileMethod" class="full-width" placeholder="请选择">
+                  <el-option label="GET" value="GET" />
+                  <el-option label="POST（表单提交）" value="POST" />
+                </el-select>
+              </el-form-item>
+            </div>
+
+            <div class="field-group">
+              <div class="group-title">身份匹配与回调</div>
+
+              <el-form-item
+                v-if="altShape.derivableFromBase"
+                label="认证中心根地址"
+                prop="altSsoBaseUrl"
+                class="span-2"
+              >
+                <el-input v-model="form.altSsoBaseUrl" placeholder="如 http://oa.example.com:8080" />
+                <div class="form-hint">
+                  集团泛微认证中心的站点根，用于拼注销地址。
+                  <el-button v-if="altCanRederive && !readonly" link type="primary" @click="rederiveAltUrls">
+                    按根地址填上面的地址
+                  </el-button>
+                </div>
+              </el-form-item>
+
+              <!-- 备用回调同样只读：集团泛微那边白名单逐字符比对，见主套回调地址处注释 -->
+              <el-form-item label="备用回调地址" class="span-2">
+                <div class="callback-url">
+                  <code v-if="altCallbackUrl">{{ altCallbackUrl }}</code>
+                  <span v-else class="callback-url-empty">
+                    {{ !altOn ? '未启用备用登录' : '站点根（assess.fill-base-url）未配置，拼不出完整地址' }}
+                  </span>
+                  <el-button v-if="altCallbackUrl" link type="primary" @click="copyAltCallbackUrl">
+                    复制
+                  </el-button>
+                </div>
+                <div class="form-hint">
+                  启用备用登录后，这个地址要交给集团泛微实施登记进白名单，与主套回调地址互不相干。
+                </div>
+              </el-form-item>
+            </div>
+          </el-form>
+        </el-collapse-item>
+
         <el-collapse-item name="push">
           <template #title>
             <span class="collapse-title">消息推送</span>
@@ -527,6 +706,18 @@ const form = reactive({
   ssoProfileMethod: '',
   ssoAccessTokenField: '',
   ssoRedirectPath: '',
+  // 备用登录（集团泛微）：整组可空，不选协议类型 = 不启用
+  altSsoProviderType: '',
+  altSsoClientId: '',
+  altSsoBaseUrl: '',
+  altSsoAuthorizeUrl: '',
+  altSsoTokenUrl: '',
+  altSsoProfileUrl: '',
+  altSsoUserinfoField: '',
+  altSsoCallbackParam: '',
+  altSsoTokenMethod: '',
+  altSsoProfileMethod: '',
+  altSsoAccessTokenField: '',
   pushEnabled: true,
   pushChannel: '',
   pushTarget: '',
@@ -540,6 +731,7 @@ const form = reactive({
 const openedSections = ref<string[]>(['sso'])
 
 const ssoFormRef = ref<FormInstance>()
+const altFormRef = ref<FormInstance>()
 
 /**
  * 单点登录表单的校验规则。
@@ -575,6 +767,31 @@ const ssoRules = computed<FormRules>(() => {
   // 根地址只有「有固定路径」的协议才需要（拼注销地址）；票据模式没有认证中心这个概念
   if (ssoOn.value && shape.value.derivableFromBase) {
     rules.ssoBaseUrl = [{ required: true, message: '请填写认证中心根地址', trigger: 'blur' }]
+  }
+  return rules
+})
+
+/**
+ * 备用登录的校验规则：与主套同一套逻辑，套别判定换成「这次保存后备用是否生效」。
+ *
+ * <p>与主套不同的地方：协议类型允许空 —— 空就是「不启用备用登录」，整组保存为 NULL。
+ * 一旦选了协议，后面的必填口径与主套完全一致（后端 validateAltByProviderShape 同源）。</p>
+ */
+const altRules = computed<FormRules>(() => {
+  const required = (message: string, trigger: 'blur' | 'change' = 'blur') =>
+    altOn.value ? [{ required: true, message, trigger }] : []
+  const rules: FormRules = {
+    altSsoClientId: required('请填写 client_id'),
+    altSsoUserinfoField: altFixedIdentityField.value ? [] : required('请填写用户标识字段'),
+    altSsoCallbackParam: required('请填写回调票据参数名'),
+    altSsoTokenMethod: required('请选择兑换请求方式', 'change'),
+  }
+  if (altOn.value && altShape.value.accessTokenStep) {
+    rules.altSsoProfileMethod = [{ required: true, message: '请选择用户信息请求方式', trigger: 'change' }]
+    rules.altSsoAccessTokenField = [{ required: true, message: '请填写 access_token 字段名', trigger: 'blur' }]
+  }
+  if (altOn.value && altShape.value.derivableFromBase) {
+    rules.altSsoBaseUrl = [{ required: true, message: '请填写认证中心根地址', trigger: 'blur' }]
   }
   return rules
 })
@@ -702,6 +919,146 @@ const rederiveUrls = () => {
   }
   ElMessage.success(`已按根地址填好 ${shape.value.fields.length} 个地址，保存后生效`)
 }
+
+// ==================== 备用登录（集团泛微） ====================
+
+/**
+ * 备用协议的形态。与主套 voShape 分开存：两套是两条独立的配置，
+ * 主套切协议时备用那组的框不该跟着变。
+ *
+ * <p>形态取「库里的备用协议」（altVoShape）或「页面上选中的备用协议」：
+ * 切换由 altVoShape 一个变量承接 —— 弹窗打开时按库里的值装一次，
+ * 用户在备用组里换协议时由下面的 watch 重装，与主套同一机制。</p>
+ */
+const altVoShape = ref<SsoShape | null>(null)
+
+const altShape = computed<SsoShape>(() => altVoShape.value ?? {
+  fields: [
+    { key: 'authorizeUrl', label: '发起认证地址', required: true, hint: null },
+    { key: 'tokenUrl', label: '票据兑换地址', required: true, hint: null },
+  ],
+  accessTokenStep: true,
+  derivableFromBase: true,
+})
+
+/** 备用协议的固定路径（供「按根地址填」按钮用），与主套 providerPaths 同机制 */
+const altProviderPaths = ref({
+  authorizePath: '',
+  tokenPath: '',
+  profilePath: '',
+})
+
+const altFixedIdentityField = computed(
+  () => options.value.providerOptions?.[form.altSsoProviderType]?.fixedIdentityField ?? null
+)
+
+const ALT_URL_KEY_MAP = {
+  authorizeUrl: 'altSsoAuthorizeUrl',
+  tokenUrl: 'altSsoTokenUrl',
+  profileUrl: 'altSsoProfileUrl',
+} as const
+
+const altUrlOf = (key: string): string => {
+  const formKey = ALT_URL_KEY_MAP[key as keyof typeof ALT_URL_KEY_MAP]
+  return formKey ? (form[formKey] as string) : ''
+}
+
+const setAltUrl = (key: string, value: string) => {
+  const formKey = ALT_URL_KEY_MAP[key as keyof typeof ALT_URL_KEY_MAP]
+  if (formKey) form[formKey] = value
+}
+
+const altUrlPropOf = (key: string): string | undefined =>
+  ALT_URL_KEY_MAP[key as keyof typeof ALT_URL_KEY_MAP]
+
+const ALT_PATH_OF: Record<string, () => string> = {
+  authorizeUrl: () => altProviderPaths.value.authorizePath,
+  tokenUrl: () => altProviderPaths.value.tokenPath,
+  profileUrl: () => altProviderPaths.value.profilePath,
+}
+
+/** 备用回调地址：后端按 alt_sso_redirect_path 拼的完整地址，交给集团泛微登记 */
+const altCallbackUrl = ref<string | null>(null)
+
+const copyAltCallbackUrl = async () => {
+  if (!altCallbackUrl.value) return
+  try {
+    await navigator.clipboard.writeText(altCallbackUrl.value)
+    ElMessage.success('已复制备用回调地址')
+  } catch {
+    ElMessage.warning('浏览器不允许自动复制，请手动选中地址复制')
+  }
+}
+
+const altCanRederive = computed(() => {
+  if (!form.altSsoBaseUrl.trim() || !altShape.value.derivableFromBase) return false
+  return altShape.value.fields.every((f) => !!ALT_PATH_OF[f.key]?.())
+})
+
+const rederiveAltUrls = () => {
+  const base = form.altSsoBaseUrl.trim().replace(/\/+$/, '')
+  for (const field of altShape.value.fields) {
+    const path = ALT_PATH_OF[field.key]?.()
+    if (path) setAltUrl(field.key, base + path)
+  }
+  ElMessage.success(`已按根地址填好 ${altShape.value.fields.length} 个地址，保存后生效`)
+}
+
+// 备用密钥的输入状态：与主套同一套三态机制（见上面那组注释）
+const altSecretInput = ref('')
+const altSecretPlain = ref(false)
+const altSecretDirty = ref(false)
+const altSecretFetched = ref(false)
+const altSecretConfigured = ref(false)
+const revealingAlt = ref(false)
+
+/** 备用协议是否已配置（库里有没有密钥）—— 不含「这次正要填的」 */
+const altReady = computed(() => altSecretConfigured.value)
+
+/** 这次保存后备用登录会不会生效：库里有密钥、或这次填了、或这次没清 */
+const altOn = computed(() => {
+  // 协议类型是备用的启用开关（整组可空）
+  if (!form.altSsoProviderType) return false
+  const typed = altSecretInput.value.trim()
+  if (typed) return true
+  if (altSecretDirty.value) return false
+  return altReady.value
+})
+
+const altSecretDisplay = computed(() => {
+  if (!altSecretPlain.value) return altSecretConfigured.value ? SECRET_DOTS : ''
+  return altSecretInput.value
+})
+
+const onAltSecretInput = (value: string) => {
+  altSecretDirty.value = true
+  altSecretPlain.value = true
+  altSecretInput.value = stripMask(value)
+}
+
+const toggleAltSecret = async () => {
+  if (altSecretPlain.value) {
+    altSecretPlain.value = false
+    return
+  }
+  if (!altSecretFetched.value) {
+    revealingAlt.value = true
+    try {
+      altSecretInput.value = await revealDimensionSecret(props.dimensionId, 'alt_sso_client_secret')
+      altSecretFetched.value = true
+    } catch (error) {
+      console.error('查看备用密钥失败:', error)
+      return
+    } finally {
+      revealingAlt.value = false
+    }
+  }
+  altSecretPlain.value = true
+}
+
+const altSecretPlaceholder = computed(() =>
+  altSecretConfigured.value ? '已保存（点右侧眼睛显示，直接输入则覆盖）' : '填写集团泛微的 client_secret'
+)
 
 /**
  * 密钥输入与库里的密钥分开管。
@@ -873,6 +1230,10 @@ const handleOpen = async () => {
   ssoSecretPlain.value = false
   ssoSecretDirty.value = false
   ssoSecretFetched.value = false
+  altSecretInput.value = ''
+  altSecretPlain.value = false
+  altSecretDirty.value = false
+  altSecretFetched.value = false
   try {
     const [vo, opts] = await Promise.all([
       getDimensionIntegration(props.dimensionId),
@@ -896,10 +1257,14 @@ const handleOpen = async () => {
       }
       voShape.value = vo.ssoShape ?? null
     }
+    // 备用协议形态按库里存的备用协议装（未配置 = null，模板用兜底形态）
+    applyAltProviderOption(opts.providerOptions?.[vo.altSsoProviderType || ''] ?? null)
     // 完整回调地址随维度走，与协议无关
     callbackUrl.value = vo.callbackUrl ?? null
+    altCallbackUrl.value = vo.altCallbackUrl ?? null
     // 已配置 → 眼睛闭着显示掩码：空框会让人以为「没有密钥」，从而误填一个覆盖掉正确的
     ssoSecretConfigured.value = !!vo.ssoClientSecret
+    altSecretConfigured.value = !!vo.altSsoClientSecret
     pushShape.value = vo.pushShape ?? null
     // 库里没配的项就是空字符串 —— 不用协议默认值填进来，让「这一栏确实没配」看得见
     Object.assign(form, {
@@ -915,6 +1280,18 @@ const handleOpen = async () => {
       ssoProfileMethod: vo.ssoProfileMethod || '',
       ssoAccessTokenField: vo.ssoAccessTokenField || '',
       ssoRedirectPath: vo.ssoRedirectPath || '',
+      // 备用：未配置时 VO 的 altSsoProviderType 为 null，落成空串即「不启用」
+      altSsoProviderType: vo.altSsoProviderType || '',
+      altSsoClientId: vo.altSsoClientId || '',
+      altSsoBaseUrl: vo.altSsoBaseUrl || '',
+      altSsoAuthorizeUrl: vo.altSsoAuthorizeUrl || '',
+      altSsoTokenUrl: vo.altSsoTokenUrl || '',
+      altSsoProfileUrl: vo.altSsoProfileUrl || '',
+      altSsoUserinfoField: vo.altSsoUserinfoField || '',
+      altSsoCallbackParam: vo.altSsoCallbackParam || '',
+      altSsoTokenMethod: vo.altSsoTokenMethod || '',
+      altSsoProfileMethod: vo.altSsoProfileMethod || '',
+      altSsoAccessTokenField: vo.altSsoAccessTokenField || '',
       pushEnabled: vo.pushEnabled ?? true,
       // 渠道留空时取第一个已实现的：空下拉在页面上等于「没配」，而后端还有默认目标兜底，
       // 两边说法不一致。取一个真实的渠道名，保存时服务端还会再校验一次。
@@ -924,6 +1301,7 @@ const handleOpen = async () => {
     })
     // 回填完再清一次校验红框：否则上次留下的错误标记会挂在新数据上
     ssoFormRef.value?.clearValidate()
+    altFormRef.value?.clearValidate()
   } catch (error) {
     console.error('加载集成配置失败:', error)
   } finally {
@@ -976,6 +1354,27 @@ watch(() => form.ssoProviderType, (type, oldType) => {
   reloadProviderShape(type)
 })
 
+/** 把一个备用协议的描述装进本地；null（未配置/清空）时清空固定路径，形态用兜底 */
+const applyAltProviderOption = (option: ProviderOptionVO | null | undefined) => {
+  if (!option) {
+    altProviderPaths.value = { authorizePath: '', tokenPath: '', profilePath: '' }
+    altVoShape.value = null
+    return
+  }
+  altProviderPaths.value = {
+    authorizePath: option.defaultAuthorizePath || '',
+    tokenPath: option.defaultTokenPath || '',
+    profilePath: option.defaultProfilePath || '',
+  }
+  altVoShape.value = option.shape
+}
+
+watch(() => form.altSsoProviderType, (type, oldType) => {
+  if (type === oldType) return
+  // 清空 = 关备用：形态退回兜底，表单里已填的地址原样留着（保存时整组存 NULL）
+  applyAltProviderOption(type ? options.value.providerOptions?.[type] : null)
+})
+
 /**
  * 三种语义收敛成要发给后端的一个值。
  *
@@ -995,6 +1394,9 @@ const pendingClears = () => {
   const fields: { label: string; value: boolean }[] = []
   if (ssoSecretConfigured.value && ssoSecretDirty.value && ssoSecretInput.value.trim() === '') {
     fields.push({ label: '单点登录 client_secret', value: true })
+  }
+  if (altSecretConfigured.value && altSecretDirty.value && altSecretInput.value.trim() === '') {
+    fields.push({ label: '备用登录 client_secret', value: true })
   }
   return fields
 }
@@ -1063,6 +1465,13 @@ const validateForm = async (): Promise<string | null> => {
       return '单点登录还有必填项没填完，请看标红的输入框'
     }
   }
+  if (altFormRef.value) {
+    try {
+      await altFormRef.value.validate()
+    } catch {
+      return '备用登录还有必填项没填完，请看标红的输入框'
+    }
+  }
   return null
 }
 
@@ -1102,6 +1511,19 @@ const handleSave = async () => {
       ssoAccessTokenField: form.ssoAccessTokenField.trim() || undefined,
       // 不传 ssoRedirectPath：回调路径在页面上是只读的，后端也忽略这个字段的入参，
       // 库里原有的值由后端原样写回（见 DimensionIntegrationController.save）。
+      // 备用组同此口径：altSsoRedirectPath / altSsoProfileUrl 不由页面提交，
+      // 协议清空时其余 alt 字段照原样提交（后端只认「协议类型为空=整组停用」）
+      altSsoProviderType: form.altSsoProviderType || undefined,
+      altSsoClientId: form.altSsoClientId.trim() || undefined,
+      altSsoClientSecret: resolveOutgoingSecret(altSecretInput.value, altSecretDirty.value),
+      altSsoBaseUrl: form.altSsoBaseUrl.trim() || undefined,
+      altSsoAuthorizeUrl: form.altSsoAuthorizeUrl.trim() || undefined,
+      altSsoTokenUrl: form.altSsoTokenUrl.trim() || undefined,
+      altSsoUserinfoField: form.altSsoUserinfoField.trim() || undefined,
+      altSsoCallbackParam: form.altSsoCallbackParam.trim() || undefined,
+      altSsoTokenMethod: form.altSsoTokenMethod || undefined,
+      altSsoProfileMethod: form.altSsoProfileMethod || undefined,
+      altSsoAccessTokenField: form.altSsoAccessTokenField.trim() || undefined,
       pushEnabled: form.pushEnabled,
       pushChannel: form.pushChannel,
       pushTarget: form.pushTarget.trim() || undefined,

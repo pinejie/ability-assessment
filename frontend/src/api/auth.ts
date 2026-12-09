@@ -6,11 +6,17 @@ import type { CurrentUser, SsoCallbackPayload, SsoLoginResult } from '@/types/au
  *
  * 泛微用 ticket，标准 OAuth2 用 code。接口取不到时返回空对象，调用方按
  * 「依次试 ticket / code」兜底 —— 不能因为这一项挂了就让人登不进来。
+ *
+ * @param variant 登录套别：备用登录（s=alt，如集团泛微）传 'alt'，主套不传
  */
-export const fetchSsoCallbackParam = (dimensionId?: number): Promise<{ param?: string }> => {
-  return request.get('/auth/sso/callback-param', {
-    params: dimensionId == null ? {} : { p: dimensionId },
-  })
+export const fetchSsoCallbackParam = (
+  dimensionId?: number,
+  variant?: string,
+): Promise<{ param?: string }> => {
+  const params: Record<string, string> = {}
+  if (dimensionId != null) params.p = String(dimensionId)
+  if (variant) params.s = variant
+  return request.get('/auth/sso/callback-param', { params })
 }
 
 /**

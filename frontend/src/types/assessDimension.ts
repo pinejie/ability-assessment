@@ -187,6 +187,26 @@ export interface DimensionIntegrationVO {
   ssoShape?: SsoShape
   /** 该维度实际会用的完整回调地址，直接复制给对方的白名单；站点根没配时为 null */
   callbackUrl?: string | null
+  // ==================== 备用登录（sql/78，如集团泛微） ====================
+  /** 整组为空 = 该维度不提供备用登录 */
+  altSsoProviderType?: string | null
+  altSsoClientId?: string | null
+  /** 配了就返回 SECRET_MASK，没配是 null */
+  altSsoClientSecret?: string | null
+  altSsoBaseUrl?: string | null
+  altSsoAuthorizeUrl?: string | null
+  altSsoTokenUrl?: string | null
+  altSsoProfileUrl?: string | null
+  altSsoUserinfoField?: string | null
+  altSsoCallbackParam?: string | null
+  altSsoTokenMethod?: string | null
+  altSsoProfileMethod?: string | null
+  altSsoAccessTokenField?: string | null
+  altSsoRedirectPath?: string | null
+  /** 备用协议的形态；备用未配置时为 null */
+  altSsoShape?: SsoShape | null
+  /** 备用回调地址：要在集团泛微那边登记进白名单的精确地址；未配置时为 null */
+  altCallbackUrl?: string | null
   pushEnabled: boolean
   pushChannel?: string
   /** 推送目标名（部署里配好的，如 oa-8080）；空＝用该渠道默认目标 */
@@ -217,6 +237,20 @@ export interface DimensionIntegrationSaveDTO {
   ssoProfileMethod?: string
   ssoAccessTokenField?: string
   ssoRedirectPath?: string
+  // 备用登录：全部可空 —— 整组为空 = 不启用备用登录。密钥三语义同主套（SECRET_MASK）
+  altSsoProviderType?: string
+  altSsoClientId?: string
+  altSsoClientSecret?: string | null
+  altSsoBaseUrl?: string
+  altSsoAuthorizeUrl?: string
+  altSsoTokenUrl?: string
+  altSsoProfileUrl?: string
+  altSsoUserinfoField?: string
+  altSsoCallbackParam?: string
+  altSsoTokenMethod?: string
+  altSsoProfileMethod?: string
+  altSsoAccessTokenField?: string
+  altSsoRedirectPath?: string
   pushEnabled?: boolean
   pushChannel: string
   pushTarget?: string

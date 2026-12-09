@@ -116,6 +116,67 @@ public class DimensionIntegrationSaveDTO {
     @Deprecated
     private String ssoRedirectPath;
 
+    // ===== 备用登录（sql/78，集团泛微）=====
+    //
+    // 整组可空：providerType 为空 = 该维度不提供备用登录，其余列不校验也不要求。
+    // 填了 providerType 就按主套同一套规则校验（协议类型已注册、密钥三态、按协议查必填），
+    // 复用同一套机器而不是再发明一份 —— 两套配置的语义本来就一样，差异只在存哪几列。
+
+    /** 备用登录协议类型。空 = 不启用备用登录（整组忽略） */
+    private String altSsoProviderType;
+
+    /** 备用登录 client_id。启用备用登录时必填（服务层校验） */
+    private String altSsoClientId;
+
+    /** 备用登录密钥，三态语义与 {@link #ssoClientSecret} 完全一致 */
+    private String altSsoClientSecret;
+
+    /** 备用认证中心根地址（本协议有固定路径时必填，服务层按协议查） */
+    private String altSsoBaseUrl;
+
+    /** 备用发起认证地址（完整 URL）。启用备用登录时必填 */
+    @NotBlank(message = "备用发起认证地址不能为空", groups = AltSsoRequired.class)
+    private String altSsoAuthorizeUrl;
+
+    /** 备用票据兑换地址（完整 URL）。启用备用登录时必填 */
+    @NotBlank(message = "备用票据兑换地址不能为空", groups = AltSsoRequired.class)
+    private String altSsoTokenUrl;
+
+    /** 备用用户信息地址。协议固定它的（如泛微）时服务端忽略此入参 */
+    @Deprecated
+    private String altSsoProfileUrl;
+
+    /** 备用响应里取身份值的字段名。协议固定身份字段的（如泛微）服务端忽略此入参 */
+    private String altSsoUserinfoField;
+
+    /** 备用回调票据参数名。启用备用登录时必填 */
+    @NotBlank(message = "备用回调票据参数名不能为空", groups = AltSsoRequired.class)
+    private String altSsoCallbackParam;
+
+    /** 备用兑换请求方式 GET/POST。启用备用登录时必填 */
+    @NotBlank(message = "备用兑换请求方式不能为空", groups = AltSsoRequired.class)
+    @Pattern(regexp = "(?i)GET|POST", message = "备用兑换请求方式只能是 GET 或 POST")
+    private String altSsoTokenMethod;
+
+    /** 备用用户信息请求方式。协议有取身份这一步时必填（服务层按协议查） */
+    @Pattern(regexp = "(?i)GET|POST", message = "备用用户信息请求方式只能是 GET 或 POST")
+    private String altSsoProfileMethod;
+
+    /** 备用兑换响应里取票据的字段名。协议有取身份这一步时必填（服务层按协议查） */
+    private String altSsoAccessTokenField;
+
+    /** 备用回调相对路径（页面不可改，服务端忽略入参、写回库里原值，与主套同规则） */
+    @Deprecated
+    private String altSsoRedirectPath;
+
+    /**
+     * 备用登录的校验分组：Bean Validation 的注解按主套无条件生效，但备用登录是
+     * 「可选启用」的 —— 整组为空必须能存（= 不提供备用登录）。分组注解在控制器里
+     * 仅当「这次启用了备用登录」时才手动校验，避免空表单被注解误伤。
+     */
+    public interface AltSsoRequired {
+    }
+
     // ===== 推送 =====
     //
     // 2026-11-27 只留三项：渠道、目标名、高级 JSON。

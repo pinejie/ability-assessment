@@ -77,7 +77,13 @@ export const redirectToSsoLogin = (from?: string, force = false): boolean => {
   // 后端凭它往 authorize 上透传，少了对方就认不出人（后端 AuthController#login 收这个参数）
   const token = entryToken(from)
   const t = token ? `&token=${encodeURIComponent(token)}` : ''
-  window.location.assign(`${import.meta.env.VITE_API_BASE_URL}/auth/sso/login?from=${target}${p}${t}`)
+  // 入口链接带 s=alt 时一并透传：备用登录（集团泛微）与主套（本维度自己的
+  // 认证中心）走不同的 client_id / 密钥，缺了 s 后端只会用主套去换备用票，必失败
+  const s = ssoVariant()
+  const sv = s ? `&s=${s}` : ''
+  window.location.assign(
+    `${import.meta.env.VITE_API_BASE_URL}/auth/sso/login?from=${target}${p}${t}${sv}`,
+  )
   return true
 }
 
@@ -153,6 +159,29 @@ export const ssoDimensionId = (): number | undefined => {
   }
   const stored = sessionStorage.getItem(SSO_DIMENSION_SESSION_KEY)
   return stored && /^\d+$/.test(stored) ? Number(stored) : undefined
+}
+
+/**
+ * 本次登录该用哪套 SSO 配置（登录套别）。
+ *
+ * 只有入口链接显式带 `s=alt` 才返回 "alt"（备用登录，如集团泛微）；
+ * 其它任何值（没有 s、写错值）都返回 undefined = 主套，与后端
+ * SsoVariant.isAlt 的口径一致 —— 备用只有一个合法值，不猜。
+ *
+ * 与维度号同源同优先级：地址上的最权威；本会话内之前发起过备用登录
+ * （重登/换页）时沿用 sessionStorage 里记的。备用登录是入口属性，
+ * 不写 localStorage —— 换了入口就跟着换，不跨会话污染。
+ */
+const SSO_VARIANT_SESSION_KEY = 'ability-sso-variant'
+
+export const ssoVariant = (): string | undefined => {
+  const fromQuery = new URLSearchParams(window.location.search).get('s')
+  if (fromQuery && fromQuery.toLowerCase() === 'alt') {
+    sessionStorage.setItem(SSO_VARIANT_SESSION_KEY, 'alt')
+    return 'alt'
+  }
+  const stored = sessionStorage.getItem(SSO_VARIANT_SESSION_KEY)
+  return stored === 'alt' ? 'alt' : undefined
 }
 
 /** 当前是否停在 SSO 回调页（含 /sso/callback/3 这类带维度号的路径） */

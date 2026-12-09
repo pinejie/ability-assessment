@@ -26,4 +26,13 @@ public class SsoCallbackDTO {
      * 由人员表反查。所以前端传错顶多是配置找错、兑换失败，不会造成越权。</p>
      */
     private Long dimensionId;
+
+    /**
+     * 登录套别（sql/78）：主套 / 备用（集团泛微）。
+     *
+     * <p>可以为空（= 主套，所有旧请求都是这个形态）。备用套的入口链接带 s=alt，
+     * 回调页把它原样传回来。只用来<b>找配置行</b>：发起时服务端已把套别记进 state，
+     * 这里的值只在 state 缺省（直链 authorize）时兜底 —— 两边都认不出时按主套处理。</p>
+     */
+    private String s;
 }

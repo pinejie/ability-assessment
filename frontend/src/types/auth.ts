@@ -27,4 +27,9 @@ export interface SsoCallbackPayload {
    * 不传时后端用默认维度（兼容泛微门户里已经挂出去的旧链接）。
    */
   dimensionId?: number
+  /**
+   * 登录套别：'alt' = 备用登录（如集团泛微签发的票），不传 = 主套。
+   * state 里记的套别优先，这里只在直链 authorize（无 state）时兜底。
+   */
+  s?: string
 }

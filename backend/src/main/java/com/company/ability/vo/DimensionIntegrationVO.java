@@ -43,6 +43,32 @@ public class DimensionIntegrationVO {
     private String ssoAccessTokenField;
     private String ssoRedirectPath;
 
+    // ===== 备用登录（sql/78，集团泛微）=====
+    // 整组可空：altSsoProviderType 为 null = 该维度没配备用登录，页面据此显示「未配置」。
+    // 密钥规则与主套一致：配了返回 SECRET_MASK，没配为 null，绝不回显真实值。
+    private String altSsoProviderType;
+    private String altSsoClientId;
+    private String altSsoClientSecret;
+    private String altSsoBaseUrl;
+    private String altSsoAuthorizeUrl;
+    private String altSsoTokenUrl;
+    private String altSsoProfileUrl;
+    private String altSsoUserinfoField;
+    private String altSsoCallbackParam;
+    private String altSsoTokenMethod;
+    private String altSsoProfileMethod;
+    private String altSsoAccessTokenField;
+    private String altSsoRedirectPath;
+
+    /** 备用协议在配置页上的形态；备用没配置时为 null，页面据此隐藏备用表单 */
+    private com.company.ability.security.provider.SsoShape altSsoShape;
+
+    /**
+     * 备用登录实际会用的完整回调地址。备用注册在集团泛微一侧，回调地址与主套独立，
+     * 要把这里的值交给集团泛微登记白名单。备用没配置时为 null。
+     */
+    private String altCallbackUrl;
+
     // ===== 协议固定路径（只读，仅供「用根地址重新填」这个按钮代填） =====
     //
     // 2026-11-25 删掉了原来那一组「协议默认值」字段（defaultCallbackParam /

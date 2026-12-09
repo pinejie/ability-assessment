@@ -10,7 +10,7 @@ import org.springframework.scheduling.annotation.EnableScheduling;
  */
 @SpringBootApplication
 @EnableScheduling
-@MapperScan("com.company.ability.mapper")
+@MapperScan({"com.company.ability.mapper", "com.company.ability.idp.mapper"})
 public class AbilityAssessmentApplication {
 
     public static void main(String[] args) {

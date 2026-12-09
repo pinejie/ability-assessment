@@ -40,7 +40,18 @@ public class MyBatisPlusConfig {
             "uf_pa_sheet_item",
             "uf_pa_rating",
             // 能力结构导入会话（sql/55）
-            "uf_pa_import_session"
+            "uf_pa_import_session",
+            // 人才发展 IDP（sql/79）
+            "uf_idp_plan",
+            "uf_idp_goal",
+            "uf_idp_plan_item",
+            "uf_idp_draft",
+            "uf_idp_detail",
+            "uf_idp_task",
+            "uf_idp_review_period",
+            "uf_idp_review",
+            "uf_idp_review_item",
+            "uf_idp_log"
     );
 
     /**

@@ -397,3 +397,164 @@ CREATE TABLE IF NOT EXISTS uf_pa_import_session (
 -- SQL Server 函数替身：生产 SQL 使用 SYSDATETIME()/ISNULL()，H2 无此函数（见 H2SqlServerFunctions）
 CREATE ALIAS IF NOT EXISTS SYSDATETIME FOR "com.company.ability.h2test.H2SqlServerFunctions.sysdatetime";
 CREATE ALIAS IF NOT EXISTS ISNULL FOR "com.company.ability.h2test.H2SqlServerFunctions.isNull";
+
+-- ============================================================
+-- IDP 人才发展（uf_idp_*，10 张，对应 sql/79-create-idp-schema.sql）
+-- 口径见 project/2027/人才发展/02-架构设计.md §4（v0.2.3）
+-- owner_ids 尾逗号格式 [123,456,]；状态/枚举值与生产一致
+-- ============================================================
+
+CREATE TABLE IF NOT EXISTS uf_idp_plan (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    dimension_id BIGINT NOT NULL,
+    resource_id BIGINT NOT NULL,
+    leader_resource_id BIGINT NOT NULL,
+    department_id BIGINT,
+    department_name VARCHAR(100),
+    post_id BIGINT,
+    post_name VARCHAR(100),
+    plan_name VARCHAR(200) NOT NULL,
+    period_type INT NOT NULL,
+    period_year INT,
+    period_no INT,
+    period_start DATE NOT NULL,
+    period_end DATE NOT NULL,
+    review_strategy INT NOT NULL,
+    status INT DEFAULT 0 NOT NULL,
+    total_period_count INT DEFAULT 0 NOT NULL,
+    done_period_count INT DEFAULT 0 NOT NULL,
+    total_progress DECIMAL(5,2) DEFAULT 0 NOT NULL,
+    current_period_id BIGINT,
+    remind_period_no INT,
+    end_type INT,
+    end_reason VARCHAR(500),
+    merged_time TIMESTAMP,
+    finish_time TIMESTAMP,
+    create_by BIGINT NOT NULL,
+    create_time TIMESTAMP DEFAULT SYSDATETIME() NOT NULL,
+    update_time TIMESTAMP DEFAULT SYSDATETIME() NOT NULL
+);
+CREATE INDEX IF NOT EXISTS IX_idp_plan_res ON uf_idp_plan(dimension_id, resource_id, status);
+CREATE INDEX IF NOT EXISTS IX_idp_plan_leader ON uf_idp_plan(leader_resource_id, status);
+CREATE INDEX IF NOT EXISTS IX_idp_plan_status ON uf_idp_plan(status, period_end);
+
+CREATE TABLE IF NOT EXISTS uf_idp_goal (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    dimension_id BIGINT NOT NULL,
+    plan_id BIGINT NOT NULL,
+    sort INT NOT NULL,
+    content VARCHAR(500) NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS UX_idp_goal ON uf_idp_goal(plan_id, sort);
+
+CREATE TABLE IF NOT EXISTS uf_idp_plan_item (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    dimension_id BIGINT NOT NULL,
+    plan_id BIGINT NOT NULL,
+    sort INT NOT NULL,
+    item_id BIGINT NOT NULL,
+    item_name VARCHAR(200) NOT NULL,
+    current_level_name VARCHAR(50),
+    target_level_name VARCHAR(50) NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS UX_idp_plan_item_sort ON uf_idp_plan_item(plan_id, sort);
+CREATE UNIQUE INDEX IF NOT EXISTS UX_idp_plan_item_item ON uf_idp_plan_item(plan_id, item_id);
+
+CREATE TABLE IF NOT EXISTS uf_idp_draft (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    dimension_id BIGINT NOT NULL,
+    plan_id BIGINT NOT NULL,
+    author_role INT NOT NULL,
+    author_resource_id BIGINT NOT NULL,
+    detail_json CLOB NOT NULL,
+    submit_time TIMESTAMP DEFAULT SYSDATETIME() NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS UX_idp_draft ON uf_idp_draft(plan_id, author_role);
+
+CREATE TABLE IF NOT EXISTS uf_idp_detail (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    dimension_id BIGINT NOT NULL,
+    plan_id BIGINT NOT NULL,
+    item_id BIGINT NOT NULL,
+    item_name VARCHAR(200),
+    target_level_name VARCHAR(50),
+    category INT NOT NULL,
+    content CLOB NOT NULL,
+    measure VARCHAR(500) NOT NULL,
+    due_date DATE NOT NULL,
+    owner_ids VARCHAR(500) NOT NULL,
+    barriers VARCHAR(500),
+    support_needed VARCHAR(500),
+    achieve_way VARCHAR(500),
+    review_node VARCHAR(100),
+    status INT DEFAULT 0 NOT NULL,
+    sort INT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS IX_idp_detail ON uf_idp_detail(plan_id, category, sort);
+
+CREATE TABLE IF NOT EXISTS uf_idp_task (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    dimension_id BIGINT NOT NULL,
+    plan_id BIGINT NOT NULL,
+    period_id BIGINT NOT NULL,
+    detail_id BIGINT NOT NULL,
+    item_name VARCHAR(200),
+    category INT NOT NULL,
+    content CLOB NOT NULL,
+    measure VARCHAR(500) NOT NULL,
+    owner_ids VARCHAR(500) NOT NULL,
+    plan_due_date DATE NOT NULL,
+    finish_date DATE,
+    status INT DEFAULT 0 NOT NULL,
+    status_source INT DEFAULT 0 NOT NULL,
+    status_time TIMESTAMP,
+    sort INT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS IX_idp_task ON uf_idp_task(plan_id, period_id, category, sort);
+CREATE INDEX IF NOT EXISTS IX_idp_task_status ON uf_idp_task(status, plan_due_date);
+
+CREATE TABLE IF NOT EXISTS uf_idp_review_period (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    dimension_id BIGINT NOT NULL,
+    plan_id BIGINT NOT NULL,
+    period_no INT NOT NULL,
+    period_start DATE NOT NULL,
+    period_end DATE NOT NULL,
+    review_deadline DATE NOT NULL,
+    status INT DEFAULT 0 NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS UX_idp_rp ON uf_idp_review_period(plan_id, period_no);
+CREATE INDEX IF NOT EXISTS IX_idp_rp_plan ON uf_idp_review_period(plan_id, status);
+
+CREATE TABLE IF NOT EXISTS uf_idp_review (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    dimension_id BIGINT NOT NULL,
+    plan_id BIGINT NOT NULL,
+    period_id BIGINT NOT NULL,
+    reviewer_id BIGINT NOT NULL,
+    reviewer_role INT NOT NULL,
+    content CLOB,
+    submit_time TIMESTAMP DEFAULT SYSDATETIME() NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS UX_idp_review ON uf_idp_review(plan_id, period_id, reviewer_id, reviewer_role);
+
+CREATE TABLE IF NOT EXISTS uf_idp_review_item (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    dimension_id BIGINT NOT NULL,
+    review_id BIGINT NOT NULL,
+    task_id BIGINT NOT NULL,
+    result INT NOT NULL,
+    comment VARCHAR(500)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS UX_idp_review_item ON uf_idp_review_item(review_id, task_id);
+
+CREATE TABLE IF NOT EXISTS uf_idp_log (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    dimension_id BIGINT NOT NULL,
+    plan_id BIGINT NOT NULL,
+    action VARCHAR(50) NOT NULL,
+    actor_id BIGINT NOT NULL,
+    detail CLOB,
+    create_time TIMESTAMP DEFAULT SYSDATETIME() NOT NULL
+);
+CREATE INDEX IF NOT EXISTS IX_idp_log ON uf_idp_log(plan_id, create_time);

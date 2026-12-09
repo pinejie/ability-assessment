@@ -166,6 +166,7 @@ ability-assessment/
 | 能力结构导入 | `/api/v1/pa/import/sessions`（`/current`、`/{key}`、`/{key}/sheets`、`/{key}/answers`、`/{key}/plan`、`/{key}/apply`） | `/ability-structure-import` | 上传 Excel → 模型总览 → **用户勾 sheet** → 列映射识别 → 提问/预览（覆盖策略、撤回进行中任务）→ 一个事务写库 |
 | 泛微组织数据 | `/api/v1/sub-companies`、`/departments`、`/job-titles`、`/search/*` 等 | 各选择器组件 | 通过 `JdbcTemplate` 只读查询泛微 `Hr*` 表 |
 | 认证（SSO） | `/api/v1/auth/sso/login`、`/sso/callback`、`/me`、`/logout` | SsoCallback/SsoError 页、路由守卫 | 泛微 OAuth2 单点登录，JWT 签发校验（详见 SSO 一节） |
+| 人才发展（IDP） | `/api/v1/idp/**`（骨架已建：`idp/` 有界子包 + `sql/79` 10 张 `uf_idp_*` 表，业务接口待开发） | 待开发（规划 8 个 PC 页 + `/m/idp` 5 页） | 独立有界模块：状态机为核心、复盘区间制（允许跳选）、批次任务 1:N 明细。**需求/架构/UI 文档独立在 `/home/wgd/ws/project/2027/人才发展/`**（01 需求 v0.3.3 / 02 架构 v0.2.3 / 04 UI v0.3.1，含 2026-12-12 清零的 9 项决策：培养对象限本维度/责任人跨维度、岗位=泛微 jobtitle、当前等级按人查最近出分测评、owner_ids 尾逗号 `[123,456,]`、能力项不限量、计划名三模板等）；10 张表已登记 TENANT_TABLES，H2 schema-test.sql 已同步 |
 
 > **旧模型已整体下线（2026-11-21，方案 17 · P3）**：能力类别 / 能力要素 / 能力要素等级 / 组织能力要求 /
 > 岗位能力要求 / 人员能力要求 / 能力测评配置 / 外部评分导入 / 智能导入 / 旧测评页与归档 —— 前后端代码、

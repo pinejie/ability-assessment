@@ -40,6 +40,7 @@ GO
 -- T1 uf_idp_plan 计划主表
 -- ------------------------------------------------------------
 IF OBJECT_ID('dbo.uf_idp_plan', 'U') IS NULL
+BEGIN
 CREATE TABLE dbo.uf_idp_plan (
     id                   BIGINT IDENTITY(1,1) NOT NULL,
     dimension_id         BIGINT        NOT NULL,
@@ -88,6 +89,7 @@ GO
 -- T2 uf_idp_goal 绩效目标（sort 1-3，上级提交第一部分时整组覆盖写入）
 -- ------------------------------------------------------------
 IF OBJECT_ID('dbo.uf_idp_goal', 'U') IS NULL
+BEGIN
 CREATE TABLE dbo.uf_idp_goal (
     id             BIGINT IDENTITY(1,1) NOT NULL,
     dimension_id   BIGINT        NOT NULL,
@@ -106,6 +108,7 @@ GO
 -- T3 uf_idp_plan_item 第一部分·优先发展能力项（数量不限，Q8）
 -- ------------------------------------------------------------
 IF OBJECT_ID('dbo.uf_idp_plan_item', 'U') IS NULL
+BEGIN
 CREATE TABLE dbo.uf_idp_plan_item (
     id                  BIGINT IDENTITY(1,1) NOT NULL,
     dimension_id        BIGINT        NOT NULL,
@@ -132,6 +135,7 @@ GO
 --     plan_id 已含维度归属）
 -- ------------------------------------------------------------
 IF OBJECT_ID('dbo.uf_idp_draft', 'U') IS NULL
+BEGIN
 CREATE TABLE dbo.uf_idp_draft (
     id                  BIGINT IDENTITY(1,1) NOT NULL,
     dimension_id        BIGINT        NOT NULL,
@@ -152,6 +156,7 @@ GO
 -- T5 uf_idp_detail 最终计划明细（档案：合并生效时生成，不承担任务状态）
 -- ------------------------------------------------------------
 IF OBJECT_ID('dbo.uf_idp_detail', 'U') IS NULL
+BEGIN
 CREATE TABLE dbo.uf_idp_detail (
     id             BIGINT IDENTITY(1,1) NOT NULL,
     dimension_id   BIGINT        NOT NULL,
@@ -185,6 +190,7 @@ GO
 --     （复盘页只填完成/进行中，2/3 由服务层按日期自动判定）
 -- ------------------------------------------------------------
 IF OBJECT_ID('dbo.uf_idp_task', 'U') IS NULL
+BEGIN
 CREATE TABLE dbo.uf_idp_task (
     id             BIGINT IDENTITY(1,1) NOT NULL,
     dimension_id   BIGINT        NOT NULL,
@@ -220,6 +226,7 @@ GO
 --     status：0 未开始 / 1 进行中（当前区间）/ 2 已提交 / 3 已逾期
 -- ------------------------------------------------------------
 IF OBJECT_ID('dbo.uf_idp_review_period', 'U') IS NULL
+BEGIN
 CREATE TABLE dbo.uf_idp_review_period (
     id               BIGINT IDENTITY(1,1) NOT NULL,
     dimension_id     BIGINT        NOT NULL,
@@ -245,6 +252,7 @@ GO
 --     （责任人评价可整条不评——不插行即"没评"，不做强制闭环）
 -- ------------------------------------------------------------
 IF OBJECT_ID('dbo.uf_idp_review', 'U') IS NULL
+BEGIN
 CREATE TABLE dbo.uf_idp_review (
     id             BIGINT IDENTITY(1,1) NOT NULL,
     dimension_id   BIGINT        NOT NULL,
@@ -267,6 +275,7 @@ GO
 --     逾期态由服务层按日期判定落回 T6.status，本列存原始值）
 -- ------------------------------------------------------------
 IF OBJECT_ID('dbo.uf_idp_review_item', 'U') IS NULL
+BEGIN
 CREATE TABLE dbo.uf_idp_review_item (
     id          BIGINT IDENTITY(1,1) NOT NULL,
     dimension_id BIGINT        NOT NULL,
@@ -286,6 +295,7 @@ GO
 -- T10 uf_idp_log 操作留痕（所有状态流转同事务写一条）
 -- ------------------------------------------------------------
 IF OBJECT_ID('dbo.uf_idp_log', 'U') IS NULL
+BEGIN
 CREATE TABLE dbo.uf_idp_log (
     id           BIGINT IDENTITY(1,1) NOT NULL,
     dimension_id BIGINT        NOT NULL,

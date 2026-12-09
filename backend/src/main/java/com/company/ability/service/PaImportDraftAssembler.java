@@ -145,11 +145,27 @@ public class PaImportDraftAssembler {
 
         List<LevelSpec> levels = levelSpecs(sheet, sm, cols);
 
+        // 数据行范围以 AI 报的为准，但 AI 偶尔会报错边界（2026-12-09 实测：把 3 报成 4，
+        // R1 整行被漏掉，权重合计只剩 92%，用户看到的是一条莫名其妙的权重提示）。
+        // 所以行边界不照单全收：把 AI 范围之外的行也扫一遍，凡是「编号列和能力项名列都有值」
+        // 的行补读进来 —— 合并区 / 脚注行的过滤交给下面的 itemAt，不在这一层猜。
+        List<Integer> candidateRows = candidateItemRows(sheet, cols, sm.getHeaderRow(), firstRow, lastRow);
+        List<String> skippedSuspects = skippedSuspectLabels(sheet, cols, sm.getHeaderRow(), firstRow, lastRow);
+
         Map<String, PaImportDraft.CategoryDraft> categories = new LinkedHashMap<>();
-        for (int row = firstRow; row <= lastRow; row++) {
+        boolean outsideRangeLogged = false;
+        for (int row : candidateRows) {
             PaImportDraft.ItemDraft item = itemAt(sheet, cols, levels, row, draft);
             if (item == null) {
                 continue;
+            }
+            // AI 报的范围漏掉的行补进来了：记日志。不记对账 —— 对账槽位答不掉，
+            // 而这里读到的就是 Excel 原文，是可信的；留给日志和权重提示去兜底
+            if ((row < firstRow || row > lastRow) && !outsideRangeLogged) {
+                log.info("表「{}」第 {} 行在 AI 报的数据行范围 [{}, {}] 之外但有能力项内容，已补读"
+                                + "（能力项：{}）", sheet.getName(), row, firstRow, lastRow,
+                        item.getItemName());
+                outsideRangeLogged = true;
             }
             item.setSort(post.getItems().size());
             post.getItems().add(item);
@@ -165,7 +181,100 @@ public class PaImportDraftAssembler {
         }
         post.getCategories().addAll(categories.values());
         post.getBands().addAll(buildBands(null, post));
+        if (!skippedSuspects.isEmpty()) {
+            // 没补读进来却疑似能力项的行留给权重提示引用：这是「识别漏行」最直接的证据
+            post.getSkippedSuspectRows().addAll(skippedSuspects);
+            log.warn("表「{}」发现疑似漏读的能力项行：{}", sheet.getName(), skippedSuspects);
+        }
         return post;
+    }
+
+    /**
+     * AI 报的行范围之外、能力项名列有值但<b>没被补读</b>的行，给人看的行号+内容清单。
+     *
+     * <p>与 {@link #candidateItemRows} 的判定一致（同一层逻辑，一个负责补读、
+     * 一个负责报告没补读的）。理想情况两者为空、全部补读成功；这里非空说明
+     * 行有嫌疑但按当前规则不该补（比如没有编号列佐证），只提示不硬补 ——
+     * 硬补进来一段说明文字当能力项，比漏掉一行更难解释。</p>
+     */
+    private List<String> skippedSuspectLabels(PaExcelRaw.Sheet sheet, PaImportColumnMap.Columns cols,
+                                              Integer headerRow, int firstRow, int lastRow) {
+        List<Integer> candidateRows = candidateItemRows(sheet, cols, headerRow, firstRow, lastRow);
+        List<String> out = new ArrayList<>();
+        if (cols == null || cols.getItemName() == null || cols.getItemName().isBlank()) {
+            return out;
+        }
+        String nameCol = cols.getItemName().trim().toUpperCase();
+        for (Integer r : sheet.getRows().keySet()) {
+            int row = r;
+            if (row >= firstRow && row <= lastRow || candidateRows.contains(row)) {
+                continue;
+            }
+            if (headerRow != null && row == headerRow) {
+                continue;
+            }
+            String name = sheet.rawAt(row, nameCol);
+            if (name == null || name.isBlank() || isSummaryRow(name)) {
+                continue;
+            }
+            out.add("第 " + row + " 行「" + abbreviate(name) + "」");
+        }
+        return out;
+    }
+
+    private static String abbreviate(String s) {
+        String one = s.replace("\n", " ").trim();
+        return one.length() <= 20 ? one : one.substring(0, 20) + "…";
+    }
+
+    /**
+     * 数据行的行号清单：AI 报的 [firstDataRow, lastDataRow] 优先，但范围外的行如果
+     * 「编号列和能力项名列都有值」，也补进来并排到正确位置。
+     *
+     * <p>为什么按「编号+能力项名都有值」判断：能力项行这两个格几乎必有值，而
+     * 标题行（能力项列为「能力项」表头或标题文字）、空行、纯备注行不满足。
+     * 表头行会不会误中？「能力项」三个字在能力项名一列、编号列是「编号」，两格都有值 ——
+     * 确实满足。所以表头行按 {@code headerRow} 显式排除；AI 没报 headerRow 时（0/null）
+     * 靠「能力项名等于权重列上方表头」这类启发兜不住，索性只对<b>带编号列</b>的表补读，
+     * 没编号列的维持旧行为。</p>
+     *
+     * <p>只补不删：AI 范围内即使某行不像能力项（比如误报大了），仍交给
+     * {@link #itemAt} 的 name==null / {@link #isSummaryRow} 过滤，行为和原来一致。</p>
+     */
+    static List<Integer> candidateItemRows(PaExcelRaw.Sheet sheet, PaImportColumnMap.Columns cols,
+                                           Integer headerRow, int firstRow, int lastRow) {
+        List<Integer> plain = new ArrayList<>();
+        for (int r = firstRow; r <= lastRow; r++) {
+            plain.add(r);
+        }
+        if (cols == null || cols.getItemName() == null || cols.getItemName().isBlank()
+                || cols.getItemCode() == null || cols.getItemCode().isBlank()) {
+            // 没有编号列佐证就不补：标题行也是一段文字，误补一段说明当能力项
+            // 比漏一行更难解释（那种表走逐格识别路径，行边界本来就由模型逐项给）
+            return plain;
+        }
+        String nameCol = cols.getItemName().trim().toUpperCase();
+        String codeCol = cols.getItemCode().trim().toUpperCase();
+        java.util.TreeSet<Integer> rows = new java.util.TreeSet<>(plain);
+        for (Integer r : sheet.getRows().keySet()) {
+            int row = r;
+            if (row >= firstRow && row <= lastRow) {
+                continue;
+            }
+            if (headerRow != null && row == headerRow) {
+                continue; // 表头行：能力项列写的是列名，不是能力项
+            }
+            String name = sheet.rawAt(row, nameCol);
+            if (name == null || name.isBlank() || isSummaryRow(name)) {
+                continue;
+            }
+            // 编号 + 能力项名都有值才算疑似能力项行（标题行编号列为空、备注行多半也空）
+            if (sheet.rawAt(row, codeCol) == null) {
+                continue;
+            }
+            rows.add(row);
+        }
+        return new ArrayList<>(rows);
     }
 
     /** 一行能力项；这一行没有能力项名（空行/分隔行/脚注）返回 null */

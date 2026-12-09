@@ -41,6 +41,15 @@ public class PaImportDraft {
         private List<ItemDraft> items = new ArrayList<>();
 
         private List<BandDraft> bands = new ArrayList<>();
+
+        /**
+         * AI 报的数据行范围之外、疑似能力项但没有补读的行（能力项名列有值）。
+         *
+         * <p>正常应为空。非空说明「行边界识别」和「行内容判定」有分歧，
+         * 权重合计对不上时优先怀疑是漏读了这里的行（2026-12-09 实测：
+         * AI 把 firstDataRow 报成 4，R1 整行漏读，权重合计只剩 92%）。</p>
+         */
+        private List<String> skippedSuspectRows = new ArrayList<>();
     }
 
     @Data

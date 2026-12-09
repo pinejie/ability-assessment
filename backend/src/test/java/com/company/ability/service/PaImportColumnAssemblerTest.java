@@ -380,6 +380,52 @@ class PaImportColumnAssemblerTest {
         assertNotNull(draft.getPosts().get(0).getPostName());
     }
 
+    @Test
+    @DisplayName("AI 把 firstDataRow 报错（3 报成 4）时，范围外的能力项行被补读回来")
+    void recoversItemRowOutsideReportedRange() {
+        PaExcelRaw.Sheet sheet = standardSheet();
+        PaImportColumnMap.SheetMap sm = standardMap(sheet.getName());
+        sm.setFirstDataRow(4); // AI 报错：第一个能力项其实在 3 行
+
+        PaImportDraft draft = assembler.assembleColumns(rawOf(sheet), mapOf(sm));
+        PaImportDraft.PostDraft post = draft.getPosts().get(0);
+
+        assertEquals(2, post.getItems().size(), "第 3 行的能力项要被补读回来");
+        assertEquals("知人善用", post.getItems().get(0).getItemName(),
+                "补读的第一项就是 AI 漏报的那行");
+        assertTrue(post.getSkippedSuspectRows().isEmpty(),
+                "补读成功后不该再报疑似漏读行");
+    }
+
+    @Test
+    @DisplayName("表头行不会被当成能力项补读进来")
+    void headerRowIsNotRecoveredAsItem() {
+        PaExcelRaw.Sheet sheet = standardSheet();
+        PaImportColumnMap.SheetMap sm = standardMap(sheet.getName());
+        sm.setFirstDataRow(5); // AI 报错成脚注行 —— 第 3/4 行都要补回，但表头行 2 不能补
+
+        PaImportDraft draft = assembler.assembleColumns(rawOf(sheet), mapOf(sm));
+        PaImportDraft.PostDraft post = draft.getPosts().get(0);
+
+        assertEquals(2, post.getItems().size(), "第 3、4 行的能力项都要补读回来");
+        assertEquals("知人善用", post.getItems().get(0).getItemName(), "按行号顺序排，第 3 行在前");
+        assertEquals("目标管理", post.getItems().get(1).getItemName());
+        assertTrue(post.getSkippedSuspectRows().isEmpty(), "全部补读成功，不该报疑似漏读");
+    }
+
+    @Test
+    @DisplayName("没有编号列的表不补读范围外的行（防标题行被误当能力项）")
+    void noCodeColumnKeepsOldBehavior() {
+        PaExcelRaw.Sheet sheet = standardSheet();
+        PaImportColumnMap.SheetMap sm = standardMap(sheet.getName());
+        sm.getColumns().setItemCode(null);
+        sm.setFirstDataRow(4);
+
+        PaImportDraft draft = assembler.assembleColumns(rawOf(sheet), mapOf(sm));
+        assertEquals(1, draft.getPosts().get(0).getItems().size(),
+                "没编号列时不补读，维持旧行为");
+    }
+
     // ------------------------------------------------------------------ 岗位名清洗
 
     @Test

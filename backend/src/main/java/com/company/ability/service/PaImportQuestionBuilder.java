@@ -132,8 +132,13 @@ public class PaImportQuestionBuilder {
                 }
             } else if (weightCount > 0 && sum.subtract(WEIGHT_SUM).abs().compareTo(WEIGHT_TOLERANCE) > 0) {
                 if (!done.containsKey(slotWeight(post))) {
+                    // 合计对不上时优先怀疑「识别漏行」而不是「文件填错」：
+                    // 表格末尾的权重合计格 / 疑似漏读的行是最直接的证据（2026-12-09 实测：
+                    // AI 把 firstDataRow 报错，R1 整行漏掉，合计 92%，文件本身是 100%）
+                    String skipHint = skippedSuspectHint(post);
                     PaImportQuestion q = q(PaImportQuestion.CONFLICT, slotWeight(post), post.getSheetName(),
-                            "权重合计是 " + sum.stripTrailingZeros().toPlainString() + "%，不是 100%", true);
+                            "权重合计是 " + sum.stripTrailingZeros().toPlainString() + "%，不是 100%"
+                                    + (skipHint.isEmpty() ? "" : "。" + skipHint), true);
                     q.getContext().put("sum", sum);
                     q.getContext().put("diff", WEIGHT_SUM.subtract(sum));
                     q.getCandidates().add("就按 " + sum.stripTrailingZeros().toPlainString() + "% 导入（系统按 Σ权重 归一，不要求满分）");
@@ -330,6 +335,21 @@ public class PaImportQuestionBuilder {
 
     public static String slotWeight(PaImportDraft.PostDraft post) {
         return "post." + nz(post.getSheetName()) + ".weight";
+    }
+
+    /**
+     * 权重合计对不上时的「疑似漏读」提示。
+     *
+     * <p>装配器在 AI 报的数据行范围外发现过疑似能力项行（无论补没补读成功）时，
+     * 都要点名：让用户一眼看出是识别漏行、重新上传大概率就好，而不是去查文件里
+     * 哪个权重填错了 —— 后者根本查不出来，因为文件是对的。</p>
+     */
+    private static String skippedSuspectHint(PaImportDraft.PostDraft post) {
+        if (post.getSkippedSuspectRows() == null || post.getSkippedSuspectRows().isEmpty()) {
+            return "";
+        }
+        return "识别时疑似漏读了以下行，建议取消本次导入、重新上传这个文件再试："
+                + String.join("、", post.getSkippedSuspectRows());
     }
 
     /**

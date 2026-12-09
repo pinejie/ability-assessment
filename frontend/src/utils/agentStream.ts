@@ -10,13 +10,14 @@ export async function streamSse(
   onEvent: (e: StreamEvent) => void,
   signal?: AbortSignal,
 ): Promise<void> {
-  const dim = localStorage.getItem(DIMENSION_STORAGE_KEY) || '1'
+  const dim = localStorage.getItem(DIMENSION_STORAGE_KEY)
   const resp = await fetch(url, {
     ...init,
     headers: {
       Authorization: `Bearer ${getToken() ?? ''}`,
       'Content-Type': 'application/json',
-      'X-Dimension-Id': String(dim ?? ''),
+      // 无值不带：后端对缺失头按未指定维度处理（宽松模式），写死值反而可能指向已删除的维度
+      ...(dim ? { 'X-Dimension-Id': dim } : {}),
       ...(init.headers || {}),
     },
     signal,

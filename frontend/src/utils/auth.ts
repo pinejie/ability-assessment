@@ -122,25 +122,36 @@ const stripEntryToken = (path: string): string => {
   return path.slice(0, q) + (qs ? `?${qs}` : '') + hash
 }
 
+/** 本次浏览器会话内「登录用的是哪个维度」。关标签页即忘，不跨会话污染 */
+const SSO_DIMENSION_SESSION_KEY = 'ability-sso-dimension-id'
+
 /**
  * 本次登录该用哪个维度号。
  *
  * 两种来源按优先级：
- *   1. 当前地址带 `?p=` —— 消息链接、收藏夹里就是带号的完整地址，最权威
- *   2. localStorage 里用户上次选的维度 —— 站内点来点去时 URL 上没有 p，但维度上下文还在
+ *   1. 当前地址带 `?p=` —— 消息链接、门户菜单里就是带号的完整地址，最权威
+ *   2. 本会话内之前已经发起过登录（重登/换页）—— 记在 sessionStorage
  *   都没有则返回 undefined，调用方不传 p，由后端用默认维度（旧链接的行为）。
  *
- * 地址上带了 p 就顺手把它写进维度存储，让登录后各类请求的 X-Dimension-Id 与本次登录
- * 属于同一套配置 —— 否则会出现「用维度 7 登进来、读的却是维度 3 的数据」。
+ * <p><b>为什么不再读 localStorage（2026-12-03）</b>：localStorage 跨会话存活，
+ * 用户上次从泛微登过、这次从易捷宝入口进来，链接上没带 p 的话就会拿着上次
+ * 的维度号去跳泛微的认证中心 —— 「换了个入口，单点还是老系统」的根因。
+ * SSO 选配置和用户当前看哪个租户的数据是两回事：前者只跟「这次从哪儿进来」走，
+ * 后者才需要跨刷新记住（由 dimension store / X-Dimension-Id 继续用 localStorage）。</p>
+ *
+ * 地址上带了 p 就顺手写进两处存储：sessionStorage 供本会话内后续重登沿用，
+ * localStorage 写的是数据维度上下文 —— 让登录后各类请求的 X-Dimension-Id 与
+ * 本次登录属于同一套配置，否则会出现「用维度 7 登进来、读的却是维度 3 的数据」。
  */
 export const ssoDimensionId = (): number | undefined => {
   const fromQuery = new URLSearchParams(window.location.search).get('p')
   if (fromQuery && /^\d+$/.test(fromQuery)) {
     const id = Number(fromQuery)
+    sessionStorage.setItem(SSO_DIMENSION_SESSION_KEY, String(id))
     localStorage.setItem(DIMENSION_STORAGE_KEY, String(id))
     return id
   }
-  const stored = localStorage.getItem(DIMENSION_STORAGE_KEY)
+  const stored = sessionStorage.getItem(SSO_DIMENSION_SESSION_KEY)
   return stored && /^\d+$/.test(stored) ? Number(stored) : undefined
 }
 

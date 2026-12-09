@@ -25,9 +25,14 @@ service.interceptors.request.use(
       config.headers.Authorization = `Bearer ${token}`
     }
     // 当前维度（类租户），后端据此过滤业务数据。
-    // 冷启动时 localStorage 尚未写入（维度列表在布局挂载后才加载），必须兜底默认维度 1，
-    // 否则请求无头 → 后端宽松模式跨维度读数据。与后端 DimensionContext.getOrDefault 口径一致。
-    config.headers['X-Dimension-Id'] = localStorage.getItem(DIMENSION_STORAGE_KEY) || '1'
+    // 不兜底写死值（2026-12-03）：原来的 `|| '1'` 指向一个已不存在的维度（现有 3/4/6/7/8/9/10），
+    // 冷启动首请求带着「维度 1」去判权，没授权就是 403。改为无值不带：
+    // 后端 parseDimensionId 对缺失头按未指定处理（宽松模式，不再进入业务层判权），
+    // 维度列表加载完 dimension store 会立即把正确值写回 localStorage，业务请求都带着真值。
+    const dimensionId = localStorage.getItem(DIMENSION_STORAGE_KEY)
+    if (dimensionId) {
+      config.headers['X-Dimension-Id'] = dimensionId
+    }
     return config
   },
   (error) => {

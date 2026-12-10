@@ -347,13 +347,25 @@ public class IdpScheduleJob {
         return count != null && count > 0;
     }
 
-    /** 定时任务留痕：actorId 空（H2 的 ACTOR_ID NOT NULL 用 0 占位，SQL Server 侧 NULL 合法） */
+    /**
+     * 定时任务留痕：actorId 空（H2 的 ACTOR_ID NOT NULL 用 0 占位，SQL Server 侧 NULL 合法）。
+     * dimension_id 必须显式赋值：定时任务线程没有请求维度上下文，租户拦截器不注入，
+     * 裸插会撞 uf_idp_log.dimension_id NOT NULL（2026-12-10 链路实测踩中）。
+     */
     private void writeLog(long planId, String action, Long actorId, String detail) {
         IdpLog logRow = new IdpLog();
+        logRow.setDimensionId(planDimensionOf(planId));
         logRow.setPlanId(planId);
         logRow.setAction(action);
         logRow.setActorId(actorId == null ? 0L : actorId);
         logRow.setDetail(detail);
         logMapper.insert(logRow);
+    }
+
+    private Long planDimensionOf(long planId) {
+        Long dim = jdbc.query(
+                "SELECT dimension_id FROM uf_idp_plan WHERE id = ?",
+                rs -> rs.next() ? rs.getLong(1) : null, planId);
+        return dim != null && dim != 0 ? dim : null;
     }
 }

@@ -724,13 +724,26 @@ public class IdpReviewServiceImpl implements IdpReviewService {
         return user;
     }
 
+    /**
+     * 留痕走 INSERT，dimension_id 必须显式赋值：无维度授权的参与者（上级/培养对象）
+     * 请求不带 X-Dimension-Id，DimensionContext 为空时租户拦截器不注入，
+     * 裸插会撞 uf_idp_log.dimension_id NOT NULL（2026-12-10 链路实测踩中）。
+     */
     private void writeLog(Long planId, String action, Long actorId, String detail) {
         IdpLog logRow = new IdpLog();
+        logRow.setDimensionId(planDimensionOf(planId));
         logRow.setPlanId(planId);
         logRow.setAction(action);
         logRow.setActorId(actorId);
         logRow.setDetail(detail);
         logMapper.insert(logRow);
+    }
+
+    private Long planDimensionOf(Long planId) {
+        Long dim = jdbc.query(
+                "SELECT dimension_id FROM uf_idp_plan WHERE id = ?",
+                rs -> rs.next() ? rs.getLong(1) : null, planId);
+        return dim != null && dim != 0 ? dim : null;
     }
 
     private static String joinPlaceholders(int n) {

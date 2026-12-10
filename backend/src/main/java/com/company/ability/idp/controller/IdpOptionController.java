@@ -39,9 +39,10 @@ public class IdpOptionController {
         return Result.success(optionService.itemLevels(itemId));
     }
 
-    @Operation(summary = "发起选人（部门 → 人员，泛微在岗）")
+    @Operation(summary = "发起选人（部门 → 人员，泛微在岗）；不传 departmentId = 全公司在岗人员（责任人跨部门选人用）")
     @GetMapping("/candidates")
-    public Result<List<IdpOptionVO.CandidateRow>> candidates(@RequestParam Long departmentId) {
+    public Result<List<IdpOptionVO.CandidateRow>> candidates(
+            @RequestParam(required = false) Long departmentId) {
         return Result.success(optionService.candidates(departmentId));
     }
 }

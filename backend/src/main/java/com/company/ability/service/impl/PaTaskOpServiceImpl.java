@@ -715,9 +715,11 @@ public class PaTaskOpServiceImpl implements PaTaskOpService {
     /**
      * 删除已作废的任务记录。
      *
-     * <p>只删 {@code uf_assess_task} 与 {@code uf_assess_task_rater}。
-     * 绝不级联到 {@code uf_pa_sheet}：那张「人+年」的测评页可能正被另一个进行中的任务引用，
-     * 删任务时连带删页面会把别人的测评一起搞坏。</p>
+     * <p>删 {@code uf_assess_task} 与 {@code uf_assess_task_rater}；随后检查测评页：
+     * 已没有任何其它任务引用时，把报告页（{@code uf_pa_sheet} 及明细、残留评级）一并删除，
+     * 否则报告里会留下永远无人认领的孤儿页，还挡住岗位删除（引用保护）。
+     * 页面被另一个任务（含已取消/已撤回）引用时保留 —— 「人+年」页面是共享的，
+     * 不能把别人的测评一起搞坏。</p>
      */
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -734,14 +736,30 @@ public class PaTaskOpServiceImpl implements PaTaskOpService {
         int assignRows = jdbc.update("DELETE FROM uf_assess_task_rater_item WHERE task_id = ?", taskId);
         int raters = jdbc.update("DELETE FROM uf_assess_task_rater WHERE task_id = ?", taskId);
         jdbc.update("DELETE FROM uf_assess_task WHERE id = ?", taskId);
-        log.info("删除任务 taskId={}, 状态={}, 删除评价人 {} 条、按项指派 {} 条, sheet {} 保留",
-                taskId, STATUS_NAMES.get(head.status), raters, assignRows, head.sheetId);
+
+        // 任务已删：此时没有任何任务引用本页，只剩其它任务可能引用 —— 直接按剩余引用判断。
+        boolean sheetKept = false;
+        {
+            Integer others = jdbc.queryForObject(
+                    "SELECT COUNT(*) FROM uf_assess_task WHERE sheet_id = ?", Integer.class, head.sheetId);
+            if (others != null && others > 0) {
+                sheetKept = true;
+            } else {
+                // 残留评级先清（撤回已删过，这里是防御），再删明细与页面。
+                jdbc.update("DELETE FROM uf_pa_rating WHERE sheet_id = ?", head.sheetId);
+                jdbc.update("DELETE FROM uf_pa_sheet_item WHERE sheet_id = ?", head.sheetId);
+                jdbc.update("DELETE FROM uf_pa_sheet WHERE id = ?", head.sheetId);
+            }
+        }
+        log.info("删除任务 taskId={}, 状态={}, 删除评价人 {} 条、按项指派 {} 条, sheet {} {}",
+                taskId, STATUS_NAMES.get(head.status), raters, assignRows, head.sheetId,
+                sheetKept ? "被其它任务引用，保留" : "已级联删除");
 
         PaTaskVO.DeleteResult result = new PaTaskVO.DeleteResult();
         result.setTaskId(taskId);
         result.setDeletedRaterCount(raters);
         result.setSheetId(head.sheetId);
-        result.setSheetKept(true);
+        result.setSheetKept(sheetKept);
         return result;
     }
 

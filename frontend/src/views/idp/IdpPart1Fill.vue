@@ -176,6 +176,27 @@ const submit = async () => {
       currentLevelName: r.currentLevelName || undefined,
       targetLevelName: r.targetLevelName || undefined,
     }))
+  // 同一能力项/同名手填只能选一次：后端有 (plan_id, item_id) 唯一索引，
+  // 重复提交会 500「服务暂不可用」，这里先拦给友好提示（2026-12-10 实测踩中）
+  const nameOf = (id: number) =>
+    paItems.value.find(c => c.itemId === id)?.itemName ?? String(id)
+  const pickedIds = new Set<number>()
+  const pickedNames = new Set<string>()
+  for (const r of rows) {
+    if (r.itemId > 0) {
+      if (pickedIds.has(r.itemId)) {
+        ElMessage.warning(`能力项「${nameOf(r.itemId)}」重复选择，请删除重复行`)
+        return
+      }
+      pickedIds.add(r.itemId)
+    } else if (r.itemName) {
+      if (pickedNames.has(r.itemName)) {
+        ElMessage.warning(`手填能力项「${r.itemName}」名称重复，请删除重复行`)
+        return
+      }
+      pickedNames.add(r.itemName)
+    }
+  }
   if (!rows.length) {
     ElMessage.warning('请至少选择或手填一个优先发展能力项')
     return

@@ -383,6 +383,103 @@ class IdpPlanServiceTest {
     }
 
     @Test
+    @DisplayName("作废：通知本人+上级各一条，内容含原因（撤回同款口径）")
+    void voidNotifiesSelfAndLeader() {
+        IdpPlanDTO.CreateRequest req = baseReq(2, 1);
+        req.setMonthNos(List.of(1, 2, 3));
+        IdpPlanVO.Detail d = planService.create(req);
+        long selfBefore = countPush(PaTestData.TARGET);
+        long leaderBefore = countPush(PaTestData.LEADER);
+
+        planService.voidPlan(d.getId(), voidReq("发起时选错周期，作废重发"));
+
+        assertEquals(selfBefore + 1, countPush(PaTestData.TARGET), "本人收到一条作废通知");
+        assertEquals(leaderBefore + 1, countPush(PaTestData.LEADER), "上级收到一条作废通知");
+        // 推送内容带原因，当事人点得进来
+        Integer withReason = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM uf_push_msg WHERE receiver_id IN (?, ?)"
+                        + " AND title LIKE '%作废%' AND content LIKE '%发起时选错周期%'",
+                Integer.class, PaTestData.TARGET, PaTestData.LEADER);
+        assertEquals(2, withReason, "两条通知都含作废原因");
+        // log 留痕
+        Integer logs = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM uf_idp_log WHERE plan_id = ? AND action = '作废'"
+                        + " AND detail LIKE '%发起时选错周期%'",
+                Integer.class, d.getId());
+        assertEquals(1, logs);
+    }
+
+    @Test
+    @DisplayName("重新发起预填：仅已作废可调，回填原周期/策略/说明/区间")
+    void relaunchDraftRules() {
+        // 按月 + 两个月份 + 说明
+        IdpPlanDTO.CreateRequest req = baseReq(2, 1);
+        req.setMonthNos(List.of(1, 2, 3));
+        req.setRemark("季度试点，重点补项目复盘");
+        IdpPlanVO.Detail d = planService.create(req);
+        planService.voidPlan(d.getId(), voidReq("发起时选错人"));
+
+        IdpPlanDTO.RelaunchDraft draft = planService.relaunchDraft(d.getId());
+        assertEquals(d.getId(), draft.getPlanId());
+        assertEquals(PaTestData.TARGET, draft.getResourceId());
+        assertEquals(2, draft.getPeriodType());
+        assertEquals(2026, draft.getPeriodYear());
+        assertEquals(1, draft.getPeriodNo());
+        assertEquals(1, draft.getReviewStrategy());
+        assertEquals(List.of(1, 2, 3), draft.getMonthNos());
+        assertEquals("季度试点，重点补项目复盘", draft.getRemark(),
+                "remark 截「说明=」后的纯说明，不是整条 log 文案");
+        assertTrue(draft.getWarnings().isEmpty(), "人员在册且无在途计划，不应有 warning");
+
+        // 跳选月份：勾的是月份号不是顺序号（period_no 是 1..N，跳选时错位）
+        IdpPlanDTO.CreateRequest skip = baseReq(1, null);
+        skip.setMonthNos(List.of(1, 5, 12));
+        IdpPlanVO.Detail ds = planService.create(skip);
+        planService.voidPlan(ds.getId(), voidReq("跳选重发"));
+        IdpPlanDTO.RelaunchDraft sd = planService.relaunchDraft(ds.getId());
+        assertEquals(List.of(1, 5, 12), sd.getMonthNos(),
+                "跳选回填的是当初勾的月份号，不是区间行顺序号");
+
+        // 未作废的计划不可取预填
+        IdpPlanDTO.CreateRequest req2 = baseReq(2, 2);
+        req2.setMonthNos(List.of(4, 5, 6));
+        IdpPlanVO.Detail d2 = planService.create(req2);
+        BusinessException e = assertThrows(BusinessException.class,
+                () -> planService.relaunchDraft(d2.getId()));
+        // 占用同一人员的时间段先清掉，给后面的自定义区间用例腾地方
+        planService.voidPlan(d2.getId(), voidReq("给自定义用例腾位"));
+        assertEquals(40902, e.getCode());
+
+        // 自定义区间计划：按区间还原
+        IdpPlanDTO.CreateRequest c = customBaseReq();
+        c.setReviewStrategy(3);
+        c.setIntervals(List.of(interval(LocalDate.of(2026, 2, 1), LocalDate.of(2026, 2, 28)),
+                interval(LocalDate.of(2026, 3, 1), LocalDate.of(2026, 3, 31))));
+        IdpPlanVO.Detail dc = planService.create(c);
+        planService.voidPlan(dc.getId(), voidReq("区间配错了"));
+        IdpPlanDTO.RelaunchDraft cd = planService.relaunchDraft(dc.getId());
+        assertEquals(3, cd.getPeriodType());
+        assertEquals(2, cd.getIntervals().size());
+        assertEquals(LocalDate.of(2026, 2, 1), cd.getIntervals().get(0).getStart());
+        assertEquals(LocalDate.of(2026, 3, 31), cd.getIntervals().get(1).getEnd());
+    }
+
+    @Test
+    @DisplayName("重新发起预填：人员已不在人员表时 resourceId 置空并进 warnings")
+    void relaunchDraftMissingPerson() {
+        IdpPlanDTO.CreateRequest req = baseReq(2, 1);
+        req.setMonthNos(List.of(1, 2, 3));
+        IdpPlanVO.Detail d = planService.create(req);
+        jdbc.update("DELETE FROM hrmresource WHERE id = ?", PaTestData.TARGET);
+        planService.voidPlan(d.getId(), voidReq("换人重发"));
+
+        IdpPlanDTO.RelaunchDraft draft = planService.relaunchDraft(d.getId());
+        assertNull(draft.getResourceId(), "人不在了就不预填，页面由 HR 重选");
+        assertTrue(draft.getWarnings().stream().anyMatch(w -> w.contains("已不在人员表")),
+                "warnings 提示培养对象已不在人员表");
+    }
+
+    @Test
     @DisplayName("催办：推本人+上级各一条，log 留痕含留言")
     void urgeNotifiesAndLogs() {
         IdpPlanDTO.CreateRequest req = baseReq(2, 1);

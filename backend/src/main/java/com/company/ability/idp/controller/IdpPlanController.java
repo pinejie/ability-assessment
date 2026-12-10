@@ -84,4 +84,10 @@ public class IdpPlanController {
         planService.urge(id, req);
         return Result.success("已催办", null);
     }
+
+    @Operation(summary = "重新发起的预填数据（仅已作废计划，HR）")
+    @GetMapping("/{id}/relaunch-draft")
+    public Result<IdpPlanDTO.RelaunchDraft> relaunchDraft(@PathVariable Long id) {
+        return Result.success(planService.relaunchDraft(id));
+    }
 }

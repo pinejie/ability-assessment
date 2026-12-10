@@ -12,6 +12,7 @@ import type {
   IdpPart1Request,
   IdpPlanDetail,
   IdpPlanRow,
+  IdpRelaunchDraft,
   IdpResponsibleReviewRequest,
   IdpResponsibleTaskRow,
   IdpReviewFillView,
@@ -61,6 +62,11 @@ export const finishIdpPlan = (id: number, reason: string): Promise<void> => {
 /** 作废（接口 10） */
 export const voidIdpPlan = (id: number, reason: string): Promise<void> => {
   return request.post(`/idp/plans/${id}/void`, { reason })
+}
+
+/** 重新发起预填（接口 11）：仅已作废计划，回填发起弹窗用 */
+export const getRelaunchDraft = (id: number): Promise<IdpRelaunchDraft> => {
+  return request.get(`/idp/plans/${id}/relaunch-draft`)
 }
 
 /** 催办（F9）：推本人+上级，1 小时幂等（后端），前端按钮置灰 24h（本页记忆） */

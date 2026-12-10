@@ -100,4 +100,37 @@ public final class IdpPlanDTO {
     public static class UrgeRequest {
         private String message;
     }
+
+    /**
+     * 重新发起的预填数据（接口 11，2026-12-10）：把已撤回计划当初的配置读回来，
+     * 供发起弹窗回填。带不出来的部分进 warnings，不静默丢（与测评任务同款口径）。
+     */
+    @Data
+    public static class RelaunchDraft {
+        /** 原计划 id（提示语里要显示「按计划 #N 重新发起」） */
+        private Long planId;
+        /** 培养对象；人员已不在人员表时为 null（页面由人重选） */
+        private Long resourceId;
+        private String resourceName;
+        private Long departmentId;
+        private String departmentName;
+        /** 原计划当初指定的上级（不是泛微现值；发起时不传仍会按 managerid 重新快照） */
+        private Long leaderResourceId;
+        private String leaderName;
+        /** 原周期配置 */
+        private Integer periodType;
+        private Integer periodYear;
+        private Integer periodNo;
+        private LocalDate periodStart;
+        private LocalDate periodEnd;
+        private Integer reviewStrategy;
+        /** 原复盘区间（按月=月份号列表 / 按周=周次号列表 / 自定义=逐区间起止） */
+        private List<Integer> monthNos;
+        private List<Integer> weekNos;
+        private List<IntervalDTO> intervals;
+        /** 原发起说明（从「发起」留痕里取回） */
+        private String remark;
+        /** 提示：原配置里哪些东西已经不能原样带出，需要人确认 */
+        private List<String> warnings;
+    }
 }

@@ -112,7 +112,7 @@ class DimensionContextFilterTest {
     }
 
     @Test
-    @DisplayName("平台路径豁免：/authorized、/auth/me、/assess-admins 带维度头也不校验、不写上下文（防零租户死循环）")
+    @DisplayName("平台路径豁免：/authorized、/auth/me、/assess-admins 带维度头不校验授权，但仍写上下文")
     void platformPathsSkipCheck() throws Exception {
         login();
         for (String uri : List.of("/api/v1/assess-dimensions/authorized",
@@ -123,10 +123,11 @@ class DimensionContextFilterTest {
             filter.doFilterInternal(request, response, recordingChain());
 
             assertTrue(chainCalled.get(), uri + " 应放行");
-            assertNull(contextDuringChain.get(), uri + " 不应写维度上下文");
+            // 2026-12-10：豁免只免「授权 403 拦截」；上下文照写，否则 IDP 等服务层
+            // getOrDefault() 回落默认维度 1，本维度人员校验全错
+            assertEquals(1L, contextDuringChain.get(), uri + " 应写维度上下文（不校验授权）");
             chainCalled.set(false);
         }
-        verifyNoInteractions(dimensionService, adminService);
     }
 
     @Test
@@ -148,7 +149,7 @@ class DimensionContextFilterTest {
             filter.doFilterInternal(request, response, recordingChain());
 
             assertTrue(chainCalled.get(), uri + " 应放行");
-            assertNull(contextDuringChain.get(), uri + " 不应写维度上下文");
+            assertEquals(3L, contextDuringChain.get(), uri + " 应写维度上下文（不校验授权）");
             assertEquals(200, response.getStatus(), uri);
             chainCalled.set(false);
         }

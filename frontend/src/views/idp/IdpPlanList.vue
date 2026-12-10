@@ -62,9 +62,15 @@
           <span v-if="row.pendingFlag" class="idp-pending">{{ row.pendingFlag }}</span>
         </template>
       </el-table-column>
-      <el-table-column label="操作" width="140" fixed="right">
+      <el-table-column label="操作" width="180" fixed="right">
         <template #default="{ row }">
           <el-button link type="primary" @click="goDetail(row.id)">详情</el-button>
+          <el-button
+            v-if="isHr && row.status <= 2"
+            link
+            type="danger"
+            @click="openVoid(row)"
+          >撤回</el-button>
           <el-button
             v-if="isHr && row.status <= 3"
             link
@@ -73,6 +79,9 @@
             @click="openUrge(row)"
           >
             {{ urgedIds.has(row.id) ? '已催办' : '催办' }}
+          </el-button>
+          <el-button v-if="isHr && row.status === 5" link type="primary" @click="openRelaunch(row)">
+            重新发起
           </el-button>
         </template>
       </el-table-column>
@@ -90,7 +99,8 @@
       @current-change="load"
     />
 
-    <IdpInitiateDialog v-if="isHr" v-model="dialogVisible" @created="onCreated" />
+    <IdpInitiateDialog v-if="isHr" v-model="dialogVisible" :prefill="relaunchDraft"
+                       @created="onCreated" />
 
     <!-- 催办弹窗（D2）：留言可选，1 小时后端幂等 -->
     <el-dialog v-model="urgeVisible" title="催办" width="480px">
@@ -100,6 +110,23 @@
       <template #footer>
         <el-button @click="urgeVisible = false">取消</el-button>
         <el-button type="primary" :loading="urging" @click="doUrge">确认催办</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 撤回弹窗：=作废+通知本人与上级，交互对齐测评任务撤回 -->
+    <el-dialog v-model="voidVisible" title="撤回计划" width="480px" :close-on-click-modal="false">
+      <el-alert type="warning" :closable="false" class="idp-void-alert">
+        <template #title>撤回后计划作废，不可恢复</template>
+        双方已填内容保留在系统里但计划不再流转；撤回原因将以通知发送给培养对象与直接上级。
+      </el-alert>
+      <p class="idp-urge-plan">{{ voidPlan?.planName }}</p>
+      <el-input v-model="voidReason" type="textarea" :rows="3" maxlength="200"
+                placeholder="请填写撤回原因（必填，5-200 字，将通知本人与上级）" />
+      <template #footer>
+        <el-button @click="voidVisible = false">取消</el-button>
+        <el-button type="danger" :loading="voiding" :disabled="!canVoid" @click="doVoid">
+          确认撤回
+        </el-button>
       </template>
     </el-dialog>
   </div>
@@ -113,10 +140,10 @@
  * 后端幂等是 1h 兜底，前端 24h 是界面节奏；两边口径不同是有意的。
  */
 import { computed, onMounted, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { listIdpPlans, urgeIdpPlan } from '@/api/idp'
-import type { IdpPlanRow } from '@/types/idp'
+import { getRelaunchDraft, listIdpPlans, urgeIdpPlan, voidIdpPlan } from '@/api/idp'
+import type { IdpPlanRow, IdpRelaunchDraft } from '@/types/idp'
 import IdpStatusTag from '@/components/idp/IdpStatusTag.vue'
 import IdpLampBand from '@/components/idp/IdpLampBand.vue'
 import IdpInitiateDialog from '@/components/idp/IdpInitiateDialog.vue'
@@ -127,6 +154,7 @@ const STATUS_OPTIONS = ['待上级填写', '双方填写中', '待合并', '执�
 const URGE_KEY = 'idp-urge-at'
 
 const router = useRouter()
+const route = useRoute()
 const userStore = useUserStore()
 const isHr = computed(() => userStore.isAdmin)
 
@@ -148,7 +176,17 @@ const yearOptions = ref<number[]>([])
 const deptOptions = ref<{ id: number; name: string }[]>([])
 
 const dialogVisible = ref(false)
+/** 重新发起预填：点「重新发起」时从接口 11 取，弹窗打开时由 prefill 回填 */
+const relaunchDraft = ref<IdpRelaunchDraft | null>(null)
 const urgeVisible = ref(false)
+const voidVisible = ref(false)
+const voidPlan = ref<IdpPlanRow | null>(null)
+const voidReason = ref('')
+const voiding = ref(false)
+const canVoid = computed(() => {
+  const r = voidReason.value.trim()
+  return r.length >= 5 && r.length <= 200
+})
 const urgePlan = ref<IdpPlanRow | null>(null)
 const urgeMessage = ref('')
 const urging = ref(false)
@@ -210,6 +248,37 @@ const openUrge = (row: IdpPlanRow) => {
   urgeVisible.value = true
 }
 
+const openVoid = (row: IdpPlanRow) => {
+  voidPlan.value = row
+  voidReason.value = ''
+  voidVisible.value = true
+}
+
+const doVoid = async () => {
+  if (!voidPlan.value) return
+  voiding.value = true
+  try {
+    await voidIdpPlan(voidPlan.value.id, voidReason.value.trim())
+    voidVisible.value = false
+    ElMessage.success('已撤回，通知已发送给本人与上级')
+    reload()
+  } catch {
+    // 错误信息由 request 拦截器统一弹出
+  } finally {
+    voiding.value = false
+  }
+}
+
+/** 已作废计划 → 取原配置预填，打开发起弹窗 */
+const openRelaunch = async (row: IdpPlanRow) => {
+  try {
+    relaunchDraft.value = await getRelaunchDraft(row.id)
+  } catch {
+    relaunchDraft.value = null
+  }
+  dialogVisible.value = true
+}
+
 const doUrge = async () => {
   if (!urgePlan.value) return
   urging.value = true
@@ -248,10 +317,24 @@ const restoreUrgeState = () => {
   }
 }
 
+/** 详情页「重新发起」跳过来时带 ?relaunch=计划id，取预填并打开弹窗后抹掉参数 */
+const restoreRelaunch = async () => {
+  const id = Number(route.query.relaunch)
+  if (!id) return
+  router.replace({ path: route.path })
+  try {
+    relaunchDraft.value = await getRelaunchDraft(id)
+  } catch {
+    relaunchDraft.value = null
+  }
+  dialogVisible.value = true
+}
+
 onMounted(() => {
   load()
   loadDepts()
   restoreUrgeState()
+  restoreRelaunch()
 })
 </script>
 
@@ -321,5 +404,8 @@ onMounted(() => {
   margin: 0 0 10px;
   color: var(--color-text-secondary, #4e5969);
   font-size: 13px;
+}
+.idp-void-alert {
+  margin-bottom: 12px;
 }
 </style>

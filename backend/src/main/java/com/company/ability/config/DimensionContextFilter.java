@@ -75,14 +75,20 @@ public class DimensionContextFilter extends OncePerRequestFilter {
                                     FilterChain filterChain) throws ServletException, IOException {
         try {
             Long dimensionId = parseDimensionId(request.getHeader(HEADER_DIMENSION_ID));
-            if (dimensionId != null && !isExempt(request)) {
+            if (dimensionId != null) {
+                // 上下文写入对豁免路径也生效：豁免免的是「授权 403 拦截」，不是维度归属。
+                // IDP 服务层的 requireHr / isPersonInDimension 都按 getOrDefault() 取维度，
+                // 若豁免路径不 set，会静默回落默认维度 1，导致「本维度人员」校验全错
+                // （2026-12-10 实测：维度 3 发起计划，培养对象在维度 3 授权名单里仍被拒）。
                 DimensionContext.set(dimensionId);
-                LoginUser user = UserContext.currentOrNull();
-                if (user != null && user.resourceId() != null
-                        && !adminService.isAdmin(user.loginid())
-                        && !assessDimensionService.isAuthorizedForUser(dimensionId, user.resourceId())) {
-                    writeForbidden(response);
-                    return;
+                if (!isExempt(request)) {
+                    LoginUser user = UserContext.currentOrNull();
+                    if (user != null && user.resourceId() != null
+                            && !adminService.isAdmin(user.loginid())
+                            && !assessDimensionService.isAuthorizedForUser(dimensionId, user.resourceId())) {
+                        writeForbidden(response);
+                        return;
+                    }
                 }
             }
             filterChain.doFilter(request, response);

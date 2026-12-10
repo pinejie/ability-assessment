@@ -35,8 +35,10 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * IDP 填写流转实现（接口 4~8 + 撤回/驳回）。
@@ -138,9 +140,20 @@ public class IdpFillServiceImpl implements IdpFillService {
         if (req.getGoals().size() > 3) {
             throw new BusinessException(400, "绩效目标最多 3 条");
         }
+        // 重复选择在这里拦下：UX_idp_plan_item_item(plan_id, item_id) 唯一索引兜底
+        // 是 500「服务暂不可用」，对用户不友好（2026-12-10 实测同一能力项选两次触发）
+        Set<Long> picked = new HashSet<>();
+        Set<String> manualNames = new HashSet<>();
         for (IdpFillDTO.Part1Item item : req.getItems()) {
             if (item.getItemId() == null || item.getItemId() < 0) {
                 throw new BusinessException(400, "能力项 ID 非法");
+            }
+            if (item.getItemId() > 0 && !picked.add(item.getItemId())) {
+                throw new BusinessException(400, "能力项重复选择，请删除重复项后再提交");
+            }
+            if (item.getItemId() == 0 && item.getItemName() != null
+                    && !manualNames.add(item.getItemName().trim())) {
+                throw new BusinessException(400, "手填能力项名称重复，请删除重复项后再提交");
             }
         }
     }
@@ -518,13 +531,26 @@ public class IdpFillServiceImpl implements IdpFillService {
         return user;
     }
 
+    /**
+     * 留痕走 INSERT，dimension_id 必须显式赋值：无维度授权的参与者（上级/培养对象）
+     * 请求不带 X-Dimension-Id，DimensionContext 为空时租户拦截器不注入，
+     * 裸插会撞 uf_idp_log.dimension_id NOT NULL（2026-12-10 链路实测踩中）。
+     */
     private void writeLog(Long planId, String action, Long actorId, String detail) {
         IdpLog logRow = new IdpLog();
+        logRow.setDimensionId(planDimensionOf(planId));
         logRow.setPlanId(planId);
         logRow.setAction(action);
         logRow.setActorId(actorId);
         logRow.setDetail(detail);
         logMapper.insert(logRow);
+    }
+
+    private Long planDimensionOf(Long planId) {
+        Long dim = jdbc.query(
+                "SELECT dimension_id FROM uf_idp_plan WHERE id = ?",
+                rs -> rs.next() ? rs.getLong(1) : null, planId);
+        return dim != null && dim != 0 ? dim : null;
     }
 
     /**

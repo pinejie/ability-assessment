@@ -141,6 +141,25 @@ class IdpFillFlowTest {
         assertTrue(e.getMessage().contains("手填能力项"));
     }
 
+    @Test
+    @DisplayName("第一部分：同一能力项选两次→400 查重拦截（不落 DB 唯一索引 500）")
+    void part1RejectsDuplicateItem() {
+        PaTestData.loginAs(LEADER, "u" + LEADER);
+        // 请求里同一 itemId 出现两次：DB 的 UX_idp_plan_item_item(plan_id, item_id) 会炸
+        // DuplicateKeyException（500「服务暂不可用」），校验层应提前 400
+        IdpFillDTO.Part1Item dup = new IdpFillDTO.Part1Item();
+        dup.setItemId(paItemId);
+        dup.setTargetLevelName("优秀");
+        IdpFillDTO.Part1Request req = part1Req();
+        req.setItems(List.of(req.getItems().get(0), dup));
+        BusinessException e = assertThrows(BusinessException.class,
+                () -> fillService.submitPart1(planId, req));
+        assertEquals(400, e.getCode());
+        assertTrue(e.getMessage().contains("重复"));
+        assertEquals(0, statusOf(planId));
+        assertEquals(0, count("SELECT COUNT(*) FROM uf_idp_plan_item WHERE plan_id = " + planId));
+    }
+
     // ================================================================ 接口 6：草稿提交
 
     @Test

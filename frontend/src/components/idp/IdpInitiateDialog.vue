@@ -1,5 +1,11 @@
 <template>
-  <el-dialog v-model="visible" title="发起人才发展计划" width="640px" :close-on-click-modal="false">
+  <el-dialog v-model="visible" :title="prefill ? '重新发起人才发展计划' : '发起人才发展计划'"
+             width="640px" :close-on-click-modal="false">
+    <!-- 重新发起：原配置带不出来的部分明示，不静默丢 -->
+    <el-alert v-if="prefillWarnings.length" type="warning" :closable="false" class="idp-prefill-warn">
+      <template #title>按已作废计划 #{{ prefill?.planId }} 重新发起，以下内容请确认：</template>
+      <div v-for="(w, i) in prefillWarnings" :key="i">· {{ w }}</div>
+    </el-alert>
     <!-- 第一步：选人 + 周期 -->
     <el-form label-width="90px">
       <el-form-item label="培养对象" required>
@@ -115,7 +121,9 @@
 
     <template #footer>
       <el-button @click="visible = false">取消</el-button>
-      <el-button type="primary" :loading="submitting" @click="submit">发起</el-button>
+      <el-button type="primary" :loading="submitting" @click="submit">
+        {{ prefill ? '重新发起' : '发起' }}
+      </el-button>
     </template>
   </el-dialog>
 </template>
@@ -127,13 +135,19 @@
  * 关键口径（04 §3.5）：可选项全部由所填周期过滤派生——改周期即重算，
  * 界面上不出现超出周期的选项（不是先选后报错）；自定义改周期后超界已填日期直接清空。
  */
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import ResourceAutocomplete from '@/components/ResourceAutocomplete.vue'
 import { createIdpPlan, getIdpPaItems } from '@/api/idp'
+import type { IdpRelaunchDraft } from '@/types/idp'
 
 const visible = defineModel<boolean>({ required: true })
 const emit = defineEmits<{ created: [planId: number] }>()
+
+/** 重新发起预填：父组件传已作废计划的 RelaunchDraft（接口 11） */
+const props = defineProps<{ prefill?: IdpRelaunchDraft | null }>()
+const prefill = computed(() => props.prefill ?? null)
+const prefillWarnings = computed(() => prefill.value?.warnings ?? [])
 
 const form = reactive<{
   resourceId?: number
@@ -151,6 +165,50 @@ const form = reactive<{
 
 const customPeriod = ref<[string, string] | null>(null)
 const submitting = ref(false)
+
+// ------------------------------------------------ 重新发起预填
+
+// 打开弹窗时若有预填：先清后填。周期类型/年度/季度赋值会触发 monthChoices/
+// weekChoices 重算并默认全勾，所以要 nextTick 等勾选表重建完再按原配置覆写
+// （否则会被默认全勾盖掉跳选的月份/周次）。
+watch(visible, async open => {
+  if (!open) return
+  form.resourceId = undefined
+  form.leaderResourceId = undefined
+  form.remark = undefined
+  customPeriod.value = null
+  customIntervals.value = []
+  form.periodType = 1
+  form.periodYear = new Date().getFullYear() + 1
+  form.periodNo = undefined
+  form.reviewStrategy = 1
+  const p = prefill.value
+  if (!p) return
+  await nextTick()
+  form.resourceId = p.resourceId ?? undefined
+  form.periodType = (p.periodType ?? 1) as 1 | 2 | 3
+  if (p.periodYear) form.periodYear = p.periodYear
+  if (p.periodNo) form.periodNo = p.periodNo
+  form.reviewStrategy = (p.reviewStrategy ?? 1) as 1 | 2 | 3
+  if (form.periodType === 3) {
+    customPeriod.value = p.periodStart && p.periodEnd ? [p.periodStart, p.periodEnd] : null
+  }
+  form.leaderResourceId = p.leaderResourceId ?? undefined
+  form.remark = p.remark ?? undefined
+  // 原勾选/区间在勾选表重建后覆写
+  await nextTick()
+  if (form.reviewStrategy === 1 && p.monthNos) {
+    for (const c of monthChoices.value) {
+      if (c.value) monthChecked[c.key] = p.monthNos.includes(c.value)
+    }
+  } else if (form.reviewStrategy === 2 && p.weekNos) {
+    for (const c of weekChoices.value) {
+      weekChecked[c.key] = p.weekNos.includes(c.value)
+    }
+  } else if (form.reviewStrategy === 3 && p.intervals?.length) {
+    customIntervals.value = p.intervals.map(it => ({ start: it.start, end: it.end }))
+  }
+})
 
 // ------------------------------------------------ 周期边界（派生选项的数据源）
 
@@ -200,10 +258,13 @@ const monthChoices = computed<MonthChoice[]>(() => {
 const monthChecked = reactive<Record<string, boolean>>({})
 
 watch(monthChoices, choices => {
-  // 改周期即重算：按新周期重建勾选表，默认全勾
+  // 改周期即重算：按新周期重建勾选表，默认全勾。
+  // immediate：弹窗初开时年度默认 2027、monthChoices 一次成型且不再变，
+  // 不加 immediate 这条 watch 永不触发，勾选表是空 → 提交被「至少勾一个月份」拦死
+  // （2026-12-10 浏览器实测踩中：截图里 12 个复选框全部未勾）。
   for (const k of Object.keys(monthChecked)) delete monthChecked[k]
   for (const c of choices) monthChecked[c.key] = true
-})
+}, { immediate: true })
 
 const allMonthsChecked = computed(() =>
   monthChoices.value.length > 0 && monthChoices.value.every(c => monthChecked[c.key]),
@@ -244,7 +305,7 @@ const weekChecked = reactive<Record<string, boolean>>({})
 watch(weekChoices, choices => {
   for (const k of Object.keys(weekChecked)) delete weekChecked[k]
   for (const c of choices) weekChecked[c.key] = true
-})
+}, { immediate: true })
 
 const allWeeksChecked = computed(() =>
   weekChoices.value.length > 0 && weekChoices.value.every(c => weekChecked[c.key]),
@@ -410,6 +471,9 @@ const submit = async () => {
 </script>
 
 <style scoped>
+.idp-prefill-warn {
+  margin-bottom: 16px;
+}
 .idp-check-grid {
   display: flex;
   flex-wrap: wrap;

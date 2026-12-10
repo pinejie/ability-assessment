@@ -433,14 +433,14 @@ public class PaTaskVO {
         private String noticeError;
     }
 
-    /** 删除结果：只删任务与评价人，测评页保留 */
+    /** 删除结果：任务与评价人删除；测评页无其它任务引用时一并删除 */
     @Data
     public static class DeleteResult {
         private Long taskId;
         private Integer deletedRaterCount;
-        /** 关联的测评页 id —— 保留不删，可能仍被其他任务引用 */
+        /** 关联的测评页 id —— sheetKept=true 时仍被其它任务引用 */
         private Long sheetId;
-        /** 恒为 true，明确告知测评页未删 */
+        /** true = 测评页被其它任务引用而保留；false = 测评页已随任务删除 */
         private Boolean sheetKept;
     }
 

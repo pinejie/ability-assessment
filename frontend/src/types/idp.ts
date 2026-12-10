@@ -23,6 +23,29 @@ export type IdpPeriodStatus = 0 | 1 | 2 | 3
 
 // ------------------------------------------------ 接口 2/3：计划
 
+/** 重新发起预填（接口 11）：带不出来的部分进 warnings，不静默丢 */
+export interface IdpRelaunchDraft {
+  planId: number
+  /** 人员已不在人员表时为 null，页面由 HR 重选 */
+  resourceId: number | null
+  resourceName: string | null
+  departmentId: number | null
+  departmentName: string | null
+  leaderResourceId: number | null
+  leaderName: string | null
+  periodType: number
+  periodYear: number | null
+  periodNo: number | null
+  periodStart: string | null
+  periodEnd: string | null
+  reviewStrategy: number
+  monthNos: number[] | null
+  weekNos: number[] | null
+  intervals: { start: string; end: string }[] | null
+  remark: string | null
+  warnings: string[]
+}
+
 export interface IdpPlanRow {
   id: number
   planName: string

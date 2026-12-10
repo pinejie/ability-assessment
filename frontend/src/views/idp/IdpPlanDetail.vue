@@ -119,7 +119,10 @@
           手动提前结束
         </el-button>
         <el-button v-if="detail.status <= 3" type="danger" plain @click="voidVisible = true">
-          作废
+          撤回
+        </el-button>
+        <el-button v-if="detail.status === 5" type="primary" plain @click="goRelaunch">
+          重新发起
         </el-button>
       </div>
     </div>
@@ -133,12 +136,16 @@
         <el-button type="warning" :loading="acting" @click="doFinish">确认结束</el-button>
       </template>
     </el-dialog>
-    <el-dialog v-model="voidVisible" title="作废计划" width="440px">
-      <p class="idp-dialog-note">作废后计划只读保留（发错人、选错周期等场景）；原因必填留痕。</p>
-      <el-input v-model="reason" type="textarea" :rows="3" placeholder="作废原因（必填）" />
+    <el-dialog v-model="voidVisible" title="撤回计划" width="440px">
+      <el-alert type="warning" :closable="false" class="idp-void-alert">
+        <template #title>撤回后计划作废，不可恢复</template>
+        双方已填内容保留在系统里但计划不再流转；撤回原因将以通知发送给培养对象与直接上级。
+      </el-alert>
+      <el-input v-model="reason" type="textarea" :rows="3"
+                placeholder="撤回原因（必填，将通知本人与上级）" />
       <template #footer>
         <el-button @click="voidVisible = false">取消</el-button>
-        <el-button type="danger" :loading="acting" @click="doVoid">确认作废</el-button>
+        <el-button type="danger" :loading="acting" @click="doVoid">确认撤回</el-button>
       </template>
     </el-dialog>
   </div>
@@ -248,18 +255,23 @@ const doFinish = async () => {
 
 const doVoid = async () => {
   if (!reason.value.trim()) {
-    ElMessage.warning('请填写作废原因')
+    ElMessage.warning('请填写撤回原因')
     return
   }
   acting.value = true
   try {
     await voidIdpPlan(planId.value, reason.value.trim())
     voidVisible.value = false
-    ElMessage.success('计划已作废')
+    ElMessage.success('计划已撤回，通知已发送给本人与上级')
     load()
   } finally {
     acting.value = false
   }
+}
+
+/** 已作废 → 跳列表页点同款「重新发起」入口（预填由列表页接口 11 取） */
+const goRelaunch = () => {
+  router.push({ path: '/idp/plans', query: { relaunch: String(planId.value) } })
 }
 </script>
 
@@ -394,5 +406,8 @@ const doVoid = async () => {
   margin: 0 0 10px;
   font-size: 13px;
   color: var(--color-text-secondary, #4e5969);
+}
+.idp-void-alert {
+  margin-bottom: 12px;
 }
 </style>

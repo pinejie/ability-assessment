@@ -708,18 +708,42 @@ class PaTaskOpServiceTest {
     // ================================================================ 删除
 
     @Test
-    @DisplayName("删除：只删任务与评价人，测评页保留")
-    void deleteKeepsSheet() {
+    @DisplayName("删除：无其它任务引用时，任务、评价人与测评报告页一并删除")
+    void deleteCascadesSheetWhenUnreferenced() {
         submitAll();
         opService.voidTask(taskId, voidReq("删掉这条任务", true));
 
         PaTaskVO.DeleteResult r = opService.delete(taskId);
 
         assertEquals(3, r.getDeletedRaterCount().intValue());
-        assertTrue(r.getSheetKept(), "测评页恒保留");
+        assertFalse(r.getSheetKept(), "没有其它任务引用，测评页应随任务删除");
         assertEquals(sheetId, r.getSheetId());
         assertEquals(0, count("SELECT COUNT(*) FROM uf_assess_task WHERE id = " + taskId));
+        assertEquals(0, count("SELECT COUNT(*) FROM uf_pa_sheet WHERE id = " + sheetId));
+        assertEquals(0, count("SELECT COUNT(*) FROM uf_pa_sheet_item WHERE sheet_id = " + sheetId));
+        assertEquals(0, count("SELECT COUNT(*) FROM uf_pa_rating WHERE sheet_id = " + sheetId));
+    }
+
+    @Test
+    @DisplayName("删除：测评页仍被其它任务引用时保留（人+年页面是共享的）")
+    void deleteKeepsSheetWhenReferencedByOtherTask() {
+        submitAll();
+        // 同一人同一年度复用同一页（见「重新发起」用例），这条任务还引用着 sheetId
+        long otherTaskId = createTaskFor(PaTestData.TARGET);
+        assertEquals(sheetId, jdbc.queryForObject(
+                "SELECT sheet_id FROM uf_assess_task WHERE id = ?", Long.class, otherTaskId));
+
+        opService.voidTask(taskId, voidReq("撤回后删除", true));
+        PaTaskVO.DeleteResult r = opService.delete(taskId);
+
+        assertTrue(r.getSheetKept(), "另一条任务还在引用，页面必须保留");
         assertEquals(1, count("SELECT COUNT(*) FROM uf_pa_sheet WHERE id = " + sheetId));
+
+        // 第二条任务也撤回删除后，页面才随最后一条任务一起清掉
+        opService.voidTask(otherTaskId, voidReq("第二条也删", true));
+        PaTaskVO.DeleteResult r2 = opService.delete(otherTaskId);
+        assertFalse(r2.getSheetKept(), "最后一条任务删除后，页面无人引用，应一并删除");
+        assertEquals(0, count("SELECT COUNT(*) FROM uf_pa_sheet WHERE id = " + sheetId));
     }
 
     @Test

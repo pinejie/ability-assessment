@@ -30,6 +30,7 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -528,6 +529,22 @@ public class IdpPlanServiceImpl implements IdpPlanService {
         return logs.isEmpty() ? null : logs.get(0).getDetail();
     }
 
+    /** 从「发起」留痕里截回发起说明：detail 尾部「说明=xxx」，没有则 null */
+    private String remarkFromLog(Long planId) {
+        List<IdpLog> logs = logMapper.selectList(new LambdaQueryWrapper<IdpLog>()
+                .eq(IdpLog::getPlanId, planId).eq(IdpLog::getAction, "发起")
+                .orderByDesc(IdpLog::getId));
+        if (logs.isEmpty()) {
+            return null;
+        }
+        String detail = logs.get(0).getDetail();
+        if (detail == null) {
+            return null;
+        }
+        int idx = detail.indexOf("说明=");
+        return idx < 0 ? null : detail.substring(idx + "说明=".length());
+    }
+
     private List<IdpPlanVO.DetailRow> loadDetails(Long planId) {
         // 本批只用 BaseMapper，明细行转 VO（含责任人姓名解析）
         List<com.company.ability.idp.entity.IdpDetail> details =
@@ -628,6 +645,141 @@ public class IdpPlanServiceImpl implements IdpPlanService {
             throw new BusinessException(ERR_STATE_ILLEGAL, "计划状态已变化，请刷新后重试");
         }
         writeLog(planId, "作废", user.resourceId(), req.getReason());
+        notifyVoid(planId, req.getReason());
+    }
+
+    /**
+     * 作废通知本人 + 上级（2026-12-10 撤回功能，对齐测评任务撤回口径）。
+     *
+     * <p>以前作废是悄悄发生的：当事人下一次点进计划才发现页面只读了。对齐测评撤回后
+     * 原因随通知外发——它会被当事人看到，操作时就要按「给别人看的话」来写。</p>
+     *
+     * <p>推送失败不回滚作废（同发起 notifyLeader 口径）：通知丢了可以补发，
+     * 状态错改回来成本更高。</p>
+     */
+    private void notifyVoid(long planId, String reason) {
+        IdpPlan plan = planMapper.selectById(planId);
+        if (plan == null) {
+            return;
+        }
+        IdpPerson person;
+        try {
+            person = loadPerson(plan.getResourceId());
+        } catch (Exception e) {
+            // 人员已不在泛微（离职清理等）：本人通知发不了，上级照发
+            log.warn("作废通知查培养对象失败 planId={}: {}", planId, e.getMessage());
+            person = null;
+        }
+        String title = "IDP 计划已作废";
+        String head = "您的人才发展计划「"
+                + (person == null ? "本人" : person.name()) + " · " + plan.getPlanName()
+                + "」已被作废，无需再填写或复盘。";
+        String content = head + "作废原因：" + reason;
+        for (Long receiverId : new Long[]{plan.getResourceId(), plan.getLeaderResourceId()}) {
+            if (receiverId == null || receiverId <= 0) {
+                continue;
+            }
+            try {
+                pushService.writeSingle(receiverId, null, title, content, null,
+                        new com.company.ability.service.AssessPushService.FillPaths(
+                                "/idp/plans/" + planId, "/m/idp/plan/" + planId),
+                        com.company.ability.service.AssessPushService.Hint.CLICK_AND_ENTRY);
+            } catch (Exception e) {
+                log.error("IDP 作废推送失败 planId={}, receiverId={}", planId, receiverId, e);
+            }
+        }
+    }
+
+    /**
+     * 重新发起的预填数据（接口 11，对齐测评任务 relaunchDraft）。
+     *
+     * <p>只回「原计划当初是什么」，不判断「现在还能不能原样发起」：人员是否还在维度授权内、
+     * 同期是否已建了新计划，这些都由 {@code warnings} 用中文说出来，由 create 时的
+     * 既有校验最终把关 —— 预填只是省掉重填，不放松任何发起规则。</p>
+     */
+    @Override
+    public IdpPlanDTO.RelaunchDraft relaunchDraft(Long planId) {
+        LoginUser user = requireLogin();
+        requireHr(DimensionContext.getOrDefault());
+        IdpPlan plan = planMapper.selectById(planId);
+        if (plan == null) {
+            throw new BusinessException(ERR_NOT_FOUND, "计划不存在");
+        }
+        if (plan.getStatus() != ST_CANCELLED) {
+            throw new BusinessException(ERR_STATE_ILLEGAL, "仅已作废的计划可重新发起");
+        }
+
+        IdpPlanDTO.RelaunchDraft draft = new IdpPlanDTO.RelaunchDraft();
+        draft.setPlanId(planId);
+        draft.setPeriodType(plan.getPeriodType());
+        draft.setPeriodYear(plan.getPeriodYear());
+        draft.setPeriodNo(plan.getPeriodNo());
+        draft.setPeriodStart(plan.getPeriodStart());
+        draft.setPeriodEnd(plan.getPeriodEnd());
+        draft.setReviewStrategy(plan.getReviewStrategy());
+        draft.setRemark(remarkFromLog(planId));
+
+        List<String> warnings = new ArrayList<>();
+
+        // 培养对象：人员还在就原样带回（含部门快照）；不在泛微了就只提示
+        try {
+            IdpPerson person = loadPerson(plan.getResourceId());
+            draft.setResourceId(person.id());
+            draft.setResourceName(person.name());
+            draft.setDepartmentId(person.departmentId());
+            draft.setDepartmentName(person.departmentName());
+        } catch (Exception e) {
+            warnings.add("原计划的培养对象（id=" + plan.getResourceId() + "）已不在人员表中，请重新选择");
+        }
+        try {
+            IdpPerson leader = loadPerson(plan.getLeaderResourceId());
+            draft.setLeaderResourceId(leader.id());
+            draft.setLeaderName(leader.name());
+        } catch (Exception e) {
+            warnings.add("原计划的直接上级（id=" + plan.getLeaderResourceId() + "）已不在人员表中，发起时将按泛微组织关系重新带出");
+        }
+
+        // 原复盘区间：区间行就是当初生成的那批，按策略还原成勾选号/区间起止。
+        // 注意 period_no 是顺序号（1..N），不是当初勾选的月份/周次号（跳选时错位）：
+        // 月份号从 period_start 的月份取；周次号 = 距周期起始日过了几个整 7 天 + 1
+        // （与 IdpPeriodGenerator.byWeek 的编号口径一致）。
+        List<Map<String, Object>> periods = jdbc.queryForList(
+                "SELECT period_no, period_start, period_end FROM uf_idp_review_period"
+                        + " WHERE plan_id = ? ORDER BY period_no", planId);
+        if (plan.getReviewStrategy() == STRATEGY_MONTH) {
+            draft.setMonthNos(periods.stream()
+                    .map(r -> ((java.sql.Date) r.get("period_start")).toLocalDate().getMonthValue())
+                    .toList());
+        } else if (plan.getReviewStrategy() == STRATEGY_WEEK) {
+            LocalDate weekBase = plan.getPeriodStart();
+            draft.setWeekNos(periods.stream()
+                    .map(r -> {
+                        LocalDate start = ((java.sql.Date) r.get("period_start")).toLocalDate();
+                        return (int) (ChronoUnit.DAYS.between(weekBase, start) / 7) + 1;
+                    })
+                    .toList());
+        } else {
+            draft.setIntervals(periods.stream().map(r -> {
+                IdpPlanDTO.IntervalDTO dto = new IdpPlanDTO.IntervalDTO();
+                dto.setStart(((java.sql.Date) r.get("period_start")).toLocalDate());
+                dto.setEnd(((java.sql.Date) r.get("period_end")).toLocalDate());
+                return dto;
+            }).toList());
+        }
+        if (periods.isEmpty()) {
+            warnings.add("原计划没有复盘区间记录，请重新选择复盘策略");
+        }
+
+        // 同期是否已建了新计划：有就提示一句，不拦 —— 由 create 的查重最终拒绝
+        Integer dup = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM uf_idp_plan WHERE resource_id = ? AND status IN (0,1,2,3)",
+                Integer.class, plan.getResourceId());
+        if (dup != null && dup > 0) {
+            warnings.add("该人员当前已有进行中的发展计划，重新发起前需先处理在途计划");
+        }
+
+        draft.setWarnings(warnings);
+        return draft;
     }
 
     /**
@@ -810,12 +962,25 @@ public class IdpPlanServiceImpl implements IdpPlanService {
         return user;
     }
 
+    /**
+     * 留痕走 INSERT，dimension_id 必须显式赋值：无维度授权的参与者（上级/培养对象）
+     * 请求不带 X-Dimension-Id，DimensionContext 为空时租户拦截器不注入，
+     * 裸插会撞 uf_idp_log.dimension_id NOT NULL（2026-12-10 链路实测踩中）。
+     */
     private void writeLog(Long planId, String action, Long actorId, String detail) {
         IdpLog logRow = new IdpLog();
+        logRow.setDimensionId(planDimensionOf(planId));
         logRow.setPlanId(planId);
         logRow.setAction(action);
         logRow.setActorId(actorId);
         logRow.setDetail(detail);
         logMapper.insert(logRow);
+    }
+
+    private Long planDimensionOf(Long planId) {
+        Long dim = jdbc.query(
+                "SELECT dimension_id FROM uf_idp_plan WHERE id = ?",
+                rs -> rs.next() ? rs.getLong(1) : null, planId);
+        return dim != null && dim != 0 ? dim : null;
     }
 }

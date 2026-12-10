@@ -673,15 +673,17 @@ const doRetry = async (row: PaTaskItem) => {
 
 /**
  * 删除已作废的任务。
- * 只删任务与评价人（评价链接随之失效），该人员的测评页保留 —— 那张「人+年」的页面
- * 可能还被别的任务引用，删不得。弹窗里把这点讲明白，免得用户以为数据全清了。
+ * 任务与评价人删除（评价链接随之失效）；测评页只在没有其它任务引用时一并删除，
+ * 被引用则保留 —— 那张「人+年」的页面是共享的。弹窗里把这点讲明白，
+ * 免得用户以为报告页一定还在。
  */
 const doDelete = async (row: PaTaskItem) => {
   try {
     await ElMessageBox.confirm(
       `确定删除 ${row.targetName ?? '该人员'} ${row.year} 年度这条「${row.statusName}」任务吗？\n\n` +
       '· 任务记录与评价链接将被删除，无法恢复\n' +
-      '· 该人员的测评页会保留，可在「测评报告」中查看',
+      '· 没有其它任务引用的测评页（含报告）将一并删除\n' +
+      '· 被其它任务引用的测评页会保留',
       '确认删除任务',
       { type: 'warning', confirmButtonText: '确认删除', cancelButtonText: '再想想' }
     )
@@ -689,8 +691,8 @@ const doDelete = async (row: PaTaskItem) => {
     return
   }
   try {
-    await deletePaTask(row.taskId)
-    ElMessage.success('任务已删除，测评页已保留')
+    const res = await deletePaTask(row.taskId)
+    ElMessage.success(res.sheetKept ? '任务已删除，测评页被其它任务引用，已保留' : '任务及其测评报告已删除')
     load()
   } catch {
     // 统一提示

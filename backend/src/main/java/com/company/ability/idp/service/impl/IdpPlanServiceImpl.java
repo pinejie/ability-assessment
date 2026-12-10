@@ -1,0 +1,750 @@
+package com.company.ability.idp.service.impl;
+
+import com.company.ability.context.DimensionContext;
+import com.company.ability.dto.PageResult;
+import com.company.ability.entity.PaSheet;
+import com.company.ability.exception.BusinessException;
+import com.company.ability.idp.entity.IdpGoal;
+import com.company.ability.idp.entity.IdpLog;
+import com.company.ability.idp.entity.IdpPlan;
+import com.company.ability.idp.entity.IdpPlanItem;
+import com.company.ability.idp.entity.IdpReviewPeriod;
+import com.company.ability.idp.mapper.IdpGoalMapper;
+import com.company.ability.idp.mapper.IdpLogMapper;
+import com.company.ability.idp.mapper.IdpPlanItemMapper;
+import com.company.ability.idp.mapper.IdpPlanMapper;
+import com.company.ability.idp.mapper.IdpReviewPeriodMapper;
+import com.company.ability.idp.service.IdpPlanService;
+import com.company.ability.idp.service.dto.IdpPlanDTO;
+import com.company.ability.idp.service.vo.IdpPlanVO;
+import com.company.ability.security.LoginUser;
+import com.company.ability.security.UserContext;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.stream.Collectors;
+
+/**
+ * IDP 计划主链路实现（接口 1/2/3/9/10）。
+ *
+ * <p>权限口径（§5.2，服务层逐接口校验）：HR 身份 = 系统管理员 ∪ 本维度维度管理员
+ * （{@code uf_assess_dimension_auth.TYPE_RESOURCE}，合并后即维度权限唯一真相源）；
+ * 培养对象限本维度（Q6：发起时按人员分部授权校验）；上级/本人可见性按主表列判定。</p>
+ *
+ * <p>留痕：所有写操作同事务写 {@code uf_idp_log}（T10 原则）。</p>
+ */
+@Slf4j
+@Service
+@RequiredArgsConstructor
+public class IdpPlanServiceImpl implements IdpPlanService {
+
+    static final int ERR_DUPLICATE = 40901;
+    static final int ERR_STATE_ILLEGAL = 40902;
+    static final int ERR_FORBIDDEN = 40903;
+    static final int ERR_NOT_FOUND = 40904;
+    static final int ERR_INTERVAL = 40905;
+
+    /** uf_idp_plan.status */
+    static final int ST_DRAFT_HR = 0;          // 待上级填写
+    static final int ST_BOTH_FILLING = 1;      // 双方填写中
+    static final int ST_MERGING = 2;           // 待合并
+    static final int ST_EXECUTING = 3;         // 执行中
+    static final int ST_FINISHED = 4;          // 已结束
+    static final int ST_CANCELLED = 5;         // 已作废
+
+    /** 复盘策略 */
+    static final int STRATEGY_MONTH = 1;
+    static final int STRATEGY_WEEK = 2;
+    static final int STRATEGY_CUSTOM = 3;
+
+    private final IdpPlanMapper planMapper;
+    private final IdpGoalMapper goalMapper;
+    private final IdpPlanItemMapper planItemMapper;
+    private final IdpReviewPeriodMapper periodMapper;
+    private final IdpLogMapper logMapper;
+    private final IdpPeriodGenerator periodGenerator;
+    private final JdbcTemplate jdbc;
+    private final com.company.ability.service.AssessDimensionService dimensionService;
+    private final com.company.ability.idp.mapper.IdpDetailMapper idpDetailMapper;
+    private final com.company.ability.service.AdminService adminService;
+    private final com.company.ability.service.AssessPushService pushService;
+
+    // ================================================================ 接口 1：发起
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public IdpPlanVO.Detail create(IdpPlanDTO.CreateRequest req) {
+        LoginUser user = requireLogin();
+        requireHr(DimensionContext.getOrDefault());
+
+        // 1. 培养对象：本维度人员（Q6），泛微在岗
+        IdpPerson person = loadPerson(req.getResourceId());
+        if (!isPersonInDimension(req.getResourceId(), person.subcompanyId)) {
+            throw new BusinessException(ERR_FORBIDDEN,
+                    "「" + person.name + "」不属于当前维度授权的人员范围，培养对象只能选本维度人员");
+        }
+
+        // 2. 直接上级：显式传入或按泛微 managerid 快照
+        Long leaderId = req.getLeaderResourceId() != null ? req.getLeaderResourceId() : person.managerId;
+        if (leaderId == null || leaderId <= 0) {
+            throw new BusinessException(400, "「" + person.name + "」在泛微中未维护直接上级，请先在泛微补齐组织关系");
+        }
+        IdpPerson leader = loadPerson(leaderId);
+
+        // 3. 周期起止
+        LocalDate periodStart;
+        LocalDate periodEnd;
+        Integer periodYear = req.getPeriodYear();
+        Integer periodNo = req.getPeriodNo();
+        if (req.getPeriodType() == 1) {
+            if (periodYear == null) {
+                throw new BusinessException(400, "年度计划必须指定年度");
+            }
+            periodStart = LocalDate.of(periodYear, 1, 1);
+            periodEnd = LocalDate.of(periodYear, 12, 31);
+        } else if (req.getPeriodType() == 2) {
+            if (periodYear == null || periodNo == null || periodNo < 1 || periodNo > 4) {
+                throw new BusinessException(400, "季度计划必须指定年度与季度（1-4）");
+            }
+            periodStart = LocalDate.of(periodYear, (periodNo - 1) * 3 + 1, 1);
+            periodEnd = periodStart.plusMonths(3).minusDays(1);
+        } else if (req.getPeriodType() == 3) {
+            if (req.getPeriodStart() == null || req.getPeriodEnd() == null) {
+                throw new BusinessException(400, "自定义计划必须指定周期起止日期");
+            }
+            if (req.getPeriodStart().isAfter(req.getPeriodEnd())) {
+                throw new BusinessException(400, "周期起始日期不能晚于截止日期");
+            }
+            periodStart = req.getPeriodStart();
+            periodEnd = req.getPeriodEnd();
+            periodYear = null;
+            periodNo = null;
+        } else {
+            throw new BusinessException(400, "周期类型非法（1 年度 / 2 季度 / 3 自定义）");
+        }
+
+        // 4. 复盘区间生成（三种策略，允许跳选留空窗）
+        List<IdpPeriodGenerator.Interval> intervals = generateIntervals(req, periodStart, periodEnd);
+
+        // 5. 查重：同人同期重叠（§4.2 T1 唯一性）
+        Integer dup = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM uf_idp_plan"
+                        + " WHERE resource_id = ? AND status IN (0,1,2,3)"
+                        + " AND period_start <= ? AND period_end >= ?",
+                Integer.class, req.getResourceId(), periodEnd, periodStart);
+        if (dup != null && dup > 0) {
+            throw new BusinessException(ERR_DUPLICATE,
+                    "「" + person.name + "」在该时间段已有进行中的发展计划，同一人同期不能重叠");
+        }
+
+        // 6. 建计划（plan_name 三模板 Q7）
+        IdpPlan plan = new IdpPlan();
+        plan.setResourceId(req.getResourceId());
+        plan.setLeaderResourceId(leaderId);
+        plan.setDepartmentId(person.departmentId);
+        plan.setDepartmentName(person.departmentName);
+        plan.setPostId(person.postId);
+        plan.setPostName(person.postName);
+        plan.setPlanName(buildPlanName(req.getPeriodType(), periodYear, periodNo,
+                periodStart, periodEnd, person.name));
+        plan.setPeriodType(req.getPeriodType());
+        plan.setPeriodYear(periodYear);
+        plan.setPeriodNo(periodNo);
+        plan.setPeriodStart(periodStart);
+        plan.setPeriodEnd(periodEnd);
+        plan.setReviewStrategy(req.getReviewStrategy());
+        plan.setStatus(ST_DRAFT_HR);
+        plan.setTotalPeriodCount(intervals.size());
+        plan.setDonePeriodCount(0);
+        plan.setTotalProgress(BigDecimal.ZERO);
+        plan.setCreateBy(user.resourceId());
+        planMapper.insert(plan);
+
+        // 7. 区间行
+        for (IdpPeriodGenerator.Interval interval : intervals) {
+            IdpReviewPeriod rp = new IdpReviewPeriod();
+            rp.setPlanId(plan.getId());
+            rp.setPeriodNo(interval.periodNo());
+            rp.setPeriodStart(interval.start());
+            rp.setPeriodEnd(interval.end());
+            rp.setReviewDeadline(interval.deadline());
+            rp.setStatus(0);
+            periodMapper.insert(rp);
+        }
+
+        // 8. 留痕 + 推送上级
+        writeLog(plan.getId(), "发起", user.resourceId(),
+                "发起「" + plan.getPlanName() + "」，复盘策略=" + strategyName(req.getReviewStrategy())
+                        + "，区间数=" + intervals.size()
+                        + (req.getRemark() == null ? "" : "，说明=" + req.getRemark()));
+        notifyLeader(plan, leaderId, person.name, req.getRemark());
+
+        return detail(plan.getId());
+    }
+
+    private List<IdpPeriodGenerator.Interval> generateIntervals(
+            IdpPlanDTO.CreateRequest req, LocalDate periodStart, LocalDate periodEnd) {
+        try {
+            if (req.getReviewStrategy() == STRATEGY_MONTH) {
+                return periodGenerator.byMonth(periodStart, periodEnd, req.getMonthNos());
+            }
+            if (req.getReviewStrategy() == STRATEGY_WEEK) {
+                return periodGenerator.byWeek(periodStart, periodEnd, req.getWeekNos());
+            }
+            if (req.getReviewStrategy() == STRATEGY_CUSTOM) {
+                List<LocalDate[]> raw = req.getIntervals() == null ? List.of()
+                        : req.getIntervals().stream()
+                        .map(i -> new LocalDate[]{i.getStart(), i.getEnd()}).toList();
+                return periodGenerator.custom(periodStart, periodEnd, raw);
+            }
+            throw new BusinessException(400, "复盘策略非法（1 按月 / 2 按周 / 3 自定义）");
+        } catch (IdpPeriodGenerator.IntervalValidationException e) {
+            throw new BusinessException(ERR_INTERVAL, e.getMessage());
+        }
+    }
+
+    /** plan_name 三模板（Q7）：不带岗位名，系统生成，HR 无输入框 */
+    static String buildPlanName(int periodType, Integer year, Integer no,
+                                LocalDate start, LocalDate end, String name) {
+        return switch (periodType) {
+            case 1 -> year + name + "个人发展计划";
+            case 2 -> year + "Q" + no + name + "个人发展计划";
+            default -> fmtYM(start) + "-" + fmtYM(end) + name + "个人发展计划";
+        };
+    }
+
+    private static String fmtYM(LocalDate d) {
+        return d.getYear() + "." + String.format("%02d", d.getMonthValue());
+    }
+
+    private static String strategyName(int strategy) {
+        return switch (strategy) {
+            case STRATEGY_MONTH -> "按月";
+            case STRATEGY_WEEK -> "按周";
+            case STRATEGY_CUSTOM -> "自定义";
+            default -> String.valueOf(strategy);
+        };
+    }
+
+    /** 推送上级（复用测评推送通道；落地页在核心开发第二批补路由后接入） */
+    private void notifyLeader(IdpPlan plan, Long leaderId, String targetName, String remark) {
+        try {
+            String content = "您的人才发展计划「" + targetName + " · " + plan.getPlanName()
+                    + "」已发起，请填写第一部分（绩效目标与优先发展能力项）。"
+                    + (remark == null ? "" : "发起说明：" + remark);
+            pushService.writeSingle(leaderId, null, "IDP 计划待填写",
+                    content, null,
+                    new com.company.ability.service.AssessPushService.FillPaths(
+                            "/idp/plans/" + plan.getId() + "/part1", "/m/idp/plan/" + plan.getId()),
+                    com.company.ability.service.AssessPushService.Hint.CLICK_AND_ENTRY);
+        } catch (Exception e) {
+            // 推送失败不回滚发起（Q14 §8.6.4 同款口径）
+            log.error("IDP 发起推送上级失败 planId={}", plan.getId(), e);
+        }
+    }
+
+    // ================================================================ 接口 2：列表
+
+    @Override
+    public PageResult<IdpPlanVO.Row> list(IdpPlanDTO.ListQuery query) {
+        LoginUser user = requireLogin();
+        long dimensionId = DimensionContext.getOrDefault();
+
+        String scope = query.getScope() == null ? "mine" : query.getScope();
+        StringBuilder where = new StringBuilder(" WHERE 1=1");
+        List<Object> args = new ArrayList<>();
+        switch (scope) {
+            case "mine" -> {
+                where.append(" AND p.resource_id = ?");
+                args.add(user.resourceId());
+            }
+            case "subordinate" -> {
+                where.append(" AND p.leader_resource_id = ?");
+                args.add(user.resourceId());
+            }
+            case "all" -> {
+                requireHr(dimensionId);
+            }
+            default -> throw new BusinessException(400, "scope 非法（mine / subordinate / all）");
+        }
+        if (query.getStatus() != null) {
+            where.append(" AND p.status = ?");
+            args.add(query.getStatus());
+        }
+        if (query.getPeriodYear() != null) {
+            where.append(" AND p.period_year = ?");
+            args.add(query.getPeriodYear());
+        }
+        if (query.getDepartmentId() != null) {
+            where.append(" AND p.department_id = ?");
+            args.add(query.getDepartmentId());
+        }
+
+        int pageNum = query.getPageNum() == null ? 1 : Math.max(1, query.getPageNum());
+        int pageSize = query.getPageSize() == null ? 10 : Math.min(100, Math.max(1, query.getPageSize()));
+
+        Long total = jdbc.queryForObject("SELECT COUNT(*) FROM uf_idp_plan p" + where,
+                Long.class, args.toArray());
+
+        // WHERE 参数在前，OFFSET/FETCH 两个分页参数追加在后
+        List<Object> pageArgs = new ArrayList<>(args);
+        pageArgs.add((long) (pageNum - 1) * pageSize);
+        pageArgs.add((long) pageSize);
+        List<IdpPlan> rows = jdbc.query(
+                "SELECT p.* FROM uf_idp_plan p" + where + " ORDER BY p.create_time DESC, p.id DESC"
+                        + " OFFSET ? ROWS FETCH NEXT ? ROWS ONLY",
+                (rs, i) -> {
+                    IdpPlan plan = new IdpPlan();
+                    plan.setId(rs.getLong("id"));
+                    plan.setPlanName(rs.getString("plan_name"));
+                    plan.setResourceId(rs.getLong("resource_id"));
+                    plan.setLeaderResourceId(rs.getLong("leader_resource_id"));
+                    plan.setDepartmentName(rs.getString("department_name"));
+                    plan.setPostName(rs.getString("post_name"));
+                    plan.setPeriodType(rs.getInt("period_type"));
+                    plan.setPeriodYear(rs.getObject("period_year") == null ? null : rs.getInt("period_year"));
+                    plan.setPeriodNo(rs.getObject("period_no") == null ? null : rs.getInt("period_no"));
+                    plan.setPeriodStart(rs.getObject("period_start", LocalDate.class));
+                    plan.setPeriodEnd(rs.getObject("period_end", LocalDate.class));
+                    plan.setReviewStrategy(rs.getInt("review_strategy"));
+                    plan.setStatus(rs.getInt("status"));
+                    plan.setTotalPeriodCount(rs.getInt("total_period_count"));
+                    plan.setDonePeriodCount(rs.getInt("done_period_count"));
+                    plan.setTotalProgress(rs.getBigDecimal("total_progress"));
+                    plan.setEndType(rs.getObject("end_type") == null ? null : rs.getInt("end_type"));
+                    plan.setCreateTime(rs.getObject("create_time", java.time.LocalDateTime.class));
+                    return plan;
+                }, pageArgs.toArray());
+
+        // currentPeriodId → 区间截止日；姓名批量补
+        List<IdpPlanVO.Row> voList = rows.stream().map(p -> {
+            IdpPlanVO.Row row = new IdpPlanVO.Row();
+            row.setId(p.getId());
+            row.setPlanName(p.getPlanName());
+            row.setResourceId(p.getResourceId());
+            row.setLeaderResourceId(p.getLeaderResourceId());
+            row.setDepartmentName(p.getDepartmentName());
+            row.setPostName(p.getPostName());
+            row.setPeriodType(p.getPeriodType());
+            row.setPeriodYear(p.getPeriodYear());
+            row.setPeriodNo(p.getPeriodNo());
+            row.setPeriodStart(p.getPeriodStart());
+            row.setPeriodEnd(p.getPeriodEnd());
+            row.setReviewStrategy(p.getReviewStrategy());
+            row.setStatus(p.getStatus());
+            row.setTotalPeriodCount(p.getTotalPeriodCount());
+            row.setDonePeriodCount(p.getDonePeriodCount());
+            row.setTotalProgress(p.getTotalProgress());
+            row.setEndType(p.getEndType());
+            row.setCreateTime(p.getCreateTime());
+            return row;
+        }).collect(Collectors.toList());
+
+        fillNames(voList);
+        fillCurrentPeriodEnd(voList);
+
+        PageResult<IdpPlanVO.Row> page = new PageResult<>(voList, total == null ? 0 : total, pageNum, pageSize);
+        return page;
+    }
+
+    private void fillNames(List<IdpPlanVO.Row> rows) {
+        List<Long> ids = new ArrayList<>();
+        for (IdpPlanVO.Row r : rows) {
+            ids.add(r.getResourceId());
+            ids.add(r.getLeaderResourceId());
+        }
+        Map<Long, String> names = namesOf(ids);
+        for (IdpPlanVO.Row r : rows) {
+            r.setResourceName(names.get(r.getResourceId()));
+            r.setLeaderName(names.get(r.getLeaderResourceId()));
+        }
+    }
+
+    private void fillCurrentPeriodEnd(List<IdpPlanVO.Row> rows) {
+        List<Long> periodIds = rows.stream()
+                .filter(r -> r.getCurrentPeriodEnd() == null)
+                .map(IdpPlanVO.Row::getId).toList();
+        if (periodIds.isEmpty()) {
+            return;
+        }
+        // VO 行没有 currentPeriodId 字段，直接按 plan 批量查当前区间的截止日
+        String in = rows.stream().map(r -> String.valueOf(r.getId())).collect(Collectors.joining(","));
+        Map<Long, LocalDate> ends = new HashMap<>();
+        jdbc.query("SELECT r.plan_id, r.period_end FROM uf_idp_review_period r"
+                        + " WHERE r.plan_id IN (" + in + ") AND r.status = 1", rs -> {
+                    ends.put(rs.getLong("plan_id"), rs.getObject("period_end", LocalDate.class));
+                });
+        for (IdpPlanVO.Row r : rows) {
+            r.setCurrentPeriodEnd(ends.get(r.getId()));
+        }
+    }
+
+    private Map<Long, String> namesOf(List<Long> ids) {
+        List<Long> distinct = ids.stream().filter(java.util.Objects::nonNull).distinct().toList();
+        if (distinct.isEmpty()) {
+            return Map.of();
+        }
+        String in = distinct.stream().map(String::valueOf).collect(Collectors.joining(","));
+        return jdbc.queryForList("SELECT id, lastname FROM HrmResource WHERE id IN (" + in + ")")
+                .stream().collect(Collectors.toMap(
+                        m -> ((Number) m.get("id")).longValue(),
+                        m -> (String) m.get("lastname"), (a, b) -> a));
+    }
+
+    // ================================================================ 接口 3：详情
+
+    @Override
+    public IdpPlanVO.Detail detail(Long planId) {
+        LoginUser user = requireLogin();
+        IdpPlan plan = requirePlan(planId);
+        requireReadable(plan, user);
+
+        IdpPlanVO.Detail d = new IdpPlanVO.Detail();
+        d.setId(plan.getId());
+        d.setPlanName(plan.getPlanName());
+        d.setDimensionId(plan.getDimensionId());
+        d.setResourceId(plan.getResourceId());
+        d.setLeaderResourceId(plan.getLeaderResourceId());
+        d.setDepartmentId(plan.getDepartmentId());
+        d.setDepartmentName(plan.getDepartmentName());
+        d.setPostId(plan.getPostId());
+        d.setPostName(plan.getPostName());
+        d.setPeriodType(plan.getPeriodType());
+        d.setPeriodYear(plan.getPeriodYear());
+        d.setPeriodNo(plan.getPeriodNo());
+        d.setPeriodStart(plan.getPeriodStart());
+        d.setPeriodEnd(plan.getPeriodEnd());
+        d.setReviewStrategy(plan.getReviewStrategy());
+        d.setStatus(plan.getStatus());
+        d.setTotalPeriodCount(plan.getTotalPeriodCount());
+        d.setDonePeriodCount(plan.getDonePeriodCount());
+        d.setTotalProgress(plan.getTotalProgress());
+        d.setEndType(plan.getEndType());
+        d.setEndReason(plan.getEndReason());
+        d.setMergedTime(plan.getMergedTime());
+        d.setFinishTime(plan.getFinishTime());
+        d.setCreateTime(plan.getCreateTime());
+
+        Map<Long, String> names = namesOf(List.of(plan.getResourceId(), plan.getLeaderResourceId(),
+                plan.getCreateBy()));
+        d.setResourceName(names.get(plan.getResourceId()));
+        d.setLeaderName(names.get(plan.getLeaderResourceId()));
+        d.setCreateByName(names.get(plan.getCreateBy()));
+
+        d.setGoals(goalMapper.selectList(new LambdaQueryWrapper<IdpGoal>()
+                        .eq(IdpGoal::getPlanId, planId).orderByAsc(IdpGoal::getSort))
+                .stream().map(g -> {
+                    IdpPlanVO.GoalRow row = new IdpPlanVO.GoalRow();
+                    row.setSort(g.getSort());
+                    row.setContent(g.getContent());
+                    return row;
+                }).toList());
+
+        d.setPlanItems(planItemMapper.selectList(new LambdaQueryWrapper<IdpPlanItem>()
+                        .eq(IdpPlanItem::getPlanId, planId).orderByAsc(IdpPlanItem::getSort))
+                .stream().map(i -> {
+                    IdpPlanVO.PlanItemRow row = new IdpPlanVO.PlanItemRow();
+                    row.setId(i.getId());
+                    row.setSort(i.getSort());
+                    row.setItemId(i.getItemId());
+                    row.setItemName(i.getItemName());
+                    row.setCurrentLevelName(i.getCurrentLevelName());
+                    row.setTargetLevelName(i.getTargetLevelName());
+                    return row;
+                }).toList());
+
+        // 明细档案：合并后（状态 3/4）才有
+        if (plan.getStatus() >= ST_EXECUTING && plan.getStatus() != ST_CANCELLED) {
+            d.setDetails(loadDetails(planId));
+        }
+
+        d.setLogs(logMapper.selectList(new LambdaQueryWrapper<IdpLog>()
+                        .eq(IdpLog::getPlanId, planId).orderByDesc(IdpLog::getCreateTime).orderByDesc(IdpLog::getId))
+                .stream().map(l -> {
+                    IdpPlanVO.LogRow row = new IdpPlanVO.LogRow();
+                    row.setId(l.getId());
+                    row.setAction(l.getAction());
+                    row.setActorId(l.getActorId());
+                    row.setActorName(namesOf(List.of(l.getActorId())).get(l.getActorId()));
+                    row.setDetail(l.getDetail());
+                    row.setCreateTime(l.getCreateTime());
+                    return row;
+                }).toList());
+
+        // 区间列表（发起时已生成）
+        List<IdpReviewPeriod> periods = periodMapper.selectList(new LambdaQueryWrapper<IdpReviewPeriod>()
+                .eq(IdpReviewPeriod::getPlanId, planId).orderByAsc(IdpReviewPeriod::getPeriodNo));
+        d.setPeriods(periods.stream().map(rp -> {
+            IdpPlanVO.PeriodRow row = new IdpPlanVO.PeriodRow();
+            row.setId(rp.getId());
+            row.setPeriodNo(rp.getPeriodNo());
+            row.setPeriodStart(rp.getPeriodStart());
+            row.setPeriodEnd(rp.getPeriodEnd());
+            row.setReviewDeadline(rp.getReviewDeadline());
+            row.setStatus(rp.getStatus());
+            return row;
+        }).toList());
+
+        // 执行后补批次任务统计（区间行 → 批次完成情况）
+        if (plan.getStatus() >= ST_EXECUTING && plan.getStatus() != ST_CANCELLED) {
+            String planIdStr = String.valueOf(planId);
+            Map<Long, int[]> stats = new HashMap<>();
+            jdbc.query("SELECT period_id, COUNT(*) AS total,"
+                            + " SUM(CASE WHEN status IN (1,3) THEN 1 ELSE 0 END) AS done"
+                            + " FROM uf_idp_task WHERE plan_id = " + planIdStr + " GROUP BY period_id", rs -> {
+                        stats.put(rs.getLong("period_id"), new int[]{
+                                rs.getInt("total"), rs.getInt("done")});
+                    });
+            for (IdpPlanVO.PeriodRow row : d.getPeriods()) {
+                int[] s = stats.get(row.getId());
+                if (s != null) {
+                    row.setTaskTotal(s[0]);
+                    row.setTaskDone(s[1]);
+                }
+            }
+        }
+
+        d.setRemark(lastRemark(planId));
+        return d;
+    }
+
+    /** 时间线里的最新一条「发起」留痕，取出 remark 给详情回显 */
+    private String lastRemark(Long planId) {
+        List<IdpLog> logs = logMapper.selectList(new LambdaQueryWrapper<IdpLog>()
+                .eq(IdpLog::getPlanId, planId).eq(IdpLog::getAction, "发起")
+                .orderByDesc(IdpLog::getId));
+        return logs.isEmpty() ? null : logs.get(0).getDetail();
+    }
+
+    private List<IdpPlanVO.DetailRow> loadDetails(Long planId) {
+        // 本批只用 BaseMapper，明细行转 VO（含责任人姓名解析）
+        List<com.company.ability.idp.entity.IdpDetail> details =
+                detailRows(planId);
+        Map<Long, String> nameCache = new HashMap<>();
+        List<IdpPlanVO.DetailRow> rows = new ArrayList<>(details.size());
+        for (com.company.ability.idp.entity.IdpDetail det : details) {
+            IdpPlanVO.DetailRow row = new IdpPlanVO.DetailRow();
+            row.setId(det.getId());
+            row.setItemId(det.getItemId());
+            row.setItemName(det.getItemName());
+            row.setTargetLevelName(det.getTargetLevelName());
+            row.setCategory(det.getCategory());
+            row.setContent(det.getContent());
+            row.setMeasure(det.getMeasure());
+            row.setDueDate(det.getDueDate());
+            row.setOwnerIds(det.getOwnerIds());
+            row.setBarriers(det.getBarriers());
+            row.setSupportNeeded(det.getSupportNeeded());
+            row.setAchieveWay(det.getAchieveWay());
+            row.setReviewNode(det.getReviewNode());
+            row.setStatus(det.getStatus());
+            row.setSort(det.getSort());
+            List<IdpPlanVO.OwnerRef> owners = new ArrayList<>();
+            for (Long rid : IdpOwnerIds.parse(detailMapper(), det.getOwnerIds())) {
+                String name = nameCache.computeIfAbsent(rid, id ->
+                        namesOf(List.of(id)).get(id));
+                IdpPlanVO.OwnerRef ref = new IdpPlanVO.OwnerRef();
+                ref.setResourceId(rid);
+                ref.setName(name);
+                owners.add(ref);
+            }
+            row.setOwners(owners);
+            rows.add(row);
+        }
+        return rows;
+    }
+
+    private List<com.company.ability.idp.entity.IdpDetail> detailRows(Long planId) {
+        return detailMapper().selectList(new LambdaQueryWrapper<com.company.ability.idp.entity.IdpDetail>()
+                .eq(com.company.ability.idp.entity.IdpDetail::getPlanId, planId)
+                .orderByAsc(com.company.ability.idp.entity.IdpDetail::getSort)
+                .orderByAsc(com.company.ability.idp.entity.IdpDetail::getId));
+    }
+
+    private com.company.ability.idp.mapper.IdpDetailMapper detailMapper() {
+        return idpDetailMapper;
+    }
+
+    // ================================================================ 接口 9/10
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void finish(Long planId, IdpPlanDTO.FinishRequest req) {
+        LoginUser user = requireLogin();
+        requireHr(DimensionContext.getOrDefault());
+        // 状态判断不看 selectById：同一事务里 MyBatis 一级缓存会回放旧快照
+        // （AssessDimensionServiceImpl.isDimensionAdmin 注释里踩过同一个坑），
+        // 这里用 JdbcTemplate 现查 + 条件更新双保险。
+        Integer status = jdbc.queryForObject(
+                "SELECT status FROM uf_idp_plan WHERE id = ?", Integer.class, planId);
+        if (status == null) {
+            throw new BusinessException(ERR_NOT_FOUND, "计划不存在");
+        }
+        if (status != ST_EXECUTING) {
+            throw new BusinessException(ERR_STATE_ILLEGAL, "只有执行中的计划可以手动提前结束");
+        }
+        // F11：只改状态，不重算进度（进度停在实际值）
+        int updated = jdbc.update(
+                "UPDATE uf_idp_plan SET status = 4, end_type = 3, end_reason = ?,"
+                        + " finish_time = SYSDATETIME(), update_time = SYSDATETIME()"
+                        + " WHERE id = ? AND status = 3", req.getReason(), planId);
+        if (updated == 0) {
+            throw new BusinessException(ERR_STATE_ILLEGAL, "计划状态已变化，请刷新后重试");
+        }
+        writeLog(planId, "手动提前结束", user.resourceId(), req.getReason());
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void voidPlan(Long planId, IdpPlanDTO.VoidRequest req) {
+        LoginUser user = requireLogin();
+        requireHr(DimensionContext.getOrDefault());
+        Integer status = jdbc.queryForObject(
+                "SELECT status FROM uf_idp_plan WHERE id = ?", Integer.class, planId);
+        if (status == null) {
+            throw new BusinessException(ERR_NOT_FOUND, "计划不存在");
+        }
+        if (status == ST_FINISHED) {
+            throw new BusinessException(ERR_STATE_ILLEGAL, "已结束的计划不可作废");
+        }
+        if (status == ST_CANCELLED) {
+            throw new BusinessException(ERR_STATE_ILLEGAL, "计划已作废，请勿重复操作");
+        }
+        int updated = jdbc.update("UPDATE uf_idp_plan SET status = 5, update_time = SYSDATETIME()"
+                + " WHERE id = ? AND status IN (0,1,2,3)", planId);
+        if (updated == 0) {
+            throw new BusinessException(ERR_STATE_ILLEGAL, "计划状态已变化，请刷新后重试");
+        }
+        writeLog(planId, "作废", user.resourceId(), req.getReason());
+    }
+
+    // ================================================================ 公共
+
+    private record IdpPerson(long id, String name, Long departmentId, String departmentName,
+                             Long postId, String postName, Long managerId, Long subcompanyId) {
+    }
+
+    private IdpPerson loadPerson(Long resourceId) {
+        List<Map<String, Object>> rows = jdbc.queryForList(
+                "SELECT r.id, r.lastname, r.departmentid, r.jobtitle, r.managerid, r.subcompanyid1,"
+                        + " d.departmentmark AS dept_name, t.jobtitlemark AS post_name"
+                        + " FROM HrmResource r"
+                        + " LEFT JOIN HrmDepartment d ON d.id = r.departmentid"
+                        + " LEFT JOIN HrmJobTitles t ON t.id = r.jobtitle"
+                        + " WHERE r.id = ?", resourceId);
+        if (rows.isEmpty()) {
+            throw new BusinessException(400, "人员 " + resourceId + " 不存在于泛微");
+        }
+        Map<String, Object> m = rows.get(0);
+        Long deptId = numOrNull(m.get("departmentid"));
+        return new IdpPerson(((Number) m.get("id")).longValue(),
+                (String) m.get("lastname"),
+                deptId, (String) m.get("dept_name"),
+                numOrNull(m.get("jobtitle")), (String) m.get("post_name"),
+                numOrNull(m.get("managerid")), numOrNull(m.get("subcompanyid1")));
+    }
+
+    private static Long numOrNull(Object o) {
+        if (o == null) {
+            return null;
+        }
+        long v = ((Number) o).longValue();
+        return v <= 0 ? null : v;
+    }
+
+    /**
+     * 培养对象是否属于当前维度（Q6）：按人员的分部授权链判定，
+     * 与 DimensionContextFilter 同款口径（isAuthorizedForUser）。
+     *
+     * <p>注意必须传<b>培养对象本人</b>的 resourceId，不是登录人 ——
+     * isAuthorizedForUser 对 null 返回 true（无登录身份的宽松口径），
+     * 传 null 会让「本维度」校验永远通过。</p>
+     */
+    private boolean isPersonInDimension(Long targetResourceId, Long subcompanyId) {
+        return dimensionService.isAuthorizedForUser(DimensionContext.getOrDefault(), targetResourceId)
+                || personAuthorized(subcompanyId);
+    }
+
+    private boolean personAuthorized(Long subcompanyId) {
+        if (subcompanyId == null) {
+            return false;
+        }
+        Integer count = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM uf_assess_dimension_auth"
+                        + " WHERE dimension_id = ? AND auth_type = 1 AND auth_id = ?",
+                Integer.class, DimensionContext.getOrDefault(), subcompanyId);
+        return count != null && count > 0;
+    }
+
+    /** HR 身份：系统管理员 ∪ 本维度维度管理员（§5.2） */
+    private void requireHr(long dimensionId) {
+        LoginUser user = requireLogin();
+        if (adminService.isAdmin(user.loginid())) {
+            return;
+        }
+        if (dimensionService.isDimensionAdmin(dimensionId, user.resourceId())) {
+            return;
+        }
+        throw new BusinessException(ERR_FORBIDDEN, "只有 HR/管理员可以执行该操作");
+    }
+
+    /** 详情可见性（§5.2）：本人 / 直接上级 / 责任人 / HR */
+    private void requireReadable(IdpPlan plan, LoginUser user) {
+        if (adminService.isAdmin(user.loginid())) {
+            return;
+        }
+        long dimensionId = DimensionContext.getOrDefault();
+        if (dimensionService.isDimensionAdmin(dimensionId, user.resourceId())) {
+            return;
+        }
+        if (user.resourceId().equals(plan.getResourceId())
+                || user.resourceId().equals(plan.getLeaderResourceId())) {
+            return;
+        }
+        // 责任人：执行中任一批次任务的 owner_ids 含本人
+        Integer owner = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM uf_idp_task"
+                        + " WHERE plan_id = ? AND owner_ids LIKE ?",
+                Integer.class, plan.getId(), "%," + user.resourceId() + ",%");
+        if (owner != null && owner > 0) {
+            return;
+        }
+        throw new BusinessException(ERR_FORBIDDEN, "无权查看该计划");
+    }
+
+    private IdpPlan requirePlan(Long planId) {
+        IdpPlan plan = planMapper.selectById(planId);
+        if (plan == null) {
+            throw new BusinessException(ERR_NOT_FOUND, "计划不存在");
+        }
+        return plan;
+    }
+
+    private LoginUser requireLogin() {
+        LoginUser user = UserContext.currentOrNull();
+        if (user == null) {
+            throw new BusinessException(401, "未登录");
+        }
+        return user;
+    }
+
+    private void writeLog(Long planId, String action, Long actorId, String detail) {
+        IdpLog logRow = new IdpLog();
+        logRow.setPlanId(planId);
+        logRow.setAction(action);
+        logRow.setActorId(actorId);
+        logRow.setDetail(detail);
+        logMapper.insert(logRow);
+    }
+}

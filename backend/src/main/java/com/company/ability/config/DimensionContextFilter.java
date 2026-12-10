@@ -59,7 +59,13 @@ public class DimensionContextFilter extends OncePerRequestFilter {
             // 有下属的基层管理者通常没有维度授权，按维度头拦会让 tab 一打开就 403。
             // 越权防护在 PaReportServiceImpl.subordinateDetail 的 managerid 校验里。
             "/api/v1/pa/reports/sub-reports",
-            "/api/v1/my-assess-tasks");
+            "/api/v1/my-assess-tasks",
+            // IDP（人才发展，2026-12）：普通参与者（培养对象/直接上级/责任人）通常没有
+            // 任何维度授权，按维度头拦会全员 403。权限下沉服务层：
+            // HR 动作 IdpPlanServiceImpl.requireHr（系统管理员∪维度管理员），
+            // 读取可见性 requireReadable（本人/上级/责任人/HR）；
+            // 维度归属仍由 DimensionContext（头存在时正常 set）+ 租户拦截器注入。
+            "/api/v1/idp/");
 
     private final AssessDimensionService assessDimensionService;
     private final AdminService adminService;

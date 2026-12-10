@@ -1,0 +1,458 @@
+package com.company.ability.service;
+
+import com.company.ability.context.DimensionContext;
+import com.company.ability.exception.BusinessException;
+import com.company.ability.idp.service.IdpPlanService;
+import com.company.ability.idp.service.dto.IdpPlanDTO;
+import com.company.ability.idp.service.vo.IdpPlanVO;
+import com.company.ability.support.PaTestData;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.LocalDate;
+import java.util.List;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+/**
+ * IDP 第一批测试：发起（接口 1）/ 列表（2）/ 详情（3）/ 手动结束（9）/ 作废（10）。
+ *
+ * <p>重点与测评发起一致：「闸门顺序与闸门内容」——查重、越权、区间校验
+ * 都要在写库前拒绝，失败用例断言错误码且不留任何计划行。</p>
+ */
+@SpringBootTest
+@ActiveProfiles("test")
+@Transactional
+@DisplayName("IDP 计划主链路测试")
+class IdpPlanServiceTest {
+
+    @Autowired
+    private IdpPlanService planService;
+    @Autowired
+    private JdbcTemplate jdbc;
+    @Autowired
+    private com.company.ability.service.DimensionIntegrationService integrationService;
+
+    private PaTestData data;
+
+    /** 发起 HR（维度管理员） */
+    private static final long HR = PaTestData.LEADER;
+
+    @BeforeEach
+    void setUp() {
+        data = new PaTestData(jdbc, integrationService);
+        data.reset();
+        data.seedPeople();
+        // HR 身份走 AdminService.isAdmin → uf_assess_admin（reset() 已清空），先补一行
+        jdbc.update("INSERT INTO uf_assess_admin (loginid, lastname) VALUES ('hr-admin', 'IDP测试HR')");
+        DimensionContext.set(PaTestData.DIM);
+        PaTestData.loginAs(HR, "hr-admin");
+    }
+
+    @AfterEach
+    void tearDown() {
+        DimensionContext.clear();
+        PaTestData.logout();
+    }
+
+    // ================================================================ 发起：三种策略
+
+    @Test
+    @DisplayName("发起·按月：勾选月份生成区间行，plan_name 三模板（年度）")
+    void createByMonth() {
+        IdpPlanDTO.CreateRequest req = baseReq(1, 1);
+        req.setMonthNos(List.of(1, 3, 6));
+        IdpPlanVO.Detail d = planService.create(req);
+
+        assertEquals("2026张被测个人发展计划", d.getPlanName());
+        assertEquals(3, d.getPeriods().size());
+        // 区间 1 = 1 月窗口（周期内截断：周期是全年，即整月）
+        assertEquals(LocalDate.of(2026, 1, 1), d.getPeriods().get(0).getPeriodStart());
+        assertEquals(LocalDate.of(2026, 1, 31), d.getPeriods().get(0).getPeriodEnd());
+        // 跳选：period_no 连续编号（1/2/3），月份不连续
+        assertEquals(List.of(1, 2, 3),
+                d.getPeriods().stream().map(IdpPlanVO.PeriodRow::getPeriodNo).toList());
+        // 主表状态与进度
+        assertEquals(0, d.getStatus());
+        assertEquals(0, java.math.BigDecimal.ZERO.compareTo(d.getTotalProgress()));
+        // log 落一条「发起」
+        Integer logs = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM uf_idp_log WHERE plan_id = ? AND action = '发起'",
+                Integer.class, d.getId());
+        assertEquals(1, logs);
+        // 推送上级
+        Integer pushes = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM uf_push_msg WHERE receiver_id = ?",
+                Integer.class, PaTestData.LEADER);
+        assertEquals(1, pushes);
+    }
+
+    @Test
+    @DisplayName("发起·按月：季度 plan_name 模板 + 首月截断（周期从月中起）")
+    void createByMonthQuarterTruncation() {
+        IdpPlanDTO.CreateRequest req = baseReq(2, 2);
+        req.setMonthNos(List.of(5, 6));
+        req.setPeriodYear(2026);
+        IdpPlanVO.Detail d = planService.create(req);
+
+        assertEquals("2026Q2张被测个人发展计划", d.getPlanName());
+        assertEquals(LocalDate.of(2026, 4, 1), d.getPeriodStart());
+        assertEquals(LocalDate.of(2026, 6, 30), d.getPeriodEnd());
+        // Q2 的 4/5/6 月全整月，窗口正常
+        assertEquals(LocalDate.of(2026, 5, 1), d.getPeriods().get(0).getPeriodStart());
+    }
+
+    @Test
+    @DisplayName("发起·按周：末周截断到周期截止日")
+    void createByWeekLastWeekTruncated() {
+        // 周期 3/1 ~ 3/10（10 天 = 2 周：第 1 周 3/1-3/7，第 2 周 3/8-3/10 截断）
+        IdpPlanDTO.CreateRequest req = customBaseReq();
+        req.setPeriodStart(LocalDate.of(2026, 3, 1));
+        req.setPeriodEnd(LocalDate.of(2026, 3, 10));
+        req.setReviewStrategy(2);
+        req.setWeekNos(List.of(2));
+        IdpPlanVO.Detail d = planService.create(req);
+
+        assertEquals(1, d.getPeriods().size());
+        assertEquals(LocalDate.of(2026, 3, 8), d.getPeriods().get(0).getPeriodStart());
+        assertEquals(LocalDate.of(2026, 3, 10), d.getPeriods().get(0).getPeriodEnd(),
+                "末周不足 7 天应截到周期截止日");
+        assertTrue(d.getPlanName().contains("2026.03-2026.03"), d.getPlanName());
+    }
+
+    @Test
+    @DisplayName("发起·自定义：衔接校验通过 + 乱序入参按起始日重排")
+    void createCustomIntervals() {
+        IdpPlanDTO.CreateRequest req = customBaseReq();
+        req.setPeriodStart(LocalDate.of(2026, 3, 1));
+        req.setPeriodEnd(LocalDate.of(2026, 3, 31));
+        req.setReviewStrategy(3);
+        req.setIntervals(List.of(interval(LocalDate.of(2026, 3, 11), LocalDate.of(2026, 3, 20)),
+                interval(LocalDate.of(2026, 3, 1), LocalDate.of(2026, 3, 10))));
+        IdpPlanVO.Detail d = planService.create(req);
+
+        assertEquals(2, d.getPeriods().size());
+        assertEquals(LocalDate.of(2026, 3, 1), d.getPeriods().get(0).getPeriodStart(),
+                "乱序入参应按起始日重排");
+        assertEquals(LocalDate.of(2026, 3, 10), d.getPeriods().get(0).getPeriodEnd());
+        assertEquals(LocalDate.of(2026, 3, 11), d.getPeriods().get(1).getPeriodStart());
+    }
+
+    @Test
+    @DisplayName("发起·自定义：区间不衔接拒绝且不留计划行")
+    void rejectsNonContiguousCustomIntervals() {
+        long before = countPlans();
+        IdpPlanDTO.CreateRequest req = customBaseReq();
+        req.setPeriodStart(LocalDate.of(2026, 3, 1));
+        req.setPeriodEnd(LocalDate.of(2026, 3, 31));
+        req.setReviewStrategy(3);
+        req.setIntervals(List.of(interval(LocalDate.of(2026, 3, 1), LocalDate.of(2026, 3, 10)),
+                interval(LocalDate.of(2026, 3, 12), LocalDate.of(2026, 3, 20))));
+
+        BusinessException e = assertThrows(BusinessException.class, () -> planService.create(req));
+        assertEquals(40905, e.getCode());
+        assertTrue(e.getMessage().contains("2026-03-11"), "应提示正确衔接日：" + e.getMessage());
+        assertEquals(before, countPlans(), "失败发起不能留计划行");
+    }
+
+    @Test
+    @DisplayName("发起·按月：勾选周期外月份拒绝")
+    void rejectsMonthOutOfPeriod() {
+        IdpPlanDTO.CreateRequest req = baseReq(2, 3);
+        req.setMonthNos(List.of(1));  // Q3 不含 1 月
+        BusinessException e = assertThrows(BusinessException.class, () -> planService.create(req));
+        assertEquals(40905, e.getCode());
+    }
+
+    // ================================================================ 发起：查重 / 人员闸门
+
+    @Test
+    @DisplayName("发起：同人同期重叠拒绝（含区间交叠）")
+    void rejectsOverlappingPlan() {
+        IdpPlanDTO.CreateRequest first = baseReq(2, 1);
+        first.setMonthNos(List.of(1, 2, 3));
+        planService.create(first);
+
+        IdpPlanDTO.CreateRequest second = customBaseReq();
+        second.setPeriodStart(LocalDate.of(2026, 3, 1));
+        second.setPeriodEnd(LocalDate.of(2026, 3, 31));
+        second.setReviewStrategy(2);
+        second.setWeekNos(List.of(1));
+        BusinessException e = assertThrows(BusinessException.class, () -> planService.create(second));
+        assertEquals(40901, e.getCode());
+        assertTrue(e.getMessage().contains("张被测"));
+    }
+
+    @Test
+    @DisplayName("发起：同一人先作废后可重新发起")
+    void allowsCreateAfterVoid() {
+        IdpPlanDTO.CreateRequest first = baseReq(2, 4);
+        first.setMonthNos(List.of(10, 11, 12));
+        IdpPlanVO.Detail d = planService.create(first);
+
+        planService.voidPlan(d.getId(), voidReq("发错了"));
+        IdpPlanDTO.CreateRequest again = baseReq(2, 4);
+        again.setMonthNos(List.of(10, 11, 12));
+        IdpPlanVO.Detail d2 = assertDoesNotThrow(() -> planService.create(again));
+        assertTrue(d2.getId() > d.getId());
+    }
+
+    @Test
+    @DisplayName("发起：培养对象不在本维度拒绝（Q6）")
+    void rejectsPersonOutsideDimension() {
+        // 把张被测的分部改成未授权分部
+        jdbc.update("UPDATE HrmResource SET subcompanyid1 = 999 WHERE id = ?", PaTestData.TARGET);
+        IdpPlanDTO.CreateRequest req = baseReq(2, 1);
+        req.setMonthNos(List.of(1, 2, 3));
+        BusinessException e = assertThrows(BusinessException.class, () -> planService.create(req));
+        assertEquals(40903, e.getCode());
+        assertTrue(e.getMessage().contains("张被测"));
+    }
+
+    @Test
+    @DisplayName("发起：泛微无直接上级且未显式传入拒绝")
+    void rejectsMissingLeader() {
+        jdbc.update("UPDATE HrmResource SET managerid = 0 WHERE id = ?", PaTestData.TARGET);
+        IdpPlanDTO.CreateRequest req = baseReq(2, 1);
+        req.setMonthNos(List.of(1, 2, 3));
+        BusinessException e = assertThrows(BusinessException.class, () -> planService.create(req));
+        assertTrue(e.getMessage().contains("直接上级"), e.getMessage());
+    }
+
+    // ================================================================ 发起：权限
+
+    @Test
+    @DisplayName("发起：非 HR（无维度授权且非管理员）拒绝")
+    void rejectsNonHr() {
+        PaTestData.login(PaTestData.RATER_A);  // 普通员工
+        IdpPlanDTO.CreateRequest req = baseReq(2, 1);
+        req.setMonthNos(List.of(1, 2, 3));
+        BusinessException e = assertThrows(BusinessException.class, () -> planService.create(req));
+        assertEquals(40903, e.getCode());
+    }
+
+    @Test
+    @DisplayName("发起：维度管理员（非系统管理员）可通过")
+    void allowsDimensionAdmin() {
+        jdbc.update("INSERT INTO uf_assess_dimension_auth (dimension_id, auth_type, auth_id) VALUES (?, 2, ?)",
+                PaTestData.DIM, PaTestData.RATER_A);
+        PaTestData.login(PaTestData.RATER_A);
+        IdpPlanDTO.CreateRequest req = baseReq(2, 1);
+        req.setMonthNos(List.of(1, 2, 3));
+        IdpPlanVO.Detail d = assertDoesNotThrow(() -> planService.create(req));
+        assertTrue(d.getId() > 0);
+    }
+
+    // ================================================================ 列表 / 详情
+
+    @Test
+    @DisplayName("列表：scope=mine 只看本人、scope=all 需 HR、姓名补齐")
+    void listScopes() {
+        IdpPlanDTO.CreateRequest req = baseReq(2, 1);
+        req.setMonthNos(List.of(1, 2, 3));
+        IdpPlanVO.Detail d = planService.create(req);
+
+        // 培养对象视角：mine 有一行
+        PaTestData.login(PaTestData.TARGET);
+        IdpPlanDTO.ListQuery q = new IdpPlanDTO.ListQuery();
+        q.setScope("mine");
+        PageHolder pages = new PageHolder(planService.list(q));
+        assertEquals(1, pages.total());
+        assertEquals("张被测", pages.first().getResourceName());
+        assertEquals("李上级", pages.first().getLeaderName());
+
+        // 上级视角：subordinate 有一行
+        PaTestData.login(PaTestData.LEADER);
+        IdpPlanDTO.ListQuery q2 = new IdpPlanDTO.ListQuery();
+        q2.setScope("subordinate");
+        assertEquals(1, new PageHolder(planService.list(q2)).total());
+
+        // 无关人视角：mine 空
+        PaTestData.login(PaTestData.RATER_A);
+        IdpPlanDTO.ListQuery q3 = new IdpPlanDTO.ListQuery();
+        q3.setScope("mine");
+        assertEquals(0, new PageHolder(planService.list(q3)).total());
+
+        // all：非 HR 拒绝
+        IdpPlanDTO.ListQuery q4 = new IdpPlanDTO.ListQuery();
+        q4.setScope("all");
+        BusinessException e = assertThrows(BusinessException.class, () -> planService.list(q4));
+        assertEquals(40903, e.getCode());
+
+        // all：HR 可见
+        PaTestData.loginAs(HR, "hr-admin");
+        assertEquals(1, new PageHolder(planService.list(q4)).total());
+    }
+
+    @Test
+    @DisplayName("详情：责任人可见、无关人不可见")
+    void detailVisibility() {
+        IdpPlanDTO.CreateRequest req = baseReq(2, 1);
+        req.setMonthNos(List.of(1, 2, 3));
+        IdpPlanVO.Detail d = planService.create(req);
+
+        // 无关人 404 前先不可见（没到批次任务，owner 判定查 uf_idp_task 空表）
+        PaTestData.login(PaTestData.RATER_A);
+        BusinessException e = assertThrows(BusinessException.class, () -> planService.detail(d.getId()));
+        assertEquals(40903, e.getCode());
+
+        // 上级可见
+        PaTestData.login(PaTestData.LEADER);
+        IdpPlanVO.Detail seen = planService.detail(d.getId());
+        assertEquals(d.getId(), seen.getId());
+        assertEquals("李上级", seen.getLeaderName());
+    }
+
+    @Test
+    @DisplayName("详情：发起后区间行带出（执行前也能看区间表）")
+    void detailShowsPeriods() {
+        IdpPlanDTO.CreateRequest req = baseReq(2, 1);
+        req.setMonthNos(List.of(2, 3));
+        IdpPlanVO.Detail d = planService.create(req);
+        PaTestData.login(PaTestData.TARGET);
+        IdpPlanVO.Detail seen = planService.detail(d.getId());
+        assertEquals(2, seen.getPeriods().size());
+        assertNull(seen.getDetails(), "执行前不应有明细档案");
+    }
+
+    // ================================================================ 手动结束 / 作废
+
+    @Test
+    @DisplayName("手动结束：执行中才可结束、不重算进度（F11）")
+    void finishRules() {
+        IdpPlanDTO.CreateRequest req = baseReq(2, 1);
+        req.setMonthNos(List.of(1, 2, 3));
+        IdpPlanVO.Detail d = planService.create(req);
+
+        // 待上级填写（status=0）不能手动结束
+        BusinessException e = assertThrows(BusinessException.class,
+                () -> planService.finish(d.getId(), finishReq("提前结束")));
+        assertEquals(40902, e.getCode());
+
+        // 模拟到执行中
+        jdbc.update("UPDATE uf_idp_plan SET status = 3, total_progress = 33.33,"
+                + " done_period_count = 1, total_period_count = 3 WHERE id = ?", d.getId());
+        planService.finish(d.getId(), finishReq("业务方向调整，提前结束"));
+
+        Map<String, Object> row = jdbc.queryForMap(
+                "SELECT status, end_type, end_reason, total_progress, finish_time FROM uf_idp_plan WHERE id = ?",
+                d.getId());
+        assertEquals(4, ((Number) row.get("status")).intValue());
+        assertEquals(3, ((Number) row.get("end_type")).intValue(), "end_type=3 手动");
+        assertEquals(0, new java.math.BigDecimal("33.33")
+                .compareTo((java.math.BigDecimal) row.get("total_progress")),
+                "手动结束不重算进度（F11）");
+        assertNotNull(row.get("finish_time"));
+        // 幂等：再结束一次拒绝
+        BusinessException e2 = assertThrows(BusinessException.class,
+                () -> planService.finish(d.getId(), finishReq("再结束一次")));
+        assertEquals(40902, e2.getCode());
+    }
+
+    @Test
+    @DisplayName("作废：已结束的计划不可作废，留痕带原因")
+    void voidRules() {
+        IdpPlanDTO.CreateRequest req = baseReq(2, 1);
+        req.setMonthNos(List.of(1, 2, 3));
+        IdpPlanVO.Detail d = planService.create(req);
+
+        planService.voidPlan(d.getId(), voidReq("发起时选错人"));
+        Map<String, Object> row = jdbc.queryForMap(
+                "SELECT status, end_type FROM uf_idp_plan WHERE id = ?", d.getId());
+        assertEquals(5, ((Number) row.get("status")).intValue());
+        assertNull(row.get("end_type"), "作废不填 end_type（作废≠结束）");
+
+        // 已作废重复作废拒绝
+        BusinessException e = assertThrows(BusinessException.class,
+                () -> planService.voidPlan(d.getId(), voidReq("再作废")));
+        assertEquals(40902, e.getCode());
+
+        // 已结束（status=4）不可作废
+        jdbc.update("UPDATE uf_idp_plan SET status = 4 WHERE id = ?", d.getId());
+        BusinessException e2 = assertThrows(BusinessException.class,
+                () -> planService.voidPlan(d.getId(), voidReq("结束了还想作废")));
+        assertEquals(40902, e2.getCode());
+    }
+
+    @Test
+    @DisplayName("手动结束/作废：非 HR 拒绝")
+    void finishVoidRequiresHr() {
+        IdpPlanDTO.CreateRequest req = baseReq(2, 1);
+        req.setMonthNos(List.of(1, 2, 3));
+        IdpPlanVO.Detail d = planService.create(req);
+
+        PaTestData.login(PaTestData.TARGET);
+        BusinessException e1 = assertThrows(BusinessException.class,
+                () -> planService.finish(d.getId(), finishReq("我自己结束")));
+        assertEquals(40903, e1.getCode());
+        BusinessException e2 = assertThrows(BusinessException.class,
+                () -> planService.voidPlan(d.getId(), voidReq("我自己作废")));
+        assertEquals(40903, e2.getCode());
+    }
+
+    // ================================================================ 夹具
+
+    /** 年度 / 季度基础入参（periodType=1/2 时 periodYear=2026；策略默认按月，按周/自定义用例自行覆盖） */
+    private IdpPlanDTO.CreateRequest baseReq(int periodType, Integer periodNo) {
+        IdpPlanDTO.CreateRequest req = new IdpPlanDTO.CreateRequest();
+        req.setResourceId(PaTestData.TARGET);
+        req.setPeriodType(periodType);
+        req.setPeriodYear(2026);
+        req.setPeriodNo(periodNo);
+        req.setReviewStrategy(1);
+        return req;
+    }
+
+    /** 自定义周期的基础入参（periodType=3，策略由调用方设置） */
+    private IdpPlanDTO.CreateRequest customBaseReq() {
+        IdpPlanDTO.CreateRequest req = new IdpPlanDTO.CreateRequest();
+        req.setResourceId(PaTestData.TARGET);
+        req.setPeriodType(3);
+        req.setPeriodStart(LocalDate.of(2026, 1, 1));
+        req.setPeriodEnd(LocalDate.of(2026, 12, 31));
+        return req;
+    }
+
+    private IdpPlanDTO.IntervalDTO interval(LocalDate start, LocalDate end) {
+        IdpPlanDTO.IntervalDTO dto = new IdpPlanDTO.IntervalDTO();
+        dto.setStart(start);
+        dto.setEnd(end);
+        return dto;
+    }
+
+    private IdpPlanDTO.FinishRequest finishReq(String reason) {
+        IdpPlanDTO.FinishRequest req = new IdpPlanDTO.FinishRequest();
+        req.setReason(reason);
+        return req;
+    }
+
+    private IdpPlanDTO.VoidRequest voidReq(String reason) {
+        IdpPlanDTO.VoidRequest req = new IdpPlanDTO.VoidRequest();
+        req.setReason(reason);
+        return req;
+    }
+
+    private long countPlans() {
+        Long n = jdbc.queryForObject("SELECT COUNT(*) FROM uf_idp_plan", Long.class);
+        return n == null ? 0 : n;
+    }
+
+    /** list() 返回 PageResult 的小包装，简化断言 */
+    private record PageHolder(com.company.ability.dto.PageResult<IdpPlanVO.Row> page) {
+        long total() {
+            return page.getTotal();
+        }
+
+        IdpPlanVO.Row first() {
+            return page.getList().get(0);
+        }
+    }
+}

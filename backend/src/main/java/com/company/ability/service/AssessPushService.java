@@ -270,6 +270,26 @@ public class AssessPushService {
     }
 
     /**
+     * 单条入队（给测评模块以外的调用方用，如 IDP 发起时通知上级）。
+     *
+     * <p><b>为什么需要它</b>：{@link #insert} 的 REQUIRES_NEW 是「同类自调用不生效、
+     * 经代理才生效」—— {@code writeInvites} 等本类方法调 {@code insert} 时 Spring
+     * 代理不拦截，实际与调用方同事务。这在测评发起里恰是无害的（调用方事务照常提交，
+     * 消息跟着一起写），但外部模块经代理调用 {@code insert} 会真的挂起自己的事务换连接，
+     * 在测试/未提交场景里那条新连接看不到调用方事务里刚写的种子数据，推送被静默跳过。
+     * 所以外部调用方统一走这个不带事务注解的入口：与 {@code writeInvites} 同一条
+     * 「同事务写消息」路径，行为一致。</p>
+     */
+    public PushOutcome writeSingle(long receiverId, String receiverName, String title,
+                                   String content, String token, FillPaths paths, Hint hint) {
+        List<Skipped> skipped = new ArrayList<>();
+        int written = insert(receiverId, receiverName, title, content, token, paths, hint, skipped);
+        log.info("单条通知 receiverId={}, 写入 {} 条{}", receiverId, written,
+                skipped.isEmpty() ? "" : "，跳过原因：" + skipped.get(0).reason());
+        return PushOutcome.of(written, skipped);
+    }
+
+    /**
      * 单条入队：拼好链接与文案，交给<b>收件人本人所属维度</b>配置的渠道。
      *
      * <p><b>为什么按收件人定，而不是按发起人</b>（2026-12-02 改）：发起测评时操作人在哪个维度

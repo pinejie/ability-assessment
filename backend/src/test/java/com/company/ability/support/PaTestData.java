@@ -65,7 +65,11 @@ public final class PaTestData {
     public void reset() {
         for (String t : List.of("uf_assess_task_rater_item", "uf_pa_rating", "uf_pa_sheet_item", "uf_pa_sheet",
                 "uf_pa_band", "uf_pa_item_level", "uf_pa_item", "uf_pa_category", "uf_pa_post",
-                "uf_assess_task_rater", "uf_assess_task")) {
+                "uf_assess_task_rater", "uf_assess_task",
+                // IDP（人才发展）：与其共用测试夹具，按依赖序清（子表在前）
+                "uf_idp_review_item", "uf_idp_review", "uf_idp_task", "uf_idp_detail",
+                "uf_idp_draft", "uf_idp_plan_item", "uf_idp_goal", "uf_idp_log",
+                "uf_idp_review_period", "uf_idp_plan")) {
             jdbc.update("DELETE FROM " + t);
         }
         jdbc.update("DELETE FROM uf_assess_period");

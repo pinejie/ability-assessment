@@ -1,0 +1,33 @@
+package com.company.ability.idp.service;
+
+import com.company.ability.dto.PageResult;
+import com.company.ability.idp.service.dto.IdpPlanDTO;
+import com.company.ability.idp.service.vo.IdpPlanVO;
+
+/**
+ * IDP 计划主链路（接口 1/2/3/9/10）。
+ *
+ * <p>状态机流转规则见 02 文档 §3.1：全部写操作走服务层校验并同事务写
+ * {@code uf_idp_log}；区间在发起时一次性生成，允许跳选留空窗（§3.4 v0.2.2）。</p>
+ */
+public interface IdpPlanService {
+
+    /**
+     * HR 发起（接口 1）。服务层：查重（同人同期重叠拒绝）→ plan_name 三模板 →
+     * 快照部门/岗位/上级 → 按复盘策略生成 uf_idp_review_period 区间行（允许跳选）→
+     * 写 log → 推送上级。
+     */
+    IdpPlanVO.Detail create(IdpPlanDTO.CreateRequest req);
+
+    /** 列表（接口 2）：scope=mine|subordinate|all，all 仅管理员/维度管理员。 */
+    PageResult<IdpPlanVO.Row> list(IdpPlanDTO.ListQuery query);
+
+    /** 详情（接口 3）：四角色可见性在服务层校验（本人/上级/责任人/HR）。 */
+    IdpPlanVO.Detail detail(Long planId);
+
+    /** 手动提前结束（接口 9，F11）：只改状态与 end_type=3，不重算进度。 */
+    void finish(Long planId, IdpPlanDTO.FinishRequest req);
+
+    /** 作废（接口 10，F15）：status 0/1/2/3 → 5，填原因留痕。 */
+    void voidPlan(Long planId, IdpPlanDTO.VoidRequest req);
+}

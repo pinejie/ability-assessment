@@ -29,6 +29,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -627,6 +628,64 @@ public class IdpPlanServiceImpl implements IdpPlanService {
             throw new BusinessException(ERR_STATE_ILLEGAL, "计划状态已变化，请刷新后重试");
         }
         writeLog(planId, "作废", user.resourceId(), req.getReason());
+    }
+
+    /**
+     * F9 催办：已结束/已作废的计划没有「该动而未动」的人，催办无意义，只对 0~3 开放。
+     *
+     * <p>幂等（04 文档 §五「按钮变已催办置灰 24h」）：1 小时内重复催办直接拒绝——
+     * 24h 是前端按钮置灰的记忆时长，后端取更短的 1h 做兜底：正常节奏下前端挡住了，
+     * 刷新页面绕开的人也会被拦；真有急事 1h 后可再催。</p>
+     *
+     * <p>收件人：本人 + 直接上级各一条（催办对象是「计划还没往前走」，双方都有责任），
+     * 落点 = 计划详情页；log 留痕含留言内容。</p>
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void urge(Long planId, IdpPlanDTO.UrgeRequest req) {
+        LoginUser user = requireLogin();
+        requireHr(DimensionContext.getOrDefault());
+        IdpPlan plan = requirePlan(planId);
+        Integer status = jdbc.queryForObject(
+                "SELECT status FROM uf_idp_plan WHERE id = ?", Integer.class, planId);
+        if (status == null || status >= ST_FINISHED) {
+            throw new BusinessException(ERR_STATE_ILLEGAL, "已结束/已作废的计划无需催办");
+        }
+        // 幂等：1 小时内已催办过就拦（阈值在 Java 侧算，SQL 保持方言中立）
+        Integer recent = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM uf_idp_log WHERE plan_id = ? AND action = '催办'"
+                        + " AND create_time > ?",
+                Integer.class, planId, LocalDateTime.now().minusHours(1));
+        if (recent != null && recent > 0) {
+            throw new BusinessException(ERR_STATE_ILLEGAL, "刚催办过，请 1 小时后再试");
+        }
+        String message = req == null || req.getMessage() == null || req.getMessage().isBlank()
+                ? null : req.getMessage().trim();
+        String detail = message == null ? "HR 催办（无留言）" : "HR 催办：" + message;
+        writeLog(planId, "催办", user.resourceId(), detail);
+        String content = "「" + plan.getPlanName() + "」计划有步骤待推进，HR 请您尽快处理。"
+                + (message == null ? "" : "留言：" + message);
+        // 本人落点=详情页；上级按状态分流：待上级填写进第一部分，其余进详情页
+        try {
+            pushService.writeSingle(plan.getResourceId(), null, "IDP 计划催办",
+                    content, null,
+                    new com.company.ability.service.AssessPushService.FillPaths(
+                            "/idp/plans/" + planId, "/m/idp/plan/" + planId),
+                    com.company.ability.service.AssessPushService.Hint.CLICK_AND_ENTRY);
+        } catch (Exception e) {
+            log.error("IDP 催办推送本人失败 planId={}", planId, e);
+        }
+        try {
+            String leaderPath = status == ST_DRAFT_HR
+                    ? "/idp/plans/" + planId + "/part1" : "/idp/plans/" + planId;
+            pushService.writeSingle(plan.getLeaderResourceId(), null, "IDP 计划催办",
+                    content, null,
+                    new com.company.ability.service.AssessPushService.FillPaths(
+                            leaderPath, "/m/idp/plan/" + planId),
+                    com.company.ability.service.AssessPushService.Hint.CLICK_AND_ENTRY);
+        } catch (Exception e) {
+            log.error("IDP 催办推送上级失败 planId={}", planId, e);
+        }
     }
 
     // ================================================================ 公共

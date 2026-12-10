@@ -168,6 +168,101 @@ const routes: RouteRecordRaw[] = [
     // 只被授权了分部数据、甚至完全没有维度授权的普通评价人。
     meta: { title: '我参与的测评', noDimension: true },
   },
+
+  // ------------------------------------------------ 人才发展管理（IDP，第五批）
+  // PC 端 7 页：无 meta.admin —— 列表页按 scope 自证（all 仅 HR 返 40903），
+  // 填写/合并/复盘/评价四类页面靠后端四角色可见性（requireReadable）把门。
+  {
+    path: '/idp/plans',
+    name: 'IdpPlanList',
+    component: () => import('@/views/idp/IdpPlanList.vue'),
+    meta: { title: '人才发展' },
+  },
+  {
+    path: '/idp/plans/:id',
+    name: 'IdpPlanDetail',
+    component: () => import('@/views/idp/IdpPlanDetail.vue'),
+    meta: { title: '计划详情', activeMenu: '/idp/plans' },
+  },
+  {
+    // 上级填第一部分（计划目标 + 能力项选定）
+    path: '/idp/plans/:id/part1',
+    name: 'IdpPart1Fill',
+    component: () => import('@/views/idp/IdpPart1Fill.vue'),
+    meta: { title: '填写第一部分', bare: true },
+  },
+  {
+    // 双方填行动计划（本人/上级同一页面，按 draft.authorRole 分视角）
+    path: '/idp/plans/:id/fill',
+    name: 'IdpFill',
+    component: () => import('@/views/idp/IdpFill.vue'),
+    meta: { title: '填写行动计划', bare: true },
+  },
+  {
+    // 上级三列裁决合并
+    path: '/idp/plans/:id/merge',
+    name: 'IdpMerge',
+    component: () => import('@/views/idp/IdpMerge.vue'),
+    meta: { title: '合并终稿', bare: true },
+  },
+  {
+    // 本人区间复盘（?periodId= 定区间，缺省取进行中）
+    path: '/idp/reviews/:planId',
+    name: 'IdpReview',
+    component: () => import('@/views/idp/IdpReview.vue'),
+    meta: { title: '区间复盘', bare: true },
+  },
+  {
+    // 责任人待评列表 + 评价弹窗（M4/M5 的 PC 版合一页）
+    path: '/idp/responsible',
+    name: 'IdpResponsible',
+    component: () => import('@/views/idp/IdpResponsible.vue'),
+    meta: { title: '待我评价', noDimension: true },
+  },
+
+  // 移动端 7 页（H5，全部 bare 整页自绘；落点 = 推送 mobile_url）
+  {
+    path: '/m/idp/plans',
+    name: 'IdpPlansMobile',
+    component: () => import('@/views/idp/IdpPlansMobile.vue'),
+    meta: { title: '人才发展', bare: true },
+  },
+  {
+    path: '/m/idp/my-plan',
+    name: 'IdpMyPlanMobile',
+    component: () => import('@/views/idp/IdpMyPlanMobile.vue'),
+    meta: { title: '我的计划', bare: true },
+  },
+  {
+    path: '/m/idp/plan/:id',
+    name: 'IdpPlanMobile',
+    component: () => import('@/views/idp/IdpPlanMobile.vue'),
+    meta: { title: '计划详情', bare: true },
+  },
+  {
+    path: '/m/idp/review/:id',
+    name: 'IdpReviewMobile',
+    component: () => import('@/views/idp/IdpReviewMobile.vue'),
+    meta: { title: '区间复盘', bare: true },
+  },
+  {
+    path: '/m/idp/responsible',
+    name: 'IdpResponsibleMobile',
+    component: () => import('@/views/idp/IdpResponsibleMobile.vue'),
+    meta: { title: '待我评价', bare: true },
+  },
+  {
+    path: '/m/idp/responsible/:planId/:periodId',
+    name: 'IdpResponsibleFillMobile',
+    component: () => import('@/views/idp/IdpResponsibleFillMobile.vue'),
+    meta: { title: '评价任务进展', bare: true },
+  },
+  {
+    path: '/m/idp/supervisor',
+    name: 'IdpSupervisorMobile',
+    component: () => import('@/views/idp/IdpSupervisorMobile.vue'),
+    meta: { title: '下属计划', bare: true },
+  },
 ]
 
 const router = createRouter({
@@ -193,6 +288,29 @@ router.beforeEach((to) => {
   // 与 PC 端对齐：年度筛选 + 待办 + 本人报告。
   if (to.name === 'MyAssessTasks' && isMobileUa()) {
     return { name: 'MyAssessTasksMobile', query: to.query, replace: true }
+  }
+  // IDP：手机打开 PC 链接时换 H5 版。填写/合并/复盘三流程页已写移动版，
+  // 直接同名映射；列表类 PC 入口换到固定移动入口（我的计划/待我评价/下属计划）。
+  if (isMobileUa() && typeof to.name === 'string' && to.name.startsWith('Idp') && !to.name.endsWith('Mobile')) {
+    if (to.name === 'IdpPlanList') {
+      return { name: 'IdpMyPlanMobile', query: to.query, replace: true }
+    }
+    if (to.name === 'IdpPlanDetail') {
+      return { name: 'IdpPlanMobile', params: to.params, query: to.query, replace: true }
+    }
+    if (to.name === 'IdpPart1Fill' || to.name === 'IdpMerge') {
+      // 移动版填写/合并流程页为后续批次，先跳 M2 详情页看进度
+      return { name: 'IdpPlanMobile', params: { id: to.params.id }, query: to.query, replace: true }
+    }
+    if (to.name === 'IdpFill') {
+      return { name: 'IdpPlanMobile', params: { id: to.params.id }, query: to.query, replace: true }
+    }
+    if (to.name === 'IdpReview') {
+      return { name: 'IdpReviewMobile', params: { id: to.params.planId }, query: to.query, replace: true }
+    }
+    if (to.name === 'IdpResponsible') {
+      return { name: 'IdpResponsibleMobile', query: to.query, replace: true }
+    }
   }
   if (to.meta.public || (getToken() && !isAuthExpired())) {
     const userStore = useUserStore()

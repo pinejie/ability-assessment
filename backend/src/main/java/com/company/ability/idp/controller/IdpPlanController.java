@@ -77,4 +77,11 @@ public class IdpPlanController {
         planService.voidPlan(id, req);
         return Result.success("计划已作废", null);
     }
+
+    @Operation(summary = "催办（F9：推本人+上级，1 小时幂等）")
+    @PostMapping("/{id}/urge")
+    public Result<Void> urge(@PathVariable Long id, @RequestBody(required = false) IdpPlanDTO.UrgeRequest req) {
+        planService.urge(id, req);
+        return Result.success("已催办", null);
+    }
 }

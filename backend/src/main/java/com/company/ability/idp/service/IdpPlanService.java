@@ -30,4 +30,7 @@ public interface IdpPlanService {
 
     /** 作废（接口 10，F15）：status 0/1/2/3 → 5，填原因留痕。 */
     void voidPlan(Long planId, IdpPlanDTO.VoidRequest req);
+
+    /** 催办（F9）：HR 对未结束计划推本人+上级各一条，log 留痕；幂等 1h 一次。 */
+    void urge(Long planId, IdpPlanDTO.UrgeRequest req);
 }

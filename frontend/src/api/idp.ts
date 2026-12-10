@@ -1,9 +1,155 @@
+import request from '@/utils/request'
+import type { PageResult } from '@/types/common'
+import type {
+  IdpCandidateRow,
+  IdpCreateRequest,
+  IdpDraftRequest,
+  IdpLevelRow,
+  IdpMergeRequest,
+  IdpMergeView,
+  IdpMyDraft,
+  IdpPaItemsResult,
+  IdpPart1Request,
+  IdpPlanDetail,
+  IdpPlanRow,
+  IdpResponsibleReviewRequest,
+  IdpResponsibleTaskRow,
+  IdpReviewFillView,
+  IdpReviewsView,
+  IdpSelfReviewRequest,
+} from '@/types/idp'
+
 /**
- * 人才发展管理（IDP）API 客户端——占位骨架。
+ * 人才发展管理（IDP）API 客户端。
  *
- * <p>接口清单与出入参见 `project/2027/人才发展/02-架构设计.md` §5（v0.2.3），
+ * 接口清单与出入参见 02-架构设计.md §5.1（v0.2.3，17 个接口），
  * 通用规范沿用：前缀 /api/v1/idp/**、Result<T> 包装、JWT 登录态。
- * 具体接口在核心开发阶段随页面逐个补齐，不在此提前声明类型。</p>
  */
 
-export {}
+/** 分页返回沿用宿主 PageResult（{list,total,...}） */
+type Page<T> = PageResult<T>
+
+// ------------------------------------------------ 计划（接口 1/2/3/9/10 + F9 催办）
+
+/** HR 发起（接口 1）：服务层生成 plan_name + 区间行，查重 R5 */
+export const createIdpPlan = (data: IdpCreateRequest): Promise<IdpPlanDetail> => {
+  return request.post('/idp/plans', data)
+}
+
+/** 列表（接口 2）：scope=mine|subordinate|all（all 仅 HR），分页 {list,total} */
+export const listIdpPlans = (params: {
+  scope?: 'mine' | 'subordinate' | 'all'
+  status?: number
+  periodYear?: number
+  departmentId?: number
+  pageNum?: number
+  pageSize?: number
+}): Promise<Page<IdpPlanRow>> => {
+  return request.get('/idp/plans', { params })
+}
+
+/** 详情（接口 3）：四角色可见，按状态带 draft/detail/logs/periods */
+export const getIdpPlan = (id: number): Promise<IdpPlanDetail> => {
+  return request.get(`/idp/plans/${id}`)
+}
+
+/** 手动提前结束（接口 9）：只改状态不改进度 */
+export const finishIdpPlan = (id: number, reason: string): Promise<void> => {
+  return request.post(`/idp/plans/${id}/finish`, { reason })
+}
+
+/** 作废（接口 10） */
+export const voidIdpPlan = (id: number, reason: string): Promise<void> => {
+  return request.post(`/idp/plans/${id}/void`, { reason })
+}
+
+/** 催办（F9）：推本人+上级，1 小时幂等（后端），前端按钮置灰 24h（本页记忆） */
+export const urgeIdpPlan = (id: number, message?: string): Promise<void> => {
+  return request.post(`/idp/plans/${id}/urge`, { message: message || null })
+}
+
+// ------------------------------------------------ 填写流转（接口 4~8 + 撤回/驳回）
+
+/** 提交第一部分（接口 4）：仅上级，0→1 */
+export const submitIdpPart1 = (id: number, data: IdpPart1Request): Promise<void> => {
+  return request.post(`/idp/plans/${id}/part1`, data)
+}
+
+/** 我的填写页数据（接口 5）：互不可见，只返回自己的草稿 */
+export const getIdpMyDraft = (id: number): Promise<IdpMyDraft> => {
+  return request.get(`/idp/plans/${id}/draft`)
+}
+
+/** 提交发展计划草稿（接口 6）：双方齐自动进合并 */
+export const submitIdpDraft = (id: number, data: IdpDraftRequest): Promise<void> => {
+  return request.post(`/idp/plans/${id}/draft`, data)
+}
+
+/** 撤回草稿（R8）：每人每轮一次 */
+export const withdrawIdpDraft = (id: number): Promise<void> => {
+  return request.post(`/idp/plans/${id}/draft/withdraw`)
+}
+
+/** 驳回（R9）：上级，2→1，理由必填 */
+export const rejectIdpPlan = (id: number, reason: string): Promise<void> => {
+  return request.post(`/idp/plans/${id}/reject`, { reason })
+}
+
+/** 合并页数据（接口 7）：双方草稿对比 + 终稿基底 */
+export const getIdpMergeView = (id: number): Promise<IdpMergeView> => {
+  return request.get(`/idp/plans/${id}/drafts`)
+}
+
+/** 提交合并终稿（接口 8）：生成明细 + 区间①批次，2→3 */
+export const mergeIdpPlan = (id: number, data: IdpMergeRequest): Promise<void> => {
+  return request.post(`/idp/plans/${id}/merge`, data)
+}
+
+// ------------------------------------------------ 复盘/评价（接口 11~14）
+
+/** 复盘记录（接口 11）：按区间分组，含责任人评价 */
+export const getIdpReviews = (id: number): Promise<IdpReviewsView> => {
+  return request.get(`/idp/plans/${id}/reviews`)
+}
+
+/** 复盘填写页数据（接口 12 前置）：不传 periodId 返回当前进行中区间 */
+export const getIdpReviewFill = (planId: number, periodId?: number): Promise<IdpReviewFillView> => {
+  return request.get(`/idp/plans/${planId}/reviews/fill`, { params: { periodId } })
+}
+
+/** 提交区间复盘（接口 12）：判逾期态 + 进度 +1/N + 结转 */
+export const submitIdpReview = (
+  planId: number,
+  data: IdpSelfReviewRequest,
+): Promise<void> => {
+  return request.post(`/idp/plans/${planId}/reviews`, data)
+}
+
+/** 我负责的任务（接口 13）：跨计划按 owner_ids 路由 */
+export const listIdpResponsibleTasks = (): Promise<IdpResponsibleTaskRow[]> => {
+  return request.get('/idp/responsible/tasks')
+}
+
+/** 责任人区间评价（接口 14）：整条不评=不调用 */
+export const submitIdpResponsibleReview = (
+  data: IdpResponsibleReviewRequest,
+): Promise<void> => {
+  return request.post('/idp/responsible/reviews', data)
+}
+
+// ------------------------------------------------ 选项（接口 15/16/17）
+
+/** 能力项候选（接口 15）：按人员带出模型匹配；未配模型 items=空（手填） */
+export const getIdpPaItems = (resourceId: number): Promise<IdpPaItemsResult> => {
+  return request.get('/idp/options/pa-items', { params: { resourceId } })
+}
+
+/** 能力项等级候选（接口 16） */
+export const getIdpItemLevels = (itemId: number): Promise<IdpLevelRow[]> => {
+  return request.get('/idp/options/item-levels', { params: { itemId } })
+}
+
+/** 发起选人（接口 17）：部门 → 人员（泛微在岗） */
+export const listIdpCandidates = (departmentId?: number): Promise<IdpCandidateRow[]> => {
+  return request.get('/idp/options/candidates', { params: { departmentId } })
+}

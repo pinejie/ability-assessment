@@ -383,6 +383,67 @@ class IdpPlanServiceTest {
     }
 
     @Test
+    @DisplayName("催办：推本人+上级各一条，log 留痕含留言")
+    void urgeNotifiesAndLogs() {
+        IdpPlanDTO.CreateRequest req = baseReq(2, 1);
+        req.setMonthNos(List.of(1, 2, 3));
+        IdpPlanVO.Detail d = planService.create(req);
+        long selfBefore = countPush(PaTestData.TARGET);
+        long leaderBefore = countPush(PaTestData.LEADER);
+
+        IdpPlanDTO.UrgeRequest urge = new IdpPlanDTO.UrgeRequest();
+        urge.setMessage("请尽快完成填写");
+        planService.urge(d.getId(), urge);
+
+        assertEquals(selfBefore + 1, countPush(PaTestData.TARGET), "本人收到一条");
+        assertEquals(leaderBefore + 1, countPush(PaTestData.LEADER), "上级收到一条");
+        Integer logs = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM uf_idp_log WHERE plan_id = ? AND action = '催办'"
+                        + " AND detail LIKE '%请尽快完成填写%'",
+                Integer.class, d.getId());
+        assertEquals(1, logs);
+    }
+
+    @Test
+    @DisplayName("催办：1 小时内重复催办拒绝（幂等），1 小时前的可再催")
+    void urgeRateLimited() {
+        IdpPlanDTO.CreateRequest req = baseReq(2, 1);
+        req.setMonthNos(List.of(1, 2, 3));
+        IdpPlanVO.Detail d = planService.create(req);
+
+        planService.urge(d.getId(), new IdpPlanDTO.UrgeRequest());
+        BusinessException e = assertThrows(BusinessException.class,
+                () -> planService.urge(d.getId(), new IdpPlanDTO.UrgeRequest()));
+        assertEquals(40902, e.getCode());
+
+        // 把已有催办 log 改到 2 小时前 → 可再催
+        jdbc.update("UPDATE uf_idp_log SET create_time = ? WHERE plan_id = ? AND action = '催办'",
+                java.time.LocalDateTime.now().minusHours(2), d.getId());
+        assertDoesNotThrow(() -> planService.urge(d.getId(), new IdpPlanDTO.UrgeRequest()));
+    }
+
+    @Test
+    @DisplayName("催办：已结束/已作废的计划拒绝，非 HR 拒绝")
+    void urgeGuards() {
+        IdpPlanDTO.CreateRequest req = baseReq(2, 1);
+        req.setMonthNos(List.of(1, 2, 3));
+        IdpPlanVO.Detail d = planService.create(req);
+
+        // 已结束
+        jdbc.update("UPDATE uf_idp_plan SET status = 4 WHERE id = ?", d.getId());
+        BusinessException e = assertThrows(BusinessException.class,
+                () -> planService.urge(d.getId(), new IdpPlanDTO.UrgeRequest()));
+        assertEquals(40902, e.getCode());
+
+        // 非 HR
+        jdbc.update("UPDATE uf_idp_plan SET status = 0 WHERE id = ?", d.getId());
+        PaTestData.login(PaTestData.TARGET);
+        BusinessException e2 = assertThrows(BusinessException.class,
+                () -> planService.urge(d.getId(), new IdpPlanDTO.UrgeRequest()));
+        assertEquals(40903, e2.getCode());
+    }
+
+    @Test
     @DisplayName("手动结束/作废：非 HR 拒绝")
     void finishVoidRequiresHr() {
         IdpPlanDTO.CreateRequest req = baseReq(2, 1);
@@ -442,6 +503,13 @@ class IdpPlanServiceTest {
 
     private long countPlans() {
         Long n = jdbc.queryForObject("SELECT COUNT(*) FROM uf_idp_plan", Long.class);
+        return n == null ? 0 : n;
+    }
+
+    /** 某人收到的推送总数（催办用例对比前后差值） */
+    private long countPush(long receiverId) {
+        Long n = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM uf_push_msg WHERE receiver_id = ?", Long.class, receiverId);
         return n == null ? 0 : n;
     }
 

@@ -254,6 +254,14 @@ const menuGroups: MenuGroup[] = [
     children: [{ path: '/pa-report-board', title: '看板', icon: '📈' }],
   },
   {
+    // 人才发展管理（IDP，第五批）：入口统一在「人才发展」看板页（P1），
+    // 详情/填写/合并/复盘/评价页不占菜单位（从列表与消息链接进入）。
+    key: 'idp',
+    title: '人才发展',
+    icon: '🌱',
+    children: [{ path: '/idp/plans', title: '人才发展', icon: '🌱' }],
+  },
+  {
     key: 'admin',
     title: '管理员设置',
     icon: '⚙️',

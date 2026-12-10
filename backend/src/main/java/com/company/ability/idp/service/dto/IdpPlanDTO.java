@@ -94,4 +94,10 @@ public final class IdpPlanDTO {
         @NotBlank(message = "作废原因必填")
         private String reason;
     }
+
+    /** F9 催办：留言可选（空则用默认文案），不带 token —— 落点是既有页面 */
+    @Data
+    public static class UrgeRequest {
+        private String message;
+    }
 }

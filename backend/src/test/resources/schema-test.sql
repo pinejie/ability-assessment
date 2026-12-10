@@ -543,7 +543,7 @@ CREATE TABLE IF NOT EXISTS uf_idp_review_item (
     dimension_id BIGINT NOT NULL,
     review_id BIGINT NOT NULL,
     task_id BIGINT NOT NULL,
-    result INT NOT NULL,
+    result INT NULL,
     comment VARCHAR(500)
 );
 CREATE UNIQUE INDEX IF NOT EXISTS UX_idp_review_item ON uf_idp_review_item(review_id, task_id);

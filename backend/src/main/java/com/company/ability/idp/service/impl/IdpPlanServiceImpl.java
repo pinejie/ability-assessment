@@ -713,10 +713,14 @@ public class IdpPlanServiceImpl implements IdpPlanService {
             return;
         }
         // 责任人：执行中任一批次任务的 owner_ids 含本人
+        // （LIKE 三联模式见 IdpOwnerIds.likePatterns——'%,123,%' 匹配不到第一个责任人）
+        String ownerExpr = IdpOwnerIds.stripBracketsExpr("owner_ids");
         Integer owner = jdbc.queryForObject(
-                "SELECT COUNT(*) FROM uf_idp_task"
-                        + " WHERE plan_id = ? AND owner_ids LIKE ?",
-                Integer.class, plan.getId(), "%," + user.resourceId() + ",%");
+                "SELECT COUNT(*) FROM uf_idp_task WHERE plan_id = ?"
+                        + " AND (" + ownerExpr + " LIKE ? OR " + ownerExpr + " LIKE ?"
+                        + " OR " + ownerExpr + " LIKE ?)",
+                Integer.class,
+                ownerArgs(plan.getId(), IdpOwnerIds.likePatterns(user.resourceId())).toArray());
         if (owner != null && owner > 0) {
             return;
         }
@@ -729,6 +733,14 @@ public class IdpPlanServiceImpl implements IdpPlanService {
             throw new BusinessException(ERR_NOT_FOUND, "计划不存在");
         }
         return plan;
+    }
+
+    /** owner 反查参数：planId + LIKE 三联 */
+    private static List<Object> ownerArgs(Long planId, List<String> patterns) {
+        List<Object> args = new ArrayList<>();
+        args.add(planId);
+        args.addAll(patterns);
+        return args;
     }
 
     private LoginUser requireLogin() {

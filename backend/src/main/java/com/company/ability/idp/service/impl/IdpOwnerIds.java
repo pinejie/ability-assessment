@@ -69,6 +69,32 @@ public final class IdpOwnerIds {
         return sb.append(']').toString();
     }
 
+    /**
+     * 按人反查的 LIKE 三联模式（接口 13 / 详情可见性共用）。
+     *
+     * <p>为什么是三个而不是文档里写的 {@code '%,123,%'} 一个：格式是
+     * {@code [123,456,]}——<b>第一个责任人前面没有逗号</b>（是 '['），单个责任人
+     * {@code [123,]} 更是整个串里只有一个逗号。拿 {@code '%,123,%'} 去匹配，
+     * 恰好第一个/唯一责任人永远不命中（实测 H2 与 SQL Server 同样行为）。
+     * 所以先在 SQL 里剥掉方括号，再用三个字面量模式覆盖 首/中/尾 三种位置：
+     * {@code REPLACE(REPLACE(owner_ids,'[',''),']','')} 以外的部分由调用方拼。</p>
+     *
+     * @return 三个 LIKE 模式，配合
+     *         {@code (REPLACE(REPLACE(owner_ids,'[',''),']','') LIKE ? OR ... LIKE ? OR ... LIKE ?)}
+     *         使用，参数依次取本列表
+     */
+    public static List<String> likePatterns(long uid) {
+        return List.of(uid + ",%", "%," + uid + ",%", "%," + uid);
+    }
+
+    /**
+     * 剥方括号的表达式（按人反查 SQL 用）。用字面量而非转义：'[' 在 SQL Server
+     * 的 LIKE 里是字符类通配符，但作为 REPLACE 的第一个参数是普通字符串，两个库行为一致。
+     */
+    public static String stripBracketsExpr(String column) {
+        return "REPLACE(REPLACE(" + column + ", '[', ''), ']', '')";
+    }
+
     /** owner_ids 解析失败；调用方转 BusinessException(400) */
     public static final class OwnerIdsFormatException extends RuntimeException {
         public OwnerIdsFormatException(String message) {

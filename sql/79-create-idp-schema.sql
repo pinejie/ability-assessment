@@ -281,7 +281,7 @@ CREATE TABLE dbo.uf_idp_review_item (
     dimension_id BIGINT        NOT NULL,
     review_id   BIGINT        NOT NULL,                -- uf_idp_review.id
     task_id     BIGINT        NOT NULL,                -- uf_idp_task.id
-    result      TINYINT       NOT NULL,                -- 本人填写：0 进行中 / 1 完成
+    result      TINYINT       NULL,                    -- 本人填写：0 进行中 / 1 完成；责任人评价行为 NULL（评价只落 comment）
     comment     NVARCHAR(500) NULL,                   -- 说明/评价（责任人评价行填这里）
     CONSTRAINT PK_uf_idp_review_item PRIMARY KEY (id)
 );

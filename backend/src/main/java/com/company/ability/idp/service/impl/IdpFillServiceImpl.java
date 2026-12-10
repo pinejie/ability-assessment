@@ -455,12 +455,15 @@ public class IdpFillServiceImpl implements IdpFillService {
             taskMapper.insert(task);
         }
 
-        // T3：2→3 仅限上级（上一行已校验）；条件更新兜底并发
+        // T3：2→3 仅限上级（上一行已校验）；条件更新兜底并发。
+        // 区间①同时置 1 进行中（§3.4：1 进行中 = 当前区间，是本人可复盘的唯一状态）
         int updated = jdbc.update(
                 "UPDATE uf_idp_plan SET status = 3, merged_time = SYSDATETIME(),"
                         + " current_period_id = ?, update_time = SYSDATETIME()"
                         + " WHERE id = ? AND status = 2",
                 firstPeriod.getId(), planId);
+        jdbc.update("UPDATE uf_idp_review_period SET status = 1"
+                        + " WHERE id = ? AND status = 0", firstPeriod.getId());
         if (updated == 0) {
             throw new BusinessException(IdpPlanServiceImpl.ERR_STATE_ILLEGAL, "计划状态已变化，请刷新后重试");
         }

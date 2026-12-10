@@ -1,0 +1,69 @@
+package com.company.ability.idp.service.vo;
+
+import lombok.Data;
+
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.List;
+
+/**
+ * IDP 填写流转展示对象（接口 5/7）。
+ */
+public final class IdpFillVO {
+
+    private IdpFillVO() {
+    }
+
+    /** 接口 5：本人视角的填写页数据（只返回自己的草稿——互不可见 Q1） */
+    @Data
+    public static class MyDraft {
+        private Long planId;
+        /** 1 本人 / 2 上级 */
+        private Integer authorRole;
+        /** null = 还没提交过（可编辑新填）；非 null = 已提交（撤回后同样可再编辑） */
+        private LocalDateTime submitTime;
+        /** 撤回是否还可用（R8：每人限一次，驳回后重新计） */
+        private Boolean withdrawUsed;
+        /** 本方草稿明细（未提交过为空列表） */
+        private List<DraftItemRow> items;
+        /** 填写基础信息：能力项清单来自第一部分（双方共用） */
+        private List<IdpPlanVO.PlanItemRow> planItems;
+        /** 计划当前状态（前端判断能不能填） */
+        private Integer planStatus;
+    }
+
+    /** 草稿明细行（detail_json 反序列化后的元素） */
+    @Data
+    public static class DraftItemRow {
+        private Long itemId;
+        private String itemName;
+        private String targetLevelName;
+        /** 1 在岗历练 / 2 他人辅导 / 3 课堂学习 */
+        private Integer category;
+        private String content;
+        private String measure;
+        private LocalDate dueDate;
+        /** 尾逗号格式 [123,456,] */
+        private String ownerIds;
+        private List<IdpPlanVO.OwnerRef> owners;
+        private String barriers;
+        private String supportNeeded;
+        private String achieveWay;
+        private String reviewNode;
+    }
+
+    /** 接口 7：合并页对比视图（双方草稿 + 可编辑的终稿基底） */
+    @Data
+    public static class MergeView {
+        private Long planId;
+        private Integer planStatus;
+        private LocalDateTime selfSubmitTime;
+        private LocalDateTime leaderSubmitTime;
+        /** 本人草稿（detail_json 反序列化） */
+        private List<DraftItemRow> selfItems;
+        /** 上级草稿 */
+        private List<DraftItemRow> leaderItems;
+        /** 终稿编辑区基底：默认=两份草稿的并集（上级可增删改） */
+        private List<DraftItemRow> mergedItems;
+    }
+}

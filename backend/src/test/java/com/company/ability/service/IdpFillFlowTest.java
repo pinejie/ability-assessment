@@ -1,0 +1,543 @@
+package com.company.ability.service;
+
+import com.company.ability.context.DimensionContext;
+import com.company.ability.exception.BusinessException;
+import com.company.ability.idp.service.IdpFillService;
+import com.company.ability.idp.service.IdpPlanService;
+import com.company.ability.idp.service.dto.IdpFillDTO;
+import com.company.ability.idp.service.dto.IdpPlanDTO;
+import com.company.ability.idp.service.vo.IdpFillVO;
+import com.company.ability.idp.service.vo.IdpPlanVO;
+import com.company.ability.support.PaTestData;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.ActiveProfiles;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.LocalDate;
+import java.util.List;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+/**
+ * IDP 第二批测试：填写流转（接口 4~8 + 撤回 R8 / 驳回 R9）。
+ *
+ * <p>与发起测试同一套断言哲学：「闸门顺序与闸门内容」——每个拒绝断言错误码、
+ * 且不留半个快照行；正向用例断言状态机推进 + 留痕（log）+ 推送。</p>
+ */
+@SpringBootTest
+@ActiveProfiles("test")
+@Transactional
+@DisplayName("IDP 填写流转测试")
+class IdpFillFlowTest {
+
+    @Autowired
+    private IdpPlanService planService;
+    @Autowired
+    private IdpFillService fillService;
+    @Autowired
+    private PaModelService modelService;
+    @Autowired
+    private PaPostService postService;
+    @Autowired
+    private JdbcTemplate jdbc;
+    @Autowired
+    private DimensionIntegrationService integrationService;
+
+    private PaTestData data;
+    private Long planId;
+    /** 能力项（uf_pa_item.id，走 PaTestData 岗位夹具种出） */
+    private long paItemId;
+
+    /** 发起 HR（系统管理员）。刻意不与 LEADER 同人：40903「非上级」的用例需要这两个身份分得开 */
+    private static final long HR = PaTestData.RATER_B;
+    /** 培养对象 = 张被测，直接上级 = 李上级（同 PaTestData 常量） */
+    private static final long SELF = PaTestData.TARGET;
+    private static final long LEADER = PaTestData.LEADER;
+
+    @BeforeEach
+    void setUp() {
+        data = new PaTestData(jdbc, integrationService);
+        data.reset();
+        data.seedPeople();
+        jdbc.update("INSERT INTO uf_assess_admin (loginid, lastname) VALUES ('hr-admin', 'IDP测试HR')");
+        DimensionContext.set(PaTestData.DIM);
+        PaTestData.loginAs(HR, "hr-admin");
+
+        seedPaItem();
+        IdpPlanVO.Detail d = planService.create(monthReq());
+        planId = d.getId();
+    }
+
+    @AfterEach
+    void tearDown() {
+        DimensionContext.clear();
+        PaTestData.logout();
+    }
+
+    // ================================================================ 接口 4：第一部分
+
+    @Test
+    @DisplayName("第一部分：上级提交后 0→1，goals/plan_items 落库，推送本人")
+    void submitsPart1() {
+        PaTestData.loginAs(LEADER, "u" + LEADER);
+        fillService.submitPart1(planId, part1Req());
+
+        assertEquals(1, statusOf(planId));
+        assertEquals(2, count("SELECT COUNT(*) FROM uf_idp_goal WHERE plan_id = " + planId));
+        assertEquals(1, count("SELECT COUNT(*) FROM uf_idp_plan_item WHERE plan_id = " + planId
+                + " AND item_id = " + paItemId + " AND sort = 1"));
+        assertEquals("沟通能力", jdbc.queryForObject(
+                "SELECT item_name FROM uf_idp_plan_item WHERE plan_id = ? AND sort = 1",
+                String.class, planId));
+        assertEquals(1, count("SELECT COUNT(*) FROM uf_idp_log WHERE plan_id = " + planId
+                + " AND action = '提交第一部分'"));
+        assertEquals(1, count("SELECT COUNT(*) FROM uf_push_msg WHERE receiver_id = " + SELF));
+    }
+
+    @Test
+    @DisplayName("第一部分：仅限上级本人——本人/HR 提交都是 40903，状态不动")
+    void part1RequiresLeader() {
+        // 本人提交
+        PaTestData.loginAs(SELF, "zhangbc");
+        BusinessException e1 = assertThrows(BusinessException.class,
+                () -> fillService.submitPart1(planId, part1Req()));
+        assertEquals(40903, e1.getCode());
+        // HR（系统管理员）也不行：T1/T3 明确「仅限上级」
+        PaTestData.loginAs(HR, "hr-admin");
+        BusinessException e2 = assertThrows(BusinessException.class,
+                () -> fillService.submitPart1(planId, part1Req()));
+        assertEquals(40903, e2.getCode());
+        assertEquals(0, statusOf(planId));
+        assertEquals(0, count("SELECT COUNT(*) FROM uf_idp_goal WHERE plan_id = " + planId));
+    }
+
+    @Test
+    @DisplayName("第一部分：状态 1 不可重复提交（40902）")
+    void part1RejectsWrongState() {
+        advanceToBothFilling();
+        PaTestData.loginAs(LEADER, "u" + LEADER);
+        BusinessException e = assertThrows(BusinessException.class,
+                () -> fillService.submitPart1(planId, part1Req()));
+        assertEquals(40902, e.getCode());
+    }
+
+    @Test
+    @DisplayName("第一部分：手填项必须带名称；选定项名称以 uf_pa_item 为准")
+    void part1ItemNameRules() {
+        PaTestData.loginAs(LEADER, "u" + LEADER);
+        IdpFillDTO.Part1Request req = part1Req();
+        req.getItems().get(0).setItemId(0L);
+        req.getItems().get(0).setItemName(null);
+        BusinessException e = assertThrows(BusinessException.class,
+                () -> fillService.submitPart1(planId, req));
+        assertEquals(400, e.getCode());
+        assertTrue(e.getMessage().contains("手填能力项"));
+    }
+
+    // ================================================================ 接口 6：草稿提交
+
+    @Test
+    @DisplayName("草稿：双方提交后自动 1→2 并通知上级；各一行快照")
+    void bothDraftsAutoAdvance() {
+        advanceToBothFilling();
+        PaTestData.loginAs(SELF, "zhangbc");
+        fillService.submitDraft(planId, selfDraftReq());
+        PaTestData.loginAs(LEADER, "u" + LEADER);
+        fillService.submitDraft(planId, leaderDraftReq());
+
+        assertEquals(2, statusOf(planId));
+        assertEquals(2, count("SELECT COUNT(*) FROM uf_idp_draft WHERE plan_id = " + planId));
+        assertEquals(1, count("SELECT COUNT(*) FROM uf_idp_log WHERE plan_id = " + planId
+                + " AND action = '待合并'"));
+        assertEquals(1, count("SELECT COUNT(*) FROM uf_push_msg WHERE receiver_id = " + LEADER
+                + " AND title = 'IDP 计划进展'"));
+    }
+
+    @Test
+    @DisplayName("草稿：状态 0 时提交被拒（必须先有第一部分）")
+    void draftRequiresState1() {
+        PaTestData.loginAs(SELF, "zhangbc");
+        BusinessException e = assertThrows(BusinessException.class,
+                () -> fillService.submitDraft(planId, selfDraftReq()));
+        assertEquals(40902, e.getCode());
+    }
+
+    @Test
+    @DisplayName("草稿：重复提交覆盖更新（最终快照保留），不加行")
+    void draftResubmitOverwrites() {
+        advanceToBothFilling();
+        PaTestData.loginAs(SELF, "zhangbc");
+        fillService.submitDraft(planId, selfDraftReq());
+        IdpFillDTO.DraftRequest second = selfDraftReq();
+        second.getItems().get(0).setMeasure("修订后的衡量标准");
+        fillService.submitDraft(planId, second);
+
+        assertEquals(1, count("SELECT COUNT(*) FROM uf_idp_draft WHERE plan_id = " + planId
+                + " AND author_role = 1"));
+        assertTrue(jdbc.queryForObject(
+                "SELECT detail_json FROM uf_idp_draft WHERE plan_id = ? AND author_role = 1",
+                String.class, planId).contains("修订后的衡量标准"));
+        // 单方提交不推进状态
+        assertEquals(1, statusOf(planId));
+    }
+
+    // ================================================================ 接口 5：互不可见
+
+    @Test
+    @DisplayName("填写页：只返回调用者自己的草稿（互不可见 Q1）")
+    void myDraftIsolation() {
+        advanceToBothFilling();
+        PaTestData.loginAs(SELF, "zhangbc");
+        fillService.submitDraft(planId, selfDraftReq());
+
+        // 本人视角：看得到自己的
+        IdpFillVO.MyDraft mine = fillService.myDraft(planId);
+        assertEquals(1, mine.getAuthorRole());
+        assertEquals(1, mine.getItems().size());
+        assertEquals("每日一讲", mine.getItems().get(0).getContent());
+        assertEquals(1, mine.getItems().get(0).getOwners().size());
+        assertEquals("王甲", mine.getItems().get(0).getOwners().get(0).getName());
+
+        // 上级视角：自己没提交 → 空，且看不到本人的内容
+        PaTestData.loginAs(LEADER, "u" + LEADER);
+        IdpFillVO.MyDraft leaders = fillService.myDraft(planId);
+        assertEquals(2, leaders.getAuthorRole());
+        assertEquals(0, leaders.getItems().size());
+    }
+
+    @Test
+    @DisplayName("填写页：非本人/上级的第三方不可进入填写页（40903）")
+    void myDraftRejectsOthers() {
+        // HR 恰好就是上级（夹具里 HR=LEADER）→ 走上级分支不报错；换一个无关人员断言
+        PaTestData.loginAs(PaTestData.RATER_A, "wangjia");
+        BusinessException e = assertThrows(BusinessException.class, () -> fillService.myDraft(planId));
+        assertEquals(40903, e.getCode());
+    }
+
+    // ================================================================ 撤回（R8）
+
+    @Test
+    @DisplayName("撤回：删自己的快照回未提交态，留痕；限一次")
+    void withdrawOnce() {
+        advanceToBothFilling();
+        PaTestData.loginAs(SELF, "zhangbc");
+        fillService.submitDraft(planId, selfDraftReq());
+        fillService.withdrawDraft(planId);
+
+        assertEquals(0, count("SELECT COUNT(*) FROM uf_idp_draft WHERE plan_id = " + planId
+                + " AND author_role = 1"));
+        assertEquals(1, count("SELECT COUNT(*) FROM uf_idp_log WHERE plan_id = " + planId
+                + " AND action = '撤回草稿' AND actor_id = " + SELF));
+        // 第二次撤回被拒（没提交过）
+        BusinessException e = assertThrows(BusinessException.class, () -> fillService.withdrawDraft(planId));
+        assertEquals(40902, e.getCode());
+    }
+
+    @Test
+    @DisplayName("撤回：已提交后再提交再撤回 → 限一次闸门（R8）")
+    void withdrawLimitedOncePerRound() {
+        advanceToBothFilling();
+        PaTestData.loginAs(SELF, "zhangbc");
+        fillService.submitDraft(planId, selfDraftReq());
+        fillService.withdrawDraft(planId);
+        fillService.submitDraft(planId, selfDraftReq());
+        // 本轮第二次撤回：提交过但次数已用 → 40902
+        BusinessException e = assertThrows(BusinessException.class, () -> fillService.withdrawDraft(planId));
+        assertEquals(40902, e.getCode());
+        assertEquals("撤回限一次，本轮已使用", e.getMessage());
+    }
+
+    @Test
+    @DisplayName("撤回：进入待合并后不可撤回（双方均已提交）")
+    void withdrawBlockedInMerging() {
+        advanceToMerging();
+        PaTestData.loginAs(SELF, "zhangbc");
+        BusinessException e = assertThrows(BusinessException.class, () -> fillService.withdrawDraft(planId));
+        assertEquals(40902, e.getCode());
+    }
+
+    // ================================================================ 驳回（R9）
+
+    @Test
+    @DisplayName("驳回：待合并 → 双方填写中，双方收提醒，快照保留供重填")
+    void rejectReturnsToFilling() {
+        advanceToMerging();
+        PaTestData.loginAs(LEADER, "u" + LEADER);
+        fillService.reject(planId, rejectReq("质量不达标，请补充衡量标准"));
+
+        assertEquals(1, statusOf(planId));
+        assertEquals(2, count("SELECT COUNT(*) FROM uf_idp_draft WHERE plan_id = " + planId),
+                "驳回保留原草稿，双方在原稿基础上重填");
+        assertEquals(1, count("SELECT COUNT(*) FROM uf_idp_log WHERE plan_id = " + planId
+                + " AND action = '驳回'"));
+        assertEquals(2, count("SELECT COUNT(*) FROM uf_push_msg WHERE receiver_id = " + SELF
+                + " AND title = 'IDP 计划进展'"),
+                "第一部分完成 1 条 + 驳回提醒 1 条");
+    }
+
+    @Test
+    @DisplayName("驳回：仅限上级；本人驳回 40903")
+    void rejectRequiresLeader() {
+        advanceToMerging();
+        PaTestData.loginAs(SELF, "zhangbc");
+        BusinessException e = assertThrows(BusinessException.class,
+                () -> fillService.reject(planId, rejectReq("我要驳自己的回")));
+        assertEquals(40903, e.getCode());
+    }
+
+    @Test
+    @DisplayName("驳回后新一轮：撤回次数重新计（R8/R9 联动）")
+    void withdrawCountResetsAfterReject() {
+        advanceToBothFilling();
+        PaTestData.loginAs(SELF, "zhangbc");
+        fillService.submitDraft(planId, selfDraftReq());
+        fillService.withdrawDraft(planId);
+        fillService.submitDraft(planId, selfDraftReq());
+        PaTestData.loginAs(LEADER, "u" + LEADER);
+        fillService.submitDraft(planId, leaderDraftReq());
+        // 驳回 → 新一轮
+        fillService.reject(planId, rejectReq("重写"));
+        PaTestData.loginAs(SELF, "zhangbc");
+        // 新一轮：本轮撤回次数已重新计 → 撤回可用
+        fillService.withdrawDraft(planId);
+        assertEquals(0, count("SELECT COUNT(*) FROM uf_idp_draft WHERE plan_id = " + planId
+                + " AND author_role = 1"));
+    }
+
+    // ================================================================ 接口 7：合并页
+
+    @Test
+    @DisplayName("合并页：仅上级 + 仅待合并；返回双方草稿对比")
+    void mergeViewGated() {
+        advanceToMerging();
+
+        // 本人不行
+        PaTestData.loginAs(SELF, "zhangbc");
+        BusinessException e = assertThrows(BusinessException.class, () -> fillService.mergeView(planId));
+        assertEquals(40903, e.getCode());
+
+        // 状态不对不行
+        PaTestData.loginAs(LEADER, "u" + LEADER);
+        // 先驳回拉回 1
+        fillService.reject(planId, rejectReq("再改改"));
+        BusinessException e2 = assertThrows(BusinessException.class, () -> fillService.mergeView(planId));
+        assertEquals(40902, e2.getCode());
+
+        // 回到 2 后正常
+        PaTestData.loginAs(SELF, "zhangbc");
+        fillService.submitDraft(planId, selfDraftReq());
+        PaTestData.loginAs(LEADER, "u" + LEADER);
+        fillService.submitDraft(planId, leaderDraftReq());
+        IdpFillVO.MergeView view = fillService.mergeView(planId);
+        assertEquals(2, view.getSelfItems().size() + view.getLeaderItems().size());
+        assertNotNull(view.getSelfSubmitTime());
+        assertNotNull(view.getLeaderSubmitTime());
+    }
+
+    // ================================================================ 接口 8：合并
+
+    @Test
+    @DisplayName("合并：2→3，明细全量落库 + 区间①批次复制 + merged_time + 通知本人")
+    void mergeGeneratesDetailsAndTasks() {
+        advanceToMerging();
+        PaTestData.loginAs(LEADER, "u" + LEADER);
+        fillService.merge(planId, mergeReq());
+
+        assertEquals(3, statusOf(planId));
+        assertEquals(2, count("SELECT COUNT(*) FROM uf_idp_detail WHERE plan_id = " + planId));
+        Long firstPeriodId = jdbc.queryForObject(
+                "SELECT MIN(id) FROM uf_idp_review_period WHERE plan_id = ?", Long.class, planId);
+        assertEquals(2, count("SELECT COUNT(*) FROM uf_idp_task WHERE plan_id = " + planId
+                + " AND period_id = " + firstPeriodId));
+        // 批次快照 = 明细内容
+        Map<String, Object> task = jdbc.queryForMap(
+                "SELECT item_name, category, owner_ids, plan_due_date, status FROM uf_idp_task"
+                        + " WHERE plan_id = ? AND sort = 1", planId);
+        assertEquals("沟通能力", task.get("item_name"));
+        assertEquals("[" + OWNER_A + ",]", task.get("owner_ids"));
+        assertEquals(LocalDate.of(2026, 6, 30), ((java.sql.Date) task.get("plan_due_date")).toLocalDate());
+        // merged_time 落库
+        assertNotNull(jdbc.queryForObject(
+                "SELECT merged_time FROM uf_idp_plan WHERE id = ?", java.sql.Timestamp.class, planId));
+        // 通知本人：第一部分完成 1 条 + 合并生效 1 条
+        assertEquals(2, count("SELECT COUNT(*) FROM uf_push_msg WHERE receiver_id = " + SELF
+                + " AND title = 'IDP 计划进展'"));
+    }
+
+    @Test
+    @DisplayName("合并：责任人格式校验（至少 1 人）")
+    void mergeValidatesOwners() {
+        advanceToMerging();
+        PaTestData.loginAs(LEADER, "u" + LEADER);
+        IdpFillDTO.MergeRequest req = mergeReq();
+        req.getItems().get(0).setOwnerIds(List.of());
+        BusinessException e = assertThrows(BusinessException.class, () -> fillService.merge(planId, req));
+        assertEquals(400, e.getCode());
+        assertTrue(e.getMessage().contains("责任人"));
+        assertEquals(0, count("SELECT COUNT(*) FROM uf_idp_detail WHERE plan_id = " + planId),
+                "校验失败不留半个明细行");
+    }
+
+    @Test
+    @DisplayName("合并：仅限上级（本人/HR 都 40903）；上级在状态 1 时合并 40902")
+    void mergeGates() {
+        advanceToBothFilling();
+        // 本人不是上级 → 40903
+        PaTestData.loginAs(SELF, "zhangbc");
+        BusinessException e = assertThrows(BusinessException.class,
+                () -> fillService.merge(planId, mergeReq()));
+        assertEquals(40903, e.getCode());
+
+        // HR 也不是上级 → 40903
+        PaTestData.loginAs(HR, "hr-admin");
+        BusinessException e2 = assertThrows(BusinessException.class,
+                () -> fillService.merge(planId, mergeReq()));
+        assertEquals(40903, e2.getCode());
+
+        // 上级本人，但状态还是 1（未到待合并）→ 40902
+        PaTestData.loginAs(LEADER, "u" + LEADER);
+        BusinessException e3 = assertThrows(BusinessException.class,
+                () -> fillService.merge(planId, mergeReq()));
+        assertEquals(40902, e3.getCode());
+    }
+
+    @Test
+    @DisplayName("合并后明细在详情可见；详情批次任务统计挂区间行")
+    void detailShowsMergedData() {
+        advanceToMerging();
+        PaTestData.loginAs(LEADER, "u" + LEADER);
+        fillService.merge(planId, mergeReq());
+
+        PaTestData.loginAs(SELF, "zhangbc");
+        IdpPlanVO.Detail d = planService.detail(planId);
+        assertEquals(2, d.getDetails().size());
+        assertEquals(1, d.getDetails().get(0).getOwners().size());
+        assertNotNull(d.getPeriods().get(0).getTaskTotal());
+        assertEquals(2, d.getPeriods().get(0).getTaskTotal());
+        assertEquals(0, d.getPeriods().get(0).getTaskDone());
+    }
+
+    // ================================================================ 夹具
+
+    private static final long OWNER_A = PaTestData.RATER_A;
+
+    /** 发起一个按月计划（1/3/6 月），周期 2026 全年 */
+    private IdpPlanDTO.CreateRequest monthReq() {
+        IdpPlanDTO.CreateRequest req = new IdpPlanDTO.CreateRequest();
+        req.setResourceId(SELF);
+        req.setPeriodType(1);
+        req.setPeriodYear(2026);
+        req.setReviewStrategy(1);
+        req.setMonthNos(List.of(1, 3, 6));
+        return req;
+    }
+
+    private IdpFillDTO.Part1Request part1Req() {
+        IdpFillDTO.Part1Request req = new IdpFillDTO.Part1Request();
+        req.setGoals(List.of("上半年完成核心模块独立交付", "客户满意度不低于 4 分"));
+        IdpFillDTO.Part1Item item = new IdpFillDTO.Part1Item();
+        item.setItemId(paItemId);
+        item.setCurrentLevelName("待提升");
+        item.setTargetLevelName("优秀");
+        req.setItems(List.of(item));
+        return req;
+    }
+
+    /** 种能力项：走 PaTestData 岗位夹具（岗位+类别+能力项），返回真实 itemId */
+    private void seedPaItem() {
+        if (paItemId > 0) {
+            return;
+        }
+        // 岗位创建校验部门存在：reset() 只清不种，这里按 seedPeriod 的做法补上
+        jdbc.update("INSERT INTO HrmDepartment (id, departmentname, departmentmark, canceled)"
+                        + " VALUES (?, ?, ?, '0')",
+                PaTestData.DEPT, "人力资源部", "人力资源部");
+        long postId = data.seedPost(postService, modelService, "人事专员");
+        long catId = data.category(modelService, postId, "通用能力");
+        paItemId = data.item(modelService, postId, catId, "沟通能力", "50", 1, 0);
+    }
+
+    private IdpFillDTO.DraftRequest selfDraftReq() {
+        IdpFillDTO.DraftRequest req = new IdpFillDTO.DraftRequest();
+        req.setItems(List.of(draftItem("每日一讲")));
+        return req;
+    }
+
+    private IdpFillDTO.DraftRequest leaderDraftReq() {
+        IdpFillDTO.DraftRequest req = new IdpFillDTO.DraftRequest();
+        req.setItems(List.of(draftItem("每周复盘会")));
+        return req;
+    }
+
+    private IdpFillDTO.DraftItem draftItem(String content) {
+        IdpFillDTO.DraftItem item = new IdpFillDTO.DraftItem();
+        item.setItemId(paItemId);
+        item.setItemName("沟通能力");
+        item.setTargetLevelName("优秀");
+        item.setCategory(1);
+        item.setContent(content);
+        item.setMeasure("月度评分 ≥ 4 分");
+        item.setDueDate(LocalDate.of(2026, 6, 30));
+        item.setOwnerIds(List.of(OWNER_A));
+        return item;
+    }
+
+    private IdpFillDTO.RejectRequest rejectReq(String reason) {
+        IdpFillDTO.RejectRequest req = new IdpFillDTO.RejectRequest();
+        req.setReason(reason);
+        return req;
+    }
+
+    private IdpFillDTO.MergeRequest mergeReq() {
+        IdpFillDTO.MergeRequest req = new IdpFillDTO.MergeRequest();
+        IdpFillDTO.MergeItem a = mergeItem("沟通能力", 1, "综合双方：每日一讲 + 每周复盘会");
+        IdpFillDTO.MergeItem b = mergeItem("协作能力", 2, "加入跨部门项目");
+        b.setItemId(0L);
+        req.setItems(List.of(a, b));
+        return req;
+    }
+
+    private IdpFillDTO.MergeItem mergeItem(String name, int category, String content) {
+        IdpFillDTO.MergeItem item = new IdpFillDTO.MergeItem();
+        item.setItemId(paItemId);
+        item.setItemName(name);
+        item.setTargetLevelName("优秀");
+        item.setCategory(category);
+        item.setContent(content);
+        item.setMeasure("月度评分 ≥ 4 分");
+        item.setDueDate(LocalDate.of(2026, 6, 30));
+        item.setOwnerIds(List.of(OWNER_A));
+        return item;
+    }
+
+    /** 状态 0→1：上级提交第一部分（能力项在 setUp 已种） */
+    private void advanceToBothFilling() {
+        PaTestData.loginAs(LEADER, "u" + LEADER);
+        fillService.submitPart1(planId, part1Req());
+    }
+
+    /** 状态 1→2：双方各提交一份草稿 */
+    private void advanceToMerging() {
+        advanceToBothFilling();
+        PaTestData.loginAs(SELF, "zhangbc");
+        fillService.submitDraft(planId, selfDraftReq());
+        PaTestData.loginAs(LEADER, "u" + LEADER);
+        fillService.submitDraft(planId, leaderDraftReq());
+    }
+
+    private int statusOf(Long planId) {
+        return jdbc.queryForObject("SELECT status FROM uf_idp_plan WHERE id = ?", Integer.class, planId);
+    }
+
+    private int count(String sql) {
+        Integer c = jdbc.queryForObject(sql, Integer.class);
+        return c == null ? 0 : c;
+    }
+}

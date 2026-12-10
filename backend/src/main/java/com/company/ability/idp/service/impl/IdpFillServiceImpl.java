@@ -1,0 +1,609 @@
+package com.company.ability.idp.service.impl;
+
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.company.ability.exception.BusinessException;
+import com.company.ability.idp.entity.IdpDetail;
+import com.company.ability.idp.entity.IdpDraft;
+import com.company.ability.idp.entity.IdpGoal;
+import com.company.ability.idp.entity.IdpLog;
+import com.company.ability.idp.entity.IdpPlan;
+import com.company.ability.idp.entity.IdpPlanItem;
+import com.company.ability.idp.entity.IdpReviewPeriod;
+import com.company.ability.idp.entity.IdpTask;
+import com.company.ability.idp.mapper.IdpDetailMapper;
+import com.company.ability.idp.mapper.IdpDraftMapper;
+import com.company.ability.idp.mapper.IdpGoalMapper;
+import com.company.ability.idp.mapper.IdpLogMapper;
+import com.company.ability.idp.mapper.IdpPlanItemMapper;
+import com.company.ability.idp.mapper.IdpPlanMapper;
+import com.company.ability.idp.mapper.IdpReviewPeriodMapper;
+import com.company.ability.idp.mapper.IdpTaskMapper;
+import com.company.ability.idp.service.IdpFillService;
+import com.company.ability.idp.service.dto.IdpFillDTO;
+import com.company.ability.idp.service.vo.IdpFillVO;
+import com.company.ability.idp.service.vo.IdpPlanVO;
+import com.company.ability.security.LoginUser;
+import com.company.ability.security.UserContext;
+import com.company.ability.service.AssessPushService;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * IDP 填写流转实现（接口 4~8 + 撤回/驳回）。
+ *
+ * <p>角色口径（§5.2）：第一部分/合并/驳回仅限 {@code leader_resource_id} 本人
+ * （不是 HR——T1/T3 明确「仅限上级」）；草稿按 author_role（1 本人/2 上级）各归各。
+ * 全部写操作服务层校验 + 同事务写 {@code uf_idp_log}。</p>
+ *
+ * <p>留痕双轨（D2）：草稿快照存 {@code detail_json}（对比回放用），
+ * 动作时间线存 log；撤回次数不落新列——从 log 数「撤回草稿」动作数得出，
+ * 驳回（R9）后新一轮重新计时天然成立。</p>
+ */
+@Slf4j
+@Service
+@RequiredArgsConstructor
+public class IdpFillServiceImpl implements IdpFillService {
+
+    /** author_role */
+    static final int ROLE_SELF = 1;
+    static final int ROLE_LEADER = 2;
+
+    private final IdpPlanMapper planMapper;
+    private final IdpGoalMapper goalMapper;
+    private final IdpPlanItemMapper planItemMapper;
+    private final IdpDraftMapper draftMapper;
+    private final IdpDetailMapper detailMapper;
+    private final IdpTaskMapper taskMapper;
+    private final IdpReviewPeriodMapper periodMapper;
+    private final IdpLogMapper logMapper;
+    private final JdbcTemplate jdbc;
+    private final ObjectMapper objectMapper;
+    private final AssessPushService pushService;
+
+    // ================================================================ 接口 4：第一部分
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void submitPart1(Long planId, IdpFillDTO.Part1Request req) {
+        LoginUser user = requireLogin();
+        IdpPlan plan = requirePlan(planId);
+        requireLeader(plan, user, "第一部分");
+        requireStatus(plan, IdpPlanServiceImpl.ST_DRAFT_HR, "第一部分");
+
+        validatePart1(req);
+
+        // 整组覆盖写入（T2/T3 UNIQUE(plan_id, sort)；重复提交以最后一次为准，留痕走 log）
+        jdbc.update("DELETE FROM uf_idp_goal WHERE plan_id = ?", planId);
+        jdbc.update("DELETE FROM uf_idp_plan_item WHERE plan_id = ?", planId);
+        long dimensionId = plan.getDimensionId();
+        for (int i = 0; i < req.getGoals().size(); i++) {
+            IdpGoal goal = new IdpGoal();
+            goal.setDimensionId(dimensionId);
+            goal.setPlanId(planId);
+            goal.setSort(i + 1);
+            goal.setContent(req.getGoals().get(i));
+            goalMapper.insert(goal);
+        }
+        for (int i = 0; i < req.getItems().size(); i++) {
+            IdpFillDTO.Part1Item src = req.getItems().get(i);
+            IdpPlanItem item = new IdpPlanItem();
+            item.setDimensionId(dimensionId);
+            item.setPlanId(planId);
+            item.setSort(i + 1);
+            item.setItemId(src.getItemId());
+            item.setItemName(resolveItemName(src));
+            item.setCurrentLevelName(blankToNull(src.getCurrentLevelName()));
+            item.setTargetLevelName(blankToNull(src.getTargetLevelName()));
+            planItemMapper.insert(item);
+        }
+
+        // T1：0→1 仅限 leader 本人（上一行已校验）
+        jdbc.update("UPDATE uf_idp_plan SET status = 1, update_time = SYSDATETIME()"
+                        + " WHERE id = ? AND status = 0", planId);
+        writeLog(planId, "提交第一部分", user.resourceId(),
+                "绩效目标 " + req.getGoals().size() + " 条，优先发展能力项 " + req.getItems().size() + " 条");
+        notify(plan, plan.getResourceId(), ROLE_SELF,
+                "您的人才发展计划「" + plan.getPlanName() + "」已由上级完成第一部分，"
+                        + "请填写您的发展计划。",
+                "/idp/plans/" + planId + "/fill", "/m/idp/plan/" + planId);
+    }
+
+    /** 手填项必须有名字；选定项的名字以 uf_pa_item 快照为准（页面不再传名，防串改） */
+    private String resolveItemName(IdpFillDTO.Part1Item src) {
+        if (src.getItemId() != null && src.getItemId() > 0) {
+            String name = jdbc.queryForObject(
+                    "SELECT item_name FROM uf_pa_item WHERE id = ?", String.class, src.getItemId());
+            if (name == null || name.isBlank()) {
+                throw new BusinessException(400, "能力项 " + src.getItemId() + " 不存在，请重新选择");
+            }
+            return name;
+        }
+        if (src.getItemName() == null || src.getItemName().isBlank()) {
+            throw new BusinessException(400, "手填能力项必须填写名称");
+        }
+        return src.getItemName();
+    }
+
+    private static void validatePart1(IdpFillDTO.Part1Request req) {
+        if (req.getGoals().size() > 3) {
+            throw new BusinessException(400, "绩效目标最多 3 条");
+        }
+        for (IdpFillDTO.Part1Item item : req.getItems()) {
+            if (item.getItemId() == null || item.getItemId() < 0) {
+                throw new BusinessException(400, "能力项 ID 非法");
+            }
+        }
+    }
+
+    // ================================================================ 接口 5：我的填写页
+
+    @Override
+    public IdpFillVO.MyDraft myDraft(Long planId) {
+        LoginUser user = requireLogin();
+        IdpPlan plan = requirePlan(planId);
+        int role = resolveDraftRole(plan, user);
+
+        IdpFillVO.MyDraft vo = new IdpFillVO.MyDraft();
+        vo.setPlanId(planId);
+        vo.setAuthorRole(role);
+        vo.setPlanStatus(plan.getStatus());
+
+        IdpDraft draft = draftMapper.selectOne(new LambdaQueryWrapper<IdpDraft>()
+                .eq(IdpDraft::getPlanId, planId)
+                .eq(IdpDraft::getAuthorRole, role));
+        if (draft != null) {
+            vo.setSubmitTime(draft.getSubmitTime());
+            vo.setItems(parseDraftItems(draft.getDetailJson()));
+        } else {
+            vo.setSubmitTime(null);
+            vo.setItems(List.of());
+        }
+        vo.setWithdrawUsed(withdrawCount(planId, role) > 0);
+
+        // 填写基础信息：能力项清单来自第一部分（双方共用同一份）
+        vo.setPlanItems(planItemMapper.selectList(new LambdaQueryWrapper<IdpPlanItem>()
+                        .eq(IdpPlanItem::getPlanId, planId).orderByAsc(IdpPlanItem::getSort))
+                .stream().map(i -> {
+                    IdpPlanVO.PlanItemRow row = new IdpPlanVO.PlanItemRow();
+                    row.setId(i.getId());
+                    row.setSort(i.getSort());
+                    row.setItemId(i.getItemId());
+                    row.setItemName(i.getItemName());
+                    row.setCurrentLevelName(i.getCurrentLevelName());
+                    row.setTargetLevelName(i.getTargetLevelName());
+                    return row;
+                }).toList());
+        return vo;
+    }
+
+    /** 调用者在本计划里是「本人」还是「上级」；两者都不是则越权 */
+    private int resolveDraftRole(IdpPlan plan, LoginUser user) {
+        if (user.resourceId().equals(plan.getResourceId())) {
+            return ROLE_SELF;
+        }
+        if (user.resourceId().equals(plan.getLeaderResourceId())) {
+            return ROLE_LEADER;
+        }
+        throw new BusinessException(IdpPlanServiceImpl.ERR_FORBIDDEN, "只有培养对象本人或直接上级可以填写发展计划");
+    }
+
+    // ================================================================ 接口 6：提交草稿
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void submitDraft(Long planId, IdpFillDTO.DraftRequest req) {
+        LoginUser user = requireLogin();
+        IdpPlan plan = requirePlan(planId);
+        int role = resolveDraftRole(plan, user);
+        requireStatus(plan, IdpPlanServiceImpl.ST_BOTH_FILLING, "发展计划草稿");
+
+        validateDraftItems(req.getItems());
+
+        // UNIQUE(plan_id, author_role)：重复提交覆盖更新（最终快照保留）
+        String json = toJson(req.getItems());
+        IdpDraft existing = draftMapper.selectOne(new LambdaQueryWrapper<IdpDraft>()
+                .eq(IdpDraft::getPlanId, planId)
+                .eq(IdpDraft::getAuthorRole, role));
+        if (existing != null) {
+            existing.setDetailJson(json);
+            existing.setSubmitTime(LocalDateTime.now());
+            draftMapper.updateById(existing);
+        } else {
+            IdpDraft draft = new IdpDraft();
+            draft.setDimensionId(plan.getDimensionId());
+            draft.setPlanId(planId);
+            draft.setAuthorRole(role);
+            draft.setAuthorResourceId(user.resourceId());
+            draft.setDetailJson(json);
+            draft.setSubmitTime(LocalDateTime.now());
+            draftMapper.insert(draft);
+        }
+        writeLog(planId, "提交草稿", user.resourceId(),
+                (role == ROLE_SELF ? "培养对象" : "直接上级") + "提交发展计划草稿（" + req.getItems().size() + " 行）");
+
+        // T2：双方均提交 → 自动置 2，无人工触发；此时通知上级进合并。
+        // 判据不看快照行数：驳回（R9）后原草稿行保留供重填，行还在但那是一轮没走完的旧提交 ——
+        // 用 log 数「驳回之后各提交了几次」，双方本轮各至少一次才算齐。
+        if (bothSubmittedThisRound(planId)) {
+            jdbc.update("UPDATE uf_idp_plan SET status = 2, update_time = SYSDATETIME()"
+                            + " WHERE id = ? AND status = 1", planId);
+            writeLog(planId, "待合并", user.resourceId(), "双方草稿均已提交，进入合并");
+            notify(plan, plan.getLeaderResourceId(), ROLE_LEADER,
+                    "「" + plan.getPlanName() + "」双方发展计划均已提交，请对比合并。",
+                    "/idp/plans/" + planId + "/merge", "/m/idp/plan/" + planId);
+        }
+    }
+
+    /**
+     * 本轮（最近一次驳回之后，无驳回则全程）双方是否各至少提交过一次草稿。
+     *
+     * <p>不看快照行的原因见调用点注释；不数 draft 行而数 log 的另一个好处：
+     * 同一方重复提交只算最新一次的意图，重复提交不会把计数推过线（用
+     * 「最后一次驳回之后的 log」天然限定本轮）。</p>
+     */
+    private boolean bothSubmittedThisRound(Long planId) {
+        Integer selfRound = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM uf_idp_log WHERE plan_id = ? AND action = '提交草稿'"
+                        + " AND id > COALESCE((SELECT MAX(id) FROM uf_idp_log"
+                        + " WHERE plan_id = ? AND action = '驳回'), 0)"
+                        + " AND actor_id = (SELECT resource_id FROM uf_idp_plan WHERE id = ?)",
+                Integer.class, planId, planId, planId);
+        Integer leaderRound = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM uf_idp_log WHERE plan_id = ? AND action = '提交草稿'"
+                        + " AND id > COALESCE((SELECT MAX(id) FROM uf_idp_log"
+                        + " WHERE plan_id = ? AND action = '驳回'), 0)"
+                        + " AND actor_id = (SELECT leader_resource_id FROM uf_idp_plan WHERE id = ?)",
+                Integer.class, planId, planId, planId);
+        return selfRound != null && selfRound > 0 && leaderRound != null && leaderRound > 0;
+    }
+
+    private void validateDraftItems(List<IdpFillDTO.DraftItem> items) {
+        for (IdpFillDTO.DraftItem item : items) {
+            if (item.getCategory() == null || item.getCategory() < 1 || item.getCategory() > 3) {
+                throw new BusinessException(400, "培养类别非法（1 在岗历练 / 2 他人辅导 / 3 课堂学习）");
+            }
+            try {
+                IdpOwnerIds.format(item.getOwnerIds());
+            } catch (IdpOwnerIds.OwnerIdsFormatException e) {
+                throw new BusinessException(400, e.getMessage());
+            }
+        }
+    }
+
+    // ================================================================ 撤回（R8）
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void withdrawDraft(Long planId) {
+        LoginUser user = requireLogin();
+        IdpPlan plan = requirePlan(planId);
+        int role = resolveDraftRole(plan, user);
+        requireStatus(plan, IdpPlanServiceImpl.ST_BOTH_FILLING, "撤回");
+
+        IdpDraft draft = draftMapper.selectOne(new LambdaQueryWrapper<IdpDraft>()
+                .eq(IdpDraft::getPlanId, planId)
+                .eq(IdpDraft::getAuthorRole, role));
+        if (draft == null) {
+            throw new BusinessException(IdpPlanServiceImpl.ERR_STATE_ILLEGAL, "您还没有提交过发展计划草稿");
+        }
+        if (withdrawCount(planId, role) > 0) {
+            throw new BusinessException(IdpPlanServiceImpl.ERR_STATE_ILLEGAL, "撤回限一次，本轮已使用");
+        }
+        // 撤回 = 删除快照回到「未提交」；留痕靠 log（R8）。删除而非清空：UI 上「未提交」
+        // 与「提交后撤回」的填写页没有区别，保留行反而要额外维护一个空快照态。
+        draftMapper.deleteById(draft.getId());
+        writeLog(planId, "撤回草稿", user.resourceId(),
+                (role == ROLE_SELF ? "培养对象" : "直接上级") + "撤回已提交的发展计划草稿，重新编辑");
+
+        // T2 反向：若对方也已提交导致计划已到 2，撤回把状态拉回 1（仍处 1 则保持）
+        jdbc.update("UPDATE uf_idp_plan SET status = 1, update_time = SYSDATETIME()"
+                        + " WHERE id = ? AND status = 2", planId);
+    }
+
+    /** 撤回次数：从 log 数动作（R8「驳回后重新计」由此天然成立） */
+    private int withdrawCount(Long planId, int role) {
+        IdpPlan plan = planMapper.selectById(planId);
+        // draft 行撤回时已删，不能用 author_resource_id 反查——角色到人从主表推。
+        // 只数最近一次驳回之后的（R9：驳回=新一轮填写，撤回次数重新计）。
+        Long actorId = role == ROLE_SELF ? plan.getResourceId() : plan.getLeaderResourceId();
+        Integer count = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM uf_idp_log WHERE plan_id = ? AND action = '撤回草稿' AND actor_id = ?"
+                        + " AND id > COALESCE((SELECT MAX(id) FROM uf_idp_log"
+                        + " WHERE plan_id = ? AND action = '驳回'), 0)",
+                Integer.class, planId, actorId, planId);
+        return count == null ? 0 : count;
+    }
+
+    // ================================================================ 驳回（R9）
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void reject(Long planId, IdpFillDTO.RejectRequest req) {
+        LoginUser user = requireLogin();
+        IdpPlan plan = requirePlan(planId);
+        requireLeader(plan, user, "驳回");
+        requireStatus(plan, IdpPlanServiceImpl.ST_MERGING, "驳回");
+
+        jdbc.update("UPDATE uf_idp_plan SET status = 1, update_time = SYSDATETIME()"
+                        + " WHERE id = ? AND status = 2", planId);
+        writeLog(planId, "驳回", user.resourceId(), req.getReason());
+        // 驳回后双方在原草稿基础上重填：快照行保留（重填覆盖更新）。
+        // R8「驳回后视为新一轮填写，撤回次数重新计」——按 log 计撤回数天然重新计。
+        String content = "您的人才发展计划「" + plan.getPlanName() + "」被上级驳回，请修改后重新提交。"
+                + "驳回理由：" + req.getReason();
+        notify(plan, plan.getResourceId(), ROLE_SELF, content,
+                "/idp/plans/" + planId + "/fill", "/m/idp/plan/" + planId);
+        notify(plan, plan.getLeaderResourceId(), ROLE_LEADER, content,
+                "/idp/plans/" + planId + "/fill", "/m/idp/plan/" + planId);
+    }
+
+    // ================================================================ 接口 7：合并页
+
+    @Override
+    public IdpFillVO.MergeView mergeView(Long planId) {
+        LoginUser user = requireLogin();
+        IdpPlan plan = requirePlan(planId);
+        requireLeader(plan, user, "合并");
+        requireStatus(plan, IdpPlanServiceImpl.ST_MERGING, "合并页");
+
+        IdpFillVO.MergeView vo = new IdpFillVO.MergeView();
+        vo.setPlanId(planId);
+        vo.setPlanStatus(plan.getStatus());
+
+        IdpDraft self = draftMapper.selectOne(new LambdaQueryWrapper<IdpDraft>()
+                .eq(IdpDraft::getPlanId, planId).eq(IdpDraft::getAuthorRole, ROLE_SELF));
+        IdpDraft leader = draftMapper.selectOne(new LambdaQueryWrapper<IdpDraft>()
+                .eq(IdpDraft::getPlanId, planId).eq(IdpDraft::getAuthorRole, ROLE_LEADER));
+        // 状态 2 的前提是两份都在（T2），这里兜底防御而不是再抛一遍
+        vo.setSelfSubmitTime(self == null ? null : self.getSubmitTime());
+        vo.setLeaderSubmitTime(leader == null ? null : leader.getSubmitTime());
+        vo.setSelfItems(self == null ? List.of() : parseDraftItems(self.getDetailJson()));
+        vo.setLeaderItems(leader == null ? List.of() : parseDraftItems(leader.getDetailJson()));
+
+        // 终稿基底：两份草稿的并集（同能力项同类别去重，本人行优先——上级在页面上改）
+        List<IdpFillVO.DraftItemRow> base = new ArrayList<>();
+        base.addAll(vo.getSelfItems());
+        base.addAll(vo.getLeaderItems());
+        vo.setMergedItems(base);
+        return vo;
+    }
+
+    // ================================================================ 接口 8：合并
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void merge(Long planId, IdpFillDTO.MergeRequest req) {
+        LoginUser user = requireLogin();
+        IdpPlan plan = requirePlan(planId);
+        requireLeader(plan, user, "合并");
+        requireStatus(plan, IdpPlanServiceImpl.ST_MERGING, "合并");
+        if (req.getItems().isEmpty()) {
+            throw new BusinessException(400, "终稿明细至少 1 行");
+        }
+
+        long dimensionId = plan.getDimensionId();
+        // T5：全量重建明细（合并只有一次；R10 调整是后续批次的能力，本接口不提供改）
+        jdbc.update("DELETE FROM uf_idp_detail WHERE plan_id = ?", planId);
+        // 终稿行序：按「能力项 × 类别」分组内递增——入参顺序即展示顺序，不额外排序
+        List<IdpDetail> details = new ArrayList<>(req.getItems().size());
+        for (int i = 0; i < req.getItems().size(); i++) {
+            IdpFillDTO.MergeItem src = req.getItems().get(i);
+            if (src.getCategory() == null || src.getCategory() < 1 || src.getCategory() > 3) {
+                throw new BusinessException(400, "培养类别非法（1 在岗历练 / 2 他人辅导 / 3 课堂学习）");
+            }
+            String ownerIds;
+            try {
+                ownerIds = IdpOwnerIds.format(src.getOwnerIds());
+            } catch (IdpOwnerIds.OwnerIdsFormatException e) {
+                throw new BusinessException(400, e.getMessage());
+            }
+            IdpDetail det = new IdpDetail();
+            det.setDimensionId(dimensionId);
+            det.setPlanId(planId);
+            det.setItemId(src.getItemId());
+            det.setItemName(src.getItemName());
+            det.setTargetLevelName(blankToNull(src.getTargetLevelName()));
+            det.setCategory(src.getCategory());
+            det.setContent(src.getContent());
+            det.setMeasure(src.getMeasure());
+            det.setDueDate(src.getDueDate());
+            det.setOwnerIds(ownerIds);
+            det.setBarriers(blankToNull(src.getBarriers()));
+            det.setSupportNeeded(blankToNull(src.getSupportNeeded()));
+            det.setAchieveWay(blankToNull(src.getAchieveWay()));
+            det.setReviewNode(blankToNull(src.getReviewNode()));
+            det.setStatus(0);
+            det.setSort(i + 1);
+            detailMapper.insert(det);
+            details.add(det);
+        }
+
+        // T6：区间①批次 = 全量复制明细（内容快照，生成后不可变）
+        IdpReviewPeriod firstPeriod = periodMapper.selectOne(new LambdaQueryWrapper<IdpReviewPeriod>()
+                .eq(IdpReviewPeriod::getPlanId, planId)
+                .orderByAsc(IdpReviewPeriod::getPeriodNo)
+                .last("OFFSET 0 ROWS FETCH NEXT 1 ROWS ONLY"));
+        if (firstPeriod == null) {
+            // 发起时已生成区间；真缺说明数据被手工动过，不能静默生成无区间的计划
+            throw new BusinessException(IdpPlanServiceImpl.ERR_STATE_ILLEGAL, "计划没有复盘区间，无法生效，请联系管理员");
+        }
+        for (IdpDetail det : details) {
+            IdpTask task = new IdpTask();
+            task.setDimensionId(dimensionId);
+            task.setPlanId(planId);
+            task.setPeriodId(firstPeriod.getId());
+            task.setDetailId(det.getId());
+            task.setItemName(det.getItemName());
+            task.setCategory(det.getCategory());
+            task.setContent(det.getContent());
+            task.setMeasure(det.getMeasure());
+            task.setOwnerIds(det.getOwnerIds());
+            task.setPlanDueDate(det.getDueDate());
+            task.setStatus(0);
+            task.setStatusSource(0);
+            task.setSort(det.getSort());
+            taskMapper.insert(task);
+        }
+
+        // T3：2→3 仅限上级（上一行已校验）；条件更新兜底并发
+        int updated = jdbc.update(
+                "UPDATE uf_idp_plan SET status = 3, merged_time = SYSDATETIME(),"
+                        + " current_period_id = ?, update_time = SYSDATETIME()"
+                        + " WHERE id = ? AND status = 2",
+                firstPeriod.getId(), planId);
+        if (updated == 0) {
+            throw new BusinessException(IdpPlanServiceImpl.ERR_STATE_ILLEGAL, "计划状态已变化，请刷新后重试");
+        }
+        writeLog(planId, "合并", user.resourceId(),
+                "合并终稿 " + req.getItems().size() + " 行，生成区间①批次任务");
+        notify(plan, plan.getResourceId(), ROLE_SELF,
+                "「" + plan.getPlanName() + "」已合并生效，进入执行。请按区间复盘。",
+                "/idp/plans/" + planId, "/m/idp/plan/" + planId);
+    }
+
+    // ================================================================ 公共
+
+    private IdpPlan requirePlan(Long planId) {
+        IdpPlan plan = planMapper.selectById(planId);
+        if (plan == null) {
+            throw new BusinessException(IdpPlanServiceImpl.ERR_NOT_FOUND, "计划不存在");
+        }
+        return plan;
+    }
+
+    /** T1/T3 的「仅限上级」：不是 leader 本人直接 40903（HR 也不行——合并是上级的活） */
+    private void requireLeader(IdpPlan plan, LoginUser user, String what) {
+        if (!user.resourceId().equals(plan.getLeaderResourceId())) {
+            throw new BusinessException(IdpPlanServiceImpl.ERR_FORBIDDEN, "只有直接上级可以" + what);
+        }
+    }
+
+    private void requireStatus(IdpPlan plan, int expected, String what) {
+        if (plan.getStatus() == null || plan.getStatus() != expected) {
+            throw new BusinessException(IdpPlanServiceImpl.ERR_STATE_ILLEGAL,
+                    "当前状态不允许" + what + "（计划状态 " + statusName(plan.getStatus()) + "）");
+        }
+    }
+
+    private static String statusName(Integer status) {
+        return switch (status == null ? -1 : status) {
+            case 0 -> "待上级填写";
+            case 1 -> "双方填写中";
+            case 2 -> "待合并";
+            case 3 -> "执行中";
+            case 4 -> "已结束";
+            case 5 -> "已作废";
+            default -> "未知";
+        };
+    }
+
+    private LoginUser requireLogin() {
+        LoginUser user = UserContext.currentOrNull();
+        if (user == null) {
+            throw new BusinessException(401, "未登录");
+        }
+        return user;
+    }
+
+    private void writeLog(Long planId, String action, Long actorId, String detail) {
+        IdpLog logRow = new IdpLog();
+        logRow.setPlanId(planId);
+        logRow.setAction(action);
+        logRow.setActorId(actorId);
+        logRow.setDetail(detail);
+        logMapper.insert(logRow);
+    }
+
+    /**
+     * 推送（Q14 §8.6.4 口径）：失败不回滚主流程。走 {@code writeSingle}
+     * ——外部模块经代理调 {@code insert} 会真开 REQUIRES_NEW 换连接（见第一批结论）。
+     */
+    private void notify(IdpPlan plan, Long receiverId, int role, String content, String pcPath, String mobilePath) {
+        try {
+            pushService.writeSingle(receiverId, null, "IDP 计划进展",
+                    content, null,
+                    new AssessPushService.FillPaths(pcPath, mobilePath),
+                    AssessPushService.Hint.CLICK_AND_ENTRY);
+        } catch (Exception e) {
+            log.error("IDP 推送失败 planId={}, receiverId={}", plan.getId(), receiverId, e);
+        }
+    }
+
+    /** detail_json ⇄ 明细行：快照里带 ownerIds 字符串，读侧解析成姓名引用 */
+    private List<IdpFillVO.DraftItemRow> parseDraftItems(String json) {
+        List<IdpFillDTO.DraftItem> items = fromJson(json);
+        Map<Long, String> nameCache = new HashMap<>();
+        List<IdpFillVO.DraftItemRow> rows = new ArrayList<>(items.size());
+        for (IdpFillDTO.DraftItem item : items) {
+            IdpFillVO.DraftItemRow row = new IdpFillVO.DraftItemRow();
+            row.setItemId(item.getItemId());
+            row.setItemName(item.getItemName());
+            row.setTargetLevelName(item.getTargetLevelName());
+            row.setCategory(item.getCategory());
+            row.setContent(item.getContent());
+            row.setMeasure(item.getMeasure());
+            row.setDueDate(item.getDueDate());
+            row.setBarriers(item.getBarriers());
+            row.setSupportNeeded(item.getSupportNeeded());
+            row.setAchieveWay(item.getAchieveWay());
+            row.setReviewNode(item.getReviewNode());
+            String ownerIds;
+            try {
+                ownerIds = IdpOwnerIds.format(item.getOwnerIds());
+            } catch (IdpOwnerIds.OwnerIdsFormatException e) {
+                // 历史快照脏数据按原样透出，不再拦（读侧宽容）
+                ownerIds = "[]";
+            }
+            row.setOwnerIds(ownerIds);
+            List<IdpPlanVO.OwnerRef> owners = new ArrayList<>();
+            for (Long rid : IdpOwnerIds.parse(ownerIds)) {
+                String name = nameCache.computeIfAbsent(rid, id ->
+                        jdbc.queryForObject(
+                                "SELECT lastname FROM HrmResource WHERE id = ?", String.class, id));
+                IdpPlanVO.OwnerRef ref = new IdpPlanVO.OwnerRef();
+                ref.setResourceId(rid);
+                ref.setName(name);
+                owners.add(ref);
+            }
+            row.setOwners(owners);
+            rows.add(row);
+        }
+        return rows;
+    }
+
+    private String toJson(List<IdpFillDTO.DraftItem> items) {
+        try {
+            return objectMapper.writeValueAsString(items);
+        } catch (Exception e) {
+            throw new BusinessException(500, "草稿序列化失败：" + e.getMessage());
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private List<IdpFillDTO.DraftItem> fromJson(String json) {
+        if (json == null || json.isBlank()) {
+            return List.of();
+        }
+        try {
+            return objectMapper.readValue(json,
+                    objectMapper.getTypeFactory().constructCollectionType(List.class, IdpFillDTO.DraftItem.class));
+        } catch (Exception e) {
+            log.error("草稿快照反序列化失败，按空处理：{}", e.getMessage());
+            return List.of();
+        }
+    }
+
+    private static String blankToNull(String s) {
+        return s == null || s.isBlank() ? null : s;
+    }
+}

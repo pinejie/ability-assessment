@@ -124,6 +124,9 @@
         <el-button v-if="detail.status === 5" type="primary" plain @click="goRelaunch">
           重新发起
         </el-button>
+        <el-button v-if="detail.status === 5" type="danger" plain @click="confirmDelete">
+          删除
+        </el-button>
       </div>
     </div>
 
@@ -157,12 +160,12 @@
  */
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import PaBackLink from '@/components/PaBackLink.vue'
 import IdpLampBand from '@/components/idp/IdpLampBand.vue'
 import IdpStatusTag from '@/components/idp/IdpStatusTag.vue'
 import IdpTimeline from '@/components/idp/IdpTimeline.vue'
-import { finishIdpPlan, getIdpPlan, getIdpReviews, voidIdpPlan } from '@/api/idp'
+import { deleteIdpPlan, finishIdpPlan, getIdpPlan, getIdpReviews, voidIdpPlan } from '@/api/idp'
 import type { IdpDetailRow, IdpOwnerRef, IdpPlanDetail, IdpReviewsView } from '@/types/idp'
 import { useUserStore } from '@/stores/user'
 
@@ -272,6 +275,21 @@ const doVoid = async () => {
 /** 已作废 → 跳列表页点同款「重新发起」入口（预填由列表页接口 11 取） */
 const goRelaunch = () => {
   router.push({ path: '/idp/plans', query: { relaunch: String(planId.value) } })
+}
+
+/** 已作废 → 彻底删除（真删，不可恢复）；删掉后跳回列表 */
+const confirmDelete = () => {
+  ElMessageBox.confirm(
+    `确定删除已作废的计划「${detail.value?.planName ?? ''}」吗？双方已填的全部内容（含复盘、评价、填写记录）将一并删除，删除后不可恢复。`,
+    '删除计划',
+    { confirmButtonText: '删除', cancelButtonText: '取消', type: 'warning' },
+  )
+    .then(async () => {
+      await deleteIdpPlan(planId.value)
+      ElMessage.success('计划已删除')
+      router.replace('/idp/plans')
+    })
+    .catch(() => { /* 用户取消 */ })
 }
 </script>
 

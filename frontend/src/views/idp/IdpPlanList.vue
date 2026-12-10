@@ -83,6 +83,9 @@
           <el-button v-if="isHr && row.status === 5" link type="primary" @click="openRelaunch(row)">
             重新发起
           </el-button>
+          <el-button v-if="isHr && row.status === 5" link type="danger" @click="confirmDelete(row)">
+            删除
+          </el-button>
         </template>
       </el-table-column>
       <template #empty>
@@ -141,8 +144,8 @@
  */
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
-import { getRelaunchDraft, listIdpPlans, urgeIdpPlan, voidIdpPlan } from '@/api/idp'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { deleteIdpPlan, getRelaunchDraft, listIdpPlans, urgeIdpPlan, voidIdpPlan } from '@/api/idp'
 import type { IdpPlanRow, IdpRelaunchDraft } from '@/types/idp'
 import IdpStatusTag from '@/components/idp/IdpStatusTag.vue'
 import IdpLampBand from '@/components/idp/IdpLampBand.vue'
@@ -277,6 +280,21 @@ const openRelaunch = async (row: IdpPlanRow) => {
     relaunchDraft.value = null
   }
   dialogVisible.value = true
+}
+
+/** 已作废计划 → 彻底删除（真删，不可恢复） */
+const confirmDelete = (row: IdpPlanRow) => {
+  ElMessageBox.confirm(
+    `确定删除已作废的计划「${row.planName}」吗？双方已填的全部内容（含复盘、评价、填写记录）将一并删除，删除后不可恢复。`,
+    '删除计划',
+    { confirmButtonText: '删除', cancelButtonText: '取消', type: 'warning' },
+  )
+    .then(async () => {
+      await deleteIdpPlan(row.id)
+      ElMessage.success('计划已删除')
+      reload()
+    })
+    .catch(() => { /* 用户取消 */ })
 }
 
 const doUrge = async () => {

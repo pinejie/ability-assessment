@@ -783,6 +783,44 @@ public class IdpPlanServiceImpl implements IdpPlanService {
     }
 
     /**
+     * 删除（F15，仅已作废计划）：真删计划及全部关联数据，不可恢复。
+     *
+     * <p>删前计划必须先作废（status=5）——撤回给了当事人「再想想」的缓冲，
+     * 删除是缓冲之后 HR 的最终清理。同事务删完，计划本身也没了，log 无处可写、
+     * 不留痕（这条删除动作只存在于数据库日志和操作人自己的操作记录里）。</p>
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void deletePlan(Long planId) {
+        LoginUser user = requireLogin();
+        requireHr(DimensionContext.getOrDefault());
+        Integer status;
+        try {
+            status = jdbc.queryForObject(
+                    "SELECT status FROM uf_idp_plan WHERE id = ?", Integer.class, planId);
+        } catch (org.springframework.dao.EmptyResultDataAccessException e) {
+            status = null;
+        }
+        if (status == null) {
+            throw new BusinessException(ERR_NOT_FOUND, "计划不存在");
+        }
+        if (status != ST_CANCELLED) {
+            throw new BusinessException(ERR_STATE_ILLEGAL, "仅已作废的计划可删除，请先撤回");
+        }
+        // uf_idp_review_item 挂在任务（task_id）下，先取任务号再删；
+        // 其余各表都有 plan_id 列，直接按计划删。
+        jdbc.update("DELETE FROM uf_idp_review_item WHERE task_id IN"
+                + " (SELECT id FROM uf_idp_task WHERE plan_id = ?)", planId);
+        for (String table : new String[]{"uf_idp_detail", "uf_idp_draft", "uf_idp_goal",
+                "uf_idp_log", "uf_idp_plan_item", "uf_idp_review", "uf_idp_review_period",
+                "uf_idp_task"}) {
+            jdbc.update("DELETE FROM " + table + " WHERE plan_id = ?", planId);
+        }
+        jdbc.update("DELETE FROM uf_idp_plan WHERE id = ?", planId);
+        log.info("IDP 计划已删除 planId={}, actor={}", planId, user.resourceId());
+    }
+
+    /**
      * F9 催办：已结束/已作废的计划没有「该动而未动」的人，催办无意义，只对 0~3 开放。
      *
      * <p>幂等（04 文档 §五「按钮变已催办置灰 24h」）：1 小时内重复催办直接拒绝——

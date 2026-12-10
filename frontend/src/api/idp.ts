@@ -69,6 +69,11 @@ export const getRelaunchDraft = (id: number): Promise<IdpRelaunchDraft> => {
   return request.get(`/idp/plans/${id}/relaunch-draft`)
 }
 
+/** 删除（接口 12）：仅已作废计划，真删含全部填写内容，不可恢复 */
+export const deleteIdpPlan = (id: number): Promise<void> => {
+  return request.delete(`/idp/plans/${id}`)
+}
+
 /** 催办（F9）：推本人+上级，1 小时幂等（后端），前端按钮置灰 24h（本页记忆） */
 export const urgeIdpPlan = (id: number, message?: string): Promise<void> => {
   return request.post(`/idp/plans/${id}/urge`, { message: message || null })

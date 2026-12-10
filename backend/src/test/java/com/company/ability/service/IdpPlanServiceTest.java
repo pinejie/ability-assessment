@@ -556,6 +556,70 @@ class IdpPlanServiceTest {
         assertEquals(40903, e2.getCode());
     }
 
+    // ================================================================ 删除（仅已作废）
+
+    @Test
+    @DisplayName("删除：作废后真删计划及全部关联数据，不可恢复")
+    void deleteRemovesPlanAndChildren() {
+        IdpPlanDTO.CreateRequest req = baseReq(2, 1);
+        req.setMonthNos(List.of(1, 2, 3));
+        IdpPlanVO.Detail d = planService.create(req);
+        planService.voidPlan(d.getId(), voidReq("彻底不要了"));
+
+        planService.deletePlan(d.getId());
+
+        for (String table : new String[]{"uf_idp_review_period",
+                "uf_idp_plan_item", "uf_idp_detail", "uf_idp_draft", "uf_idp_goal",
+                "uf_idp_log", "uf_idp_task", "uf_idp_review"}) {
+            Long n = jdbc.queryForObject(
+                    "SELECT COUNT(*) FROM " + table + " WHERE plan_id = ?",
+                    Long.class, d.getId());
+            assertEquals(0L, n, table + " 应无残留");
+        }
+        // review_item 挂在任务下，按任务号查（任务已删 → 子查询为空 = 无残留）
+        Long reviewItems = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM uf_idp_review_item WHERE task_id IN"
+                        + " (SELECT id FROM uf_idp_task WHERE plan_id = ?)",
+                Long.class, d.getId());
+        assertEquals(0L, reviewItems, "review_item 应无残留");
+        assertEquals(0L, countPlans(), "plan 行已删");
+    }
+
+    @Test
+    @DisplayName("删除：未作废/已结束的计划拒绝，不存在的拒绝，非 HR 拒绝")
+    void deleteGuards() {
+        IdpPlanDTO.CreateRequest req = baseReq(2, 1);
+        req.setMonthNos(List.of(1, 2, 3));
+        IdpPlanVO.Detail d = planService.create(req);
+
+        // 执行中的不能直接删，要先撤回
+        BusinessException e = assertThrows(BusinessException.class,
+                () -> planService.deletePlan(d.getId()));
+        assertEquals(40902, e.getCode());
+
+        // 已结束的也不能删
+        jdbc.update("UPDATE uf_idp_plan SET status = 4 WHERE id = ?", d.getId());
+        e = assertThrows(BusinessException.class,
+                () -> planService.deletePlan(d.getId()));
+        assertEquals(40902, e.getCode());
+
+        // 非 HR（哪怕计划已作废）
+        jdbc.update("UPDATE uf_idp_plan SET status = 5 WHERE id = ?", d.getId());
+        PaTestData.login(PaTestData.TARGET);
+        e = assertThrows(BusinessException.class,
+                () -> planService.deletePlan(d.getId()));
+        assertEquals(40903, e.getCode());
+
+        PaTestData.loginAs(HR, "hr-admin");
+        planService.deletePlan(d.getId());
+        assertEquals(0L, countPlans());
+
+        // 不存在的计划
+        BusinessException e2 = assertThrows(BusinessException.class,
+                () -> planService.deletePlan(99999L));
+        assertEquals(40904, e2.getCode());
+    }
+
     // ================================================================ 夹具
 
     /** 年度 / 季度基础入参（periodType=1/2 时 periodYear=2026；策略默认按月，按周/自定义用例自行覆盖） */

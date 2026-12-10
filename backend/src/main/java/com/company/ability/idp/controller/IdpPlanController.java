@@ -9,6 +9,7 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -89,5 +90,12 @@ public class IdpPlanController {
     @GetMapping("/{id}/relaunch-draft")
     public Result<IdpPlanDTO.RelaunchDraft> relaunchDraft(@PathVariable Long id) {
         return Result.success(planService.relaunchDraft(id));
+    }
+
+    @Operation(summary = "删除（仅已作废计划，真删含全部填写内容，不可恢复）")
+    @DeleteMapping("/{id}")
+    public Result<Void> delete(@PathVariable Long id) {
+        planService.deletePlan(id);
+        return Result.success("计划已删除", null);
     }
 }

@@ -113,13 +113,10 @@
         </el-tab-pane>
       </el-tabs>
 
-      <!-- HR 操作条（已结束/作废后只读） -->
+      <!-- HR 操作条（已结束/作废后只读）。撤回只从列表页走（2026-12-10），详情页不重复给入口 -->
       <div v-if="isHr" class="idp-detail-actions">
         <el-button v-if="detail.status === 3" type="warning" plain @click="finishVisible = true">
           手动提前结束
-        </el-button>
-        <el-button v-if="detail.status <= 3" type="danger" plain @click="voidVisible = true">
-          撤回
         </el-button>
         <el-button v-if="detail.status === 5" type="primary" plain @click="goRelaunch">
           重新发起
@@ -139,18 +136,6 @@
         <el-button type="warning" :loading="acting" @click="doFinish">确认结束</el-button>
       </template>
     </el-dialog>
-    <el-dialog v-model="voidVisible" title="撤回计划" width="440px">
-      <el-alert type="warning" :closable="false" class="idp-void-alert">
-        <template #title>撤回后计划作废，不可恢复</template>
-        双方已填内容保留在系统里但计划不再流转；撤回原因将以通知发送给培养对象与直接上级。
-      </el-alert>
-      <el-input v-model="reason" type="textarea" :rows="3"
-                placeholder="撤回原因（必填，将通知本人与上级）" />
-      <template #footer>
-        <el-button @click="voidVisible = false">取消</el-button>
-        <el-button type="danger" :loading="acting" @click="doVoid">确认撤回</el-button>
-      </template>
-    </el-dialog>
   </div>
 </template>
 
@@ -165,7 +150,7 @@ import PaBackLink from '@/components/PaBackLink.vue'
 import IdpLampBand from '@/components/idp/IdpLampBand.vue'
 import IdpStatusTag from '@/components/idp/IdpStatusTag.vue'
 import IdpTimeline from '@/components/idp/IdpTimeline.vue'
-import { deleteIdpPlan, finishIdpPlan, getIdpPlan, getIdpReviews, voidIdpPlan } from '@/api/idp'
+import { deleteIdpPlan, finishIdpPlan, getIdpPlan, getIdpReviews } from '@/api/idp'
 import type { IdpDetailRow, IdpOwnerRef, IdpPlanDetail, IdpReviewsView } from '@/types/idp'
 import { useUserStore } from '@/stores/user'
 
@@ -194,7 +179,6 @@ const reviews = ref<IdpReviewsView | null>(null)
 const tab = ref('goals')
 
 const finishVisible = ref(false)
-const voidVisible = ref(false)
 const reason = ref('')
 const acting = ref(false)
 
@@ -250,22 +234,6 @@ const doFinish = async () => {
     await finishIdpPlan(planId.value, reason.value.trim())
     finishVisible.value = false
     ElMessage.success('计划已结束')
-    load()
-  } finally {
-    acting.value = false
-  }
-}
-
-const doVoid = async () => {
-  if (!reason.value.trim()) {
-    ElMessage.warning('请填写撤回原因')
-    return
-  }
-  acting.value = true
-  try {
-    await voidIdpPlan(planId.value, reason.value.trim())
-    voidVisible.value = false
-    ElMessage.success('计划已撤回，通知已发送给本人与上级')
     load()
   } finally {
     acting.value = false
@@ -424,8 +392,5 @@ const confirmDelete = () => {
   margin: 0 0 10px;
   font-size: 13px;
   color: var(--color-text-secondary, #4e5969);
-}
-.idp-void-alert {
-  margin-bottom: 12px;
 }
 </style>

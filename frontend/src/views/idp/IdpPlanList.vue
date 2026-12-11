@@ -69,7 +69,7 @@
         <template #default="{ row }">
           <el-button link type="primary" @click="goDetail(row.id)">详情</el-button>
           <el-button
-            v-if="isHr && row.status <= 2"
+            v-if="isHr && row.status <= 3"
             link
             type="danger"
             @click="openVoid(row)"

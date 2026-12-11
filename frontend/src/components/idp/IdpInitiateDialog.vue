@@ -110,8 +110,9 @@
         <ResourceAutocomplete
           v-model="form.leaderResourceId"
           style="width: 100%"
-          placeholder="不选则按泛微 managerid 自动带出"
+          placeholder="选择培养对象后自动带出，可修改"
         />
+        <div v-if="leaderHint" class="idp-leader-hint">{{ leaderHint }}</div>
       </el-form-item>
       <el-form-item label="发起说明">
         <el-input v-model="form.remark" type="textarea" :rows="2" maxlength="200"
@@ -175,6 +176,7 @@ watch(visible, async open => {
   if (!open) return
   form.resourceId = undefined
   form.leaderResourceId = undefined
+  leaderHint.value = ''
   form.remark = undefined
   customPeriod.value = null
   customIntervals.value = []
@@ -194,6 +196,7 @@ watch(visible, async open => {
     customPeriod.value = p.periodStart && p.periodEnd ? [p.periodStart, p.periodEnd] : null
   }
   form.leaderResourceId = p.leaderResourceId ?? undefined
+  leaderHint.value = p.leaderResourceId ? '已按原计划带出上级，可修改' : ''
   form.remark = p.remark ?? undefined
   // 原勾选/区间在勾选表重建后覆写
   await nextTick()
@@ -407,11 +410,26 @@ const onStrategyChange = () => {
   if (form.reviewStrategy === 3 && !customIntervals.value.length) customIntervals.value = [{}]
 }
 
+/** 上级提示：带不出组织关系时展示原因；带出时显示「按泛微组织关系带出，可修改」 */
+const leaderHint = ref('')
+
 const onTargetChange = async (resourceId?: number) => {
-  // 选定培养对象后带出部门岗位（后端 create 时校验维度归属，这里仅展示）
+  // 选定培养对象后带出部门岗位 + 直接上级（paItems 顺手返回）。
+  // 上级仅在未手动选过时预填 —— HR 已选的人不覆盖；上级选择器始终可改。
   if (!resourceId) return
   try {
-    await getIdpPaItems(resourceId)
+    const info = await getIdpPaItems(resourceId)
+    if (form.leaderResourceId) {
+      return
+    }
+    if (info.leaderResourceId) {
+      form.leaderResourceId = info.leaderResourceId
+      leaderHint.value = info.leaderName
+        ? `已按泛微组织关系带出：${info.leaderName}（可修改）`
+        : '已按泛微组织关系带出（可修改）'
+    } else {
+      leaderHint.value = info.leaderMessage || ''
+    }
   } catch { /* 选人后暂不阻塞，发起时服务层校验 */ }
 }
 
@@ -473,6 +491,12 @@ const submit = async () => {
 <style scoped>
 .idp-prefill-warn {
   margin-bottom: 16px;
+}
+.idp-leader-hint {
+  font-size: 12px;
+  color: var(--el-text-color-secondary);
+  line-height: 1.6;
+  margin-top: 2px;
 }
 .idp-check-grid {
   display: flex;

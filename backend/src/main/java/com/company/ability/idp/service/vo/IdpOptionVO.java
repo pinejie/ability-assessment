@@ -22,6 +22,11 @@ public final class IdpOptionVO {
         /** 泛微岗位 id（HrmResource.jobtitle） */
         private Long postId;
         private String postName;
+        /** 直接上级（HrmResource.managerid，2026-12-10 带出）：发起弹窗自动预填、可改 */
+        private Long leaderResourceId;
+        private String leaderName;
+        /** 直接上级缺组织关系时的提示（可直接展示），leaderResourceId 非空时为 null */
+        private String leaderMessage;
         /** 匹配到的 uf_pa_post.id；null = 未配能力模型（候选空，手填） */
         private Long paPostId;
         private List<ItemRow> items;

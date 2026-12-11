@@ -324,6 +324,11 @@ export interface IdpPaItemsResult {
   departmentName?: string
   postId?: number
   postName?: string
+  /** 直接上级（OA managerid 带出，2026-12-10）：发起弹窗自动预填、可改 */
+  leaderResourceId?: number
+  leaderName?: string
+  /** 上级缺组织关系时的提示（可直接展示），leaderResourceId 非空时为空 */
+  leaderMessage?: string
   /** null = 未配能力模型（候选空，手填） */
   paPostId?: number
   items: IdpPaItemRow[]

@@ -5,17 +5,20 @@
       <el-button v-if="isHr" type="primary" @click="dialogVisible = true">发起计划</el-button>
     </div>
 
-    <!-- 筛选：部门 / 状态 / 年度（P1 线框：筛选在标题行下） -->
+    <!-- 筛选：部门 / 状态 / 年度（部门树与测评列表页同款：按维度授权分部裁剪） -->
     <div class="idp-filters">
-      <el-select v-model="filters.scope" style="width: 130px" @change="reload">
-        <el-option label="全部计划" value="all" />
-        <el-option label="我发起的（下属）" value="subordinate" />
-        <el-option label="我的计划" value="mine" />
-      </el-select>
-      <el-select v-model="filters.departmentId" placeholder="部门" clearable filterable
-                 style="width: 180px" @change="reload">
-        <el-option v-for="d in deptOptions" :key="d.id" :label="d.name" :value="d.id" />
-      </el-select>
+      <el-tree-select
+        v-model="filters.departmentId"
+        :data="deptTree"
+        :props="deptTreeProps"
+        node-key="id"
+        check-strictly
+        filterable
+        clearable
+        placeholder="部门"
+        style="width: 200px"
+        @change="reload"
+      />
       <el-select v-model="filters.status" placeholder="状态" clearable style="width: 140px"
                  @change="reload">
         <el-option v-for="(s, i) in STATUS_OPTIONS" :key="i" :label="s" :value="i" />
@@ -150,8 +153,8 @@ import type { IdpPlanRow, IdpRelaunchDraft } from '@/types/idp'
 import IdpStatusTag from '@/components/idp/IdpStatusTag.vue'
 import IdpLampBand from '@/components/idp/IdpLampBand.vue'
 import IdpInitiateDialog from '@/components/idp/IdpInitiateDialog.vue'
+import { deptTreeProps, useDepartmentTree } from '@/composables/useDepartmentTree'
 import { useUserStore } from '@/stores/user'
-import { listSubCompanyTree } from '@/api/ecology'
 
 const STATUS_OPTIONS = ['待上级填写', '双方填写中', '待合并', '执行中', '已结束', '已作废']
 const URGE_KEY = 'idp-urge-at'
@@ -167,16 +170,15 @@ const total = ref(0)
 const pageNum = ref(1)
 const pageSize = 20
 const filters = ref<{
-  scope: 'all' | 'subordinate' | 'mine'
   departmentId?: number
   status?: number
   periodYear?: number
-}>({ scope: 'all' })
+}>({})
 
 const urgedIds = ref<Set<number>>(new Set())
 
 const yearOptions = ref<number[]>([])
-const deptOptions = ref<{ id: number; name: string }[]>([])
+const { treeData: deptTree, load: loadDeptTree } = useDepartmentTree()
 
 const dialogVisible = ref(false)
 /** 重新发起预填：点「重新发起」时从接口 11 取，弹窗打开时由 prefill 回填 */
@@ -198,7 +200,7 @@ const load = async () => {
   loading.value = true
   try {
     const page = await listIdpPlans({
-      scope: filters.value.scope,
+      scope: 'all',
       departmentId: filters.value.departmentId,
       status: filters.value.status,
       periodYear: filters.value.periodYear,
@@ -218,23 +220,6 @@ const load = async () => {
 const reload = () => {
   pageNum.value = 1
   load()
-}
-
-const loadDepts = async () => {
-  try {
-    const tree = await listSubCompanyTree()
-    const flat: { id: number; name: string }[] = []
-    const walk = (nodes: { id: number; name: string; children?: unknown[] }[]) => {
-      for (const n of nodes) {
-        flat.push({ id: n.id, name: n.name })
-        if (n.children) walk(n.children as typeof nodes)
-      }
-    }
-    walk(tree)
-    deptOptions.value = flat
-  } catch {
-    deptOptions.value = []
-  }
 }
 
 const goDetail = (id: number) => router.push(`/idp/plans/${id}`)
@@ -350,7 +335,7 @@ const restoreRelaunch = async () => {
 
 onMounted(() => {
   load()
-  loadDepts()
+  loadDeptTree()
   restoreUrgeState()
   restoreRelaunch()
 })

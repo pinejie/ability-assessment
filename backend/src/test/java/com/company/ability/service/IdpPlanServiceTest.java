@@ -37,6 +37,8 @@ class IdpPlanServiceTest {
     @Autowired
     private IdpPlanService planService;
     @Autowired
+    private com.company.ability.idp.service.IdpOptionService optionService;
+    @Autowired
     private JdbcTemplate jdbc;
     @Autowired
     private com.company.ability.service.DimensionIntegrationService integrationService;
@@ -618,6 +620,24 @@ class IdpPlanServiceTest {
         BusinessException e2 = assertThrows(BusinessException.class,
                 () -> planService.deletePlan(99999L));
         assertEquals(40904, e2.getCode());
+    }
+
+    // ================================================================ 发起选人：上级带出
+
+    @Test
+    @DisplayName("发起选人：paItems 带出直接上级（与 create 快照同源 managerid）")
+    void paItemsCarriesLeader() {
+        // 种子：张被测(8101) 的 managerid = 李上级(8102)
+        var info = optionService.paItems(PaTestData.TARGET);
+        assertEquals(PaTestData.LEADER, info.getLeaderResourceId(), "带出的上级 = 泛微 managerid");
+        assertEquals("李上级", info.getLeaderName());
+        assertNull(info.getLeaderMessage(), "带出成功时无提示");
+
+        // 上级自己没有上级 → leaderMessage 提示手选，不拦发起
+        var self = optionService.paItems(PaTestData.LEADER);
+        assertNull(self.getLeaderResourceId());
+        assertTrue(self.getLeaderMessage() != null && self.getLeaderMessage().contains("未维护直接上级"),
+                "缺组织关系给提示：" + self.getLeaderMessage());
     }
 
     // ================================================================ 夹具

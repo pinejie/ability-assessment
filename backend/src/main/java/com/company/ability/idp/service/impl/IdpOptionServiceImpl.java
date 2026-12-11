@@ -52,10 +52,12 @@ public class IdpOptionServiceImpl implements IdpOptionService {
 
         Map<String, Object> person = jdbc.queryForMap(
                 "SELECT r.lastname, r.departmentid, r.jobtitle,"
+                        + " r.managerid, m.lastname AS leader_name,"
                         + " d.departmentmark AS dept_name, t.jobtitlemark AS post_name"
                         + " FROM HrmResource r"
                         + " LEFT JOIN HrmDepartment d ON d.id = r.departmentid"
                         + " LEFT JOIN HrmJobTitles t ON t.id = r.jobtitle"
+                        + " LEFT JOIN HrmResource m ON m.id = r.managerid"
                         + " WHERE r.id = ?", resourceId);
         result.setResourceName((String) person.get("lastname"));
         Object deptId = person.get("departmentid");
@@ -65,6 +67,18 @@ public class IdpOptionServiceImpl implements IdpOptionService {
         result.setPostId(postId == null ? null : ((Number) postId).longValue());
         String postName = (String) person.get("post_name");
         result.setPostName(postName);
+
+        // 直接上级带出（与 create 的快照同源 HrmResource.managerid，带出的值发起时落库一致）；
+        // 缺组织关系给 message 不拦发起 —— create 里没有上级会明确报错，由 HR 手选或补数据
+        Object mgrId = person.get("managerid");
+        String leaderName = (String) person.get("leader_name");
+        long mgr = mgrId == null ? 0 : ((Number) mgrId).longValue();
+        if (mgr > 0 && leaderName != null) {
+            result.setLeaderResourceId(mgr);
+            result.setLeaderName(leaderName);
+        } else {
+            result.setLeaderMessage("该人员在 OA 中未维护直接上级，请手动选择或先在泛微补齐组织关系");
+        }
 
         result.setItems(List.of());
         if (postName == null || postName.isBlank() || result.getDepartmentId() == null) {

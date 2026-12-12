@@ -34,6 +34,44 @@
     </ol>
     <p v-if="cancelled" class="idp-pg-cancel">该计划已作废，进度停在「{{ currentNodeLabel }}」。</p>
 
+    <!-- 执行跟踪展开：复盘区间链（挂在执行跟踪节点下方，一个点=一个区间） -->
+    <div v-if="showPeriods" class="idp-pg-periods">
+      <template v-if="densePeriods">
+        <ol class="idp-pg-period-dots">
+          <li
+            v-for="p in periodDots"
+            :key="p.periodNo"
+            class="idp-pg-period"
+            :class="`is-${p.state}`"
+            :title="p.title"
+            @click="emit('open-period', p.periodNo)"
+          >
+            <span class="idp-pg-period-dot" aria-hidden="true">{{ p.state === 'done' ? '✓' : '' }}</span>
+            <span class="idp-pg-period-label">{{ p.label }}</span>
+          </li>
+        </ol>
+        <p v-if="currentPeriod" class="idp-pg-period-now">
+          当前区间：{{ currentPeriod.label }}（{{ currentPeriod.start }} ~ {{ currentPeriod.end }}）
+        </p>
+      </template>
+      <template v-else>
+        <!-- 区间数 > 12（按周最多 52）：细色带 + 只标当前 -->
+        <div class="idp-pg-period-band" aria-hidden="true">
+          <span
+            v-for="p in periodDots"
+            :key="p.periodNo"
+            class="idp-pg-band-seg"
+            :class="`is-${p.state}`"
+          />
+        </div>
+        <p v-if="currentPeriod" class="idp-pg-period-now">
+          当前区间：{{ currentPeriod.label }}（{{ currentPeriod.start }} ~ {{ currentPeriod.end }}），已完成
+          {{ doneCount }}/{{ periodDots.length }}
+        </p>
+        <p v-else class="idp-pg-period-now">共 {{ periodDots.length }} 个区间，已完成 {{ doneCount }}</p>
+      </template>
+    </div>
+
     <!-- 完整流水记录（原时间线内容保留） -->
     <h4 class="idp-progress-sub">全部动态</h4>
     <ol class="idp-timeline">
@@ -60,12 +98,18 @@
  * 作废计划：进度条仍完整展示（走到哪一步停在哪），红点置尾。
  */
 import { computed } from 'vue'
-import type { IdpLogRow } from '@/types/idp'
+import type { IdpLogRow, IdpPeriodRow } from '@/types/idp'
 
 const props = defineProps<{
   logs: IdpLogRow[] | null | undefined
   status: number
+  /** 复盘策略：1 按月 / 2 按周 / 3 自定义 */
+  strategy?: number
+  /** 区间列表（详情接口下发，含状态/任务统计） */
+  periods?: IdpPeriodRow[] | null
 }>()
+
+const emit = defineEmits<{ (e: 'open-period', periodNo: number): void }>()
 
 type NodeState = 'done' | 'current' | 'todo' | 'cancelled'
 interface Node {
@@ -128,6 +172,51 @@ const currentNodeLabel = computed(() => {
   const last = [...nodes.value].reverse().find((n) => n.state === 'done')
   return last?.label ?? '发起'
 })
+
+/* —— 复盘区间链（执行跟踪节点展开） —— */
+
+/** 区间状态：0 未开始 / 1 进行中 / 2 已提交 / 3 已逾期 */
+type PeriodState = 'todo' | 'current' | 'done' | 'overdue'
+interface PeriodDot {
+  periodNo: number
+  label: string
+  start: string
+  end: string
+  state: PeriodState
+  title: string
+}
+
+const PERIOD_NAMES: Record<number, string> = ({ 0: '未开始', 1: '进行中', 2: '已提交', 3: '已逾期' })
+
+/** 执行阶段才展示区间链 */
+const showPeriods = computed(
+  () => props.status >= 3 && !!props.periods?.length,
+)
+/** 区间数 > 12 退化为细色带（按周最多 52 个点会挤爆） */
+const densePeriods = computed(() => (props.periods?.length ?? 0) <= 12)
+
+const periodLabel = (p: IdpPeriodRow) => {
+  if (props.strategy === 2) return `第${p.periodNo}周`
+  if (props.strategy === 1) return `${p.periodStart?.slice(5, 7).replace(/^0/, '')}月`
+  return `区间${p.periodNo}`
+}
+
+const periodDots = computed<PeriodDot[]>(() =>
+  (props.periods ?? []).map((p) => {
+    const state: PeriodState = p.status === 2 ? 'done' : p.status === 3 ? 'overdue' : p.status === 1 ? 'current' : 'todo'
+    return {
+      periodNo: p.periodNo,
+      label: periodLabel(p),
+      start: p.periodStart,
+      end: p.periodEnd,
+      state,
+      title: `${periodLabel(p)}（${p.periodStart} ~ ${p.periodEnd}）：${PERIOD_NAMES[p.status] ?? '—'}`,
+    }
+  }),
+)
+
+const currentPeriod = computed(() => periodDots.value.find((p) => p.state === 'current'))
+const doneCount = computed(() => periodDots.value.filter((p) => p.state === 'done').length)
 </script>
 
 <style scoped>
@@ -227,6 +316,85 @@ const currentNodeLabel = computed(() => {
   margin: 0 0 6px;
   font-size: 13px;
   color: var(--color-danger, #f53f3f);
+}
+/* —— 复盘区间链 —— */
+.idp-pg-periods {
+  margin: 2px 24px 12px;
+  padding: 10px 12px 8px;
+  background: var(--color-fill-1, #f7f8fa);
+  border-radius: 6px;
+}
+.idp-pg-period-dots {
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  margin: 0;
+  padding: 0;
+}
+.idp-pg-period {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+}
+.idp-pg-period-dot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  font-size: 9px;
+  color: #fff;
+  background: var(--color-border, #e5e6eb);
+  box-sizing: border-box;
+}
+.idp-pg-period.is-done .idp-pg-period-dot {
+  background: var(--color-success, #00b42a);
+}
+.idp-pg-period.is-current .idp-pg-period-dot {
+  background: var(--color-primary, #2563eb);
+  box-shadow: 0 0 0 3px var(--color-primary-light, #eff4ff);
+}
+.idp-pg-period.is-overdue .idp-pg-period-dot {
+  background: var(--color-danger, #f53f3f);
+}
+.idp-pg-period-label {
+  font-size: 12px;
+  color: var(--color-text-secondary, #4e5969);
+}
+.idp-pg-period.is-current .idp-pg-period-label {
+  color: var(--color-primary, #2563eb);
+  font-weight: 500;
+}
+.idp-pg-period.is-overdue .idp-pg-period-label {
+  color: var(--color-danger, #f53f3f);
+}
+.idp-pg-period-now {
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: var(--color-text-secondary, #4e5969);
+}
+/* 区间数 > 12：细色带 */
+.idp-pg-period-band {
+  display: flex;
+  gap: 2px;
+  height: 8px;
+}
+.idp-pg-band-seg {
+  flex: 1;
+  border-radius: 2px;
+  background: var(--color-border, #e5e6eb);
+}
+.idp-pg-band-seg.is-done {
+  background: var(--color-success, #00b42a);
+}
+.idp-pg-band-seg.is-current {
+  background: var(--color-primary, #2563eb);
+}
+.idp-pg-band-seg.is-overdue {
+  background: var(--color-danger, #f53f3f);
 }
 /* —— 流水记录（沿用原时间线样式） —— */
 .idp-progress-sub {

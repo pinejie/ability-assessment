@@ -24,7 +24,13 @@
       <!-- Tab：进度监控 / 发展计划 / 复盘记录 -->
       <el-tabs v-model="tab" class="idp-detail-tabs">
         <el-tab-pane label="进度监控" name="logs">
-          <IdpProgressMonitor :logs="detail.logs" :status="detail.status" />
+          <IdpProgressMonitor
+            :logs="detail.logs"
+            :status="detail.status"
+            :strategy="detail.reviewStrategy"
+            :periods="detail.periods"
+            @open-period="openPeriod"
+          />
         </el-tab-pane>
 
         <el-tab-pane label="发展计划" name="plan">
@@ -56,7 +62,7 @@
 
         <el-tab-pane label="复盘记录" name="reviews">
           <template v-if="reviews">
-            <div v-for="p in reviews.periods" :key="p.periodId" class="idp-review-block">
+            <div v-for="p in reviews.periods" :key="p.periodId" class="idp-review-block" :class="`idp-review-block-${p.periodNo}`">
               <div class="idp-review-head">
                 <b>区间{{ p.periodNo }}</b>
                 <span class="idp-review-dates">{{ p.periodStart }} ~ {{ p.periodEnd }}</span>
@@ -122,7 +128,7 @@
 /**
  * P2 计划详情（F7）：头部（灯带+基本信息）+ 四 Tab（目标/计划/复盘/进度监控）+ HR 操作。
  */
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import PaBackLink from '@/components/PaBackLink.vue'
@@ -212,6 +218,14 @@ const periodStatusCls = (s: number) =>
   ({ 0: 'st-off', 1: 'st-blue', 2: 'st-green', 3: 'st-orange' })[s] ?? ''
 
 const fmt = (s?: string) => (s ? s.replace('T', ' ').slice(0, 16) : '')
+
+/** 进度监控里点区间小点 → 切到复盘记录 tab 并滚动到该区间 */
+const openPeriod = (periodNo: number) => {
+  tab.value = 'reviews'
+  nextTick(() => {
+    document.querySelector(`.idp-review-block-${periodNo}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  })
+}
 
 const doFinish = async () => {
   if (!reason.value.trim()) {

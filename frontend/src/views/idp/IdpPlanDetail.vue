@@ -21,23 +21,10 @@
         </div>
       </div>
 
-      <!-- Tab：发展目标 / 发展计划 / 复盘记录 / 进度监控 -->
+      <!-- Tab：进度监控 / 发展计划 / 复盘记录 -->
       <el-tabs v-model="tab" class="idp-detail-tabs">
-        <el-tab-pane label="发展目标" name="goals">
-          <div class="idp-section">
-            <h3 class="idp-section-title">绩效目标</h3>
-            <ol class="idp-goal-list">
-              <li v-for="g in detail.goals" :key="g.sort">{{ g.content }}</li>
-              <li v-if="!detail.goals?.length" class="idp-empty">尚未填写（上级确认第一部分后出现）</li>
-            </ol>
-            <h3 class="idp-section-title">优先发展能力项</h3>
-            <el-table :data="detail.planItems" size="small" v-if="detail.planItems?.length">
-              <el-table-column prop="itemName" label="能力项" min-width="180" />
-              <el-table-column prop="currentLevelName" label="当前等级" width="110" />
-              <el-table-column prop="targetLevelName" label="目标等级" width="110" />
-            </el-table>
-            <p v-else class="idp-empty">尚未填写</p>
-          </div>
+        <el-tab-pane label="进度监控" name="logs">
+          <IdpProgressMonitor :logs="detail.logs" :status="detail.status" />
         </el-tab-pane>
 
         <el-tab-pane label="发展计划" name="plan">
@@ -106,9 +93,6 @@
           <p v-else class="idp-empty">暂无复盘记录（执行中开始出现）</p>
         </el-tab-pane>
 
-        <el-tab-pane label="进度监控" name="logs">
-          <IdpProgressMonitor :logs="detail.logs" :status="detail.status" />
-        </el-tab-pane>
       </el-tabs>
 
       <!-- HR 操作条（已结束/作废后只读）。撤回/手动提前结束只从列表页走（2026-12-10/16），详情页不重复给入口 -->
@@ -171,7 +155,7 @@ const planId = computed(() => Number(route.params.id))
 const loading = ref(false)
 const detail = ref<IdpPlanDetail | null>(null)
 const reviews = ref<IdpReviewsView | null>(null)
-const tab = ref('goals')
+const tab = ref('logs')
 
 const finishVisible = ref(false)
 const reason = ref('')

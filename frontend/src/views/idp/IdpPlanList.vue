@@ -2,6 +2,10 @@
   <div class="idp-page">
     <div class="idp-toolbar">
       <h1 class="idp-title">人才发展计划</h1>
+      <el-radio-group v-if="!isHr" v-model="scope" class="idp-scope" @change="onScopeChange">
+        <el-radio-button value="subordinate">我下属的</el-radio-button>
+        <el-radio-button value="mine">我的</el-radio-button>
+      </el-radio-group>
       <el-button v-if="isHr" type="primary" @click="dialogVisible = true">发起计划</el-button>
     </div>
 
@@ -21,6 +25,7 @@
       />
       <el-select v-model="filters.status" placeholder="状态" clearable style="width: 140px"
                  @change="reload">
+        <el-option label="全部" value="" />
         <el-option v-for="(s, i) in STATUS_OPTIONS" :key="i" :label="s" :value="i" />
       </el-select>
       <el-select v-model="filters.periodYear" placeholder="年度" clearable style="width: 120px"
@@ -65,23 +70,39 @@
           <span v-if="row.pendingFlag" class="idp-pending">{{ row.pendingFlag }}</span>
         </template>
       </el-table-column>
+      <!-- 操作列（2026-12-16 重排）：每个状态最多 3 个按钮，按钮按状态互斥出现，
+           一行放得下不折行；「结束」=手动提前结束（F11），「重新发起/删除」只在已作废 -->
       <el-table-column label="操作" width="180" fixed="right">
         <template #default="{ row }">
           <el-button link type="primary" @click="goDetail(row.id)">详情</el-button>
+          <!-- 本人/上级自助入口（消息链接之外的第二条路，2026-12-16 补）：
+               状态 0 只有上级填第一部分；状态 1 双方都填；状态 2 只有上级合并 -->
+          <el-button
+            v-if="!isHr && row.status === 0 && isLeaderOf(row)"
+            link
+            type="primary"
+            @click="router.push(`/idp/plans/${row.id}/part1`)"
+          >填第一部分</el-button>
+          <el-button
+            v-if="!isHr && row.status === 1 && (isLeaderOf(row) || isSelfOf(row))"
+            link
+            type="primary"
+            @click="router.push(`/idp/plans/${row.id}/fill`)"
+          >去填写</el-button>
+          <el-button
+            v-if="!isHr && row.status === 2 && isLeaderOf(row)"
+            link
+            type="primary"
+            @click="router.push(`/idp/plans/${row.id}/merge`)"
+          >去合并</el-button>
           <el-button
             v-if="isHr && row.status <= 3"
             link
             type="danger"
             @click="openVoid(row)"
           >撤回</el-button>
-          <el-button
-            v-if="isHr && row.status <= 3"
-            link
-            type="warning"
-            :disabled="urgedIds.has(row.id)"
-            @click="openUrge(row)"
-          >
-            {{ urgedIds.has(row.id) ? '已催办' : '催办' }}
+          <el-button v-if="isHr && row.status === 3" link type="warning" @click="openFinish(row)">
+            结束
           </el-button>
           <el-button v-if="isHr && row.status === 5" link type="primary" @click="openRelaunch(row)">
             重新发起
@@ -92,7 +113,7 @@
         </template>
       </el-table-column>
       <template #empty>
-        <el-empty description="还没有发展计划，由 HR 发起后出现在这里" />
+        <el-empty :description="isHr ? '还没有发展计划，由 HR 发起后出现在这里' : '没有符合条件的发展计划'" />
       </template>
     </el-table>
 
@@ -135,6 +156,16 @@
         </el-button>
       </template>
     </el-dialog>
+
+    <!-- 手动提前结束（F11，2026-12-16 从详情页挪到列表）：只改状态不改进度，原因必填留痕 -->
+    <el-dialog v-model="finishVisible" title="手动提前结束" width="440px">
+      <p class="idp-finish-note">总进度停在实际值，未完成批次任务保持原样；原因必填留痕。</p>
+      <el-input v-model="finishReason" type="textarea" :rows="3" placeholder="结束原因（必填）" />
+      <template #footer>
+        <el-button @click="finishVisible = false">取消</el-button>
+        <el-button type="warning" :loading="finishing" @click="doFinish">确认结束</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -148,7 +179,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { deleteIdpPlan, getRelaunchDraft, listIdpPlans, urgeIdpPlan, voidIdpPlan } from '@/api/idp'
+import { deleteIdpPlan, finishIdpPlan, getRelaunchDraft, listIdpPlans, urgeIdpPlan, voidIdpPlan } from '@/api/idp'
 import type { IdpPlanRow, IdpRelaunchDraft } from '@/types/idp'
 import IdpStatusTag from '@/components/idp/IdpStatusTag.vue'
 import IdpLampBand from '@/components/idp/IdpLampBand.vue'
@@ -164,6 +195,22 @@ const route = useRoute()
 const userStore = useUserStore()
 const isHr = computed(() => userStore.isAdmin)
 
+/**
+ * 列表视角（2026-12-16 补）：HR 固定 all；本人/上级二选一切换。
+ * 后端口径：mine=我是培养对象，subordinate=我是直接上级，all 仅 HR。
+ * 上级默认「我下属的」——待填/待合并的 actionable 计划都在这边。
+ */
+const scope = ref<'mine' | 'subordinate' | 'all'>('subordinate')
+const myResourceId = computed(() => userStore.user?.resourceId)
+
+const isLeaderOf = (row: IdpPlanRow) => myResourceId.value === row.leaderResourceId
+const isSelfOf = (row: IdpPlanRow) => myResourceId.value === row.resourceId
+
+const onScopeChange = () => {
+  pageNum.value = 1
+  load()
+}
+
 const loading = ref(false)
 const rows = ref<IdpPlanRow[]>([])
 const total = ref(0)
@@ -171,7 +218,7 @@ const pageNum = ref(1)
 const pageSize = 20
 const filters = ref<{
   departmentId?: number
-  status?: number
+  status?: number | ''
   periodYear?: number
 }>({})
 
@@ -184,6 +231,10 @@ const dialogVisible = ref(false)
 /** 重新发起预填：点「重新发起」时从接口 11 取，弹窗打开时由 prefill 回填 */
 const relaunchDraft = ref<IdpRelaunchDraft | null>(null)
 const urgeVisible = ref(false)
+const finishVisible = ref(false)
+const finishPlan = ref<IdpPlanRow | null>(null)
+const finishReason = ref('')
+const finishing = ref(false)
 const voidVisible = ref(false)
 const voidPlan = ref<IdpPlanRow | null>(null)
 const voidReason = ref('')
@@ -199,10 +250,12 @@ const urging = ref(false)
 const load = async () => {
   loading.value = true
   try {
+    // HR 固定看全部；视角切换只对非 HR 生效（HR 没有「我下属的/我的」概念）
     const page = await listIdpPlans({
-      scope: 'all',
+      scope: isHr.value ? 'all' : scope.value,
       departmentId: filters.value.departmentId,
-      status: filters.value.status,
+      // 「全部」选项值为空串 → 不传状态条件，后端不过滤
+      status: filters.value.status === '' ? undefined : filters.value.status,
       periodYear: filters.value.periodYear,
       pageNum: pageNum.value,
       pageSize,
@@ -230,10 +283,33 @@ const onCreated = () => {
   reload()
 }
 
-const openUrge = (row: IdpPlanRow) => {
-  urgePlan.value = row
-  urgeMessage.value = ''
-  urgeVisible.value = true
+// 催办先隐藏（2026-12-16 用户定）：按钮在模板里以 v-if=false 保留，本函数随之停用
+// const openUrge = (row: IdpPlanRow) => {
+//   urgePlan.value = row
+//   urgeMessage.value = ''
+//   urgeVisible.value = true
+// }
+
+const openFinish = (row: IdpPlanRow) => {
+  finishPlan.value = row
+  finishReason.value = ''
+  finishVisible.value = true
+}
+
+const doFinish = async () => {
+  if (!finishPlan.value || !finishReason.value.trim()) {
+    ElMessage.warning('请填写结束原因')
+    return
+  }
+  finishing.value = true
+  try {
+    await finishIdpPlan(finishPlan.value.id, finishReason.value.trim())
+    finishVisible.value = false
+    ElMessage.success('计划已结束')
+    reload()
+  } finally {
+    finishing.value = false
+  }
 }
 
 const openVoid = (row: IdpPlanRow) => {
@@ -350,6 +426,10 @@ onMounted(() => {
   justify-content: space-between;
   align-items: center;
   margin-bottom: 12px;
+  gap: 12px;
+}
+.idp-scope {
+  margin-right: auto;
 }
 .idp-title {
   font-size: 20px;
@@ -410,5 +490,10 @@ onMounted(() => {
 }
 .idp-void-alert {
   margin-bottom: 12px;
+}
+.idp-finish-note {
+  margin: 0 0 10px;
+  color: var(--color-text-secondary, #4e5969);
+  font-size: 13px;
 }
 </style>

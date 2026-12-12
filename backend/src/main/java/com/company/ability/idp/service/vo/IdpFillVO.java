@@ -65,5 +65,7 @@ public final class IdpFillVO {
         private List<DraftItemRow> leaderItems;
         /** 终稿编辑区基底：默认=两份草稿的并集（上级可增删改） */
         private List<DraftItemRow> mergedItems;
+        /** 能力项级扩展（第一部分存的能力项行，合并终稿按 itemId 对齐带入） */
+        private List<IdpPlanVO.PlanItemRow> planItems;
     }
 }

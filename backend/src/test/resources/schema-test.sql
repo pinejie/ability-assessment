@@ -455,7 +455,11 @@ CREATE TABLE IF NOT EXISTS uf_idp_plan_item (
     item_id BIGINT NOT NULL,
     item_name VARCHAR(200) NOT NULL,
     current_level_name VARCHAR(50),
-    target_level_name VARCHAR(50) NOT NULL
+    target_level_name VARCHAR(50) NOT NULL,
+    barriers VARCHAR(500),
+    support_needed VARCHAR(500),
+    achieve_way VARCHAR(500),
+    review_node VARCHAR(200)
 );
 CREATE UNIQUE INDEX IF NOT EXISTS UX_idp_plan_item_sort ON uf_idp_plan_item(plan_id, sort);
 CREATE UNIQUE INDEX IF NOT EXISTS UX_idp_plan_item_item ON uf_idp_plan_item(plan_id, item_id);

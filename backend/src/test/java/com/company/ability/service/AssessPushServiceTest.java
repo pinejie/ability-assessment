@@ -192,6 +192,14 @@ class AssessPushServiceTest {
     }
 
     @Test
+    @DisplayName("token 为 null 也照常拼链接（IDP 通知无 token，落地页走登录态）")
+    void linkBuiltWithoutToken() {
+        String built = ReflectionTestUtils.invokeMethod(service, "link", null,
+                "/idp/plans/12/part1", 7L);
+        assertThat(built).isEqualTo(BASE + "/idp/plans/12/part1?p=7");
+    }
+
+    @Test
     @DisplayName("推送目标取收件人本人所属维度的配置，不是发起人维度的配置")
     void targetComesFromReceiverDimension() {
         // 收件人 4345 属于维度 7「新材料」，该维度配的是新泛微 oa-7080

@@ -106,6 +106,10 @@ public class IdpFillServiceImpl implements IdpFillService {
             item.setItemName(resolveItemName(src));
             item.setCurrentLevelName(blankToNull(src.getCurrentLevelName()));
             item.setTargetLevelName(blankToNull(src.getTargetLevelName()));
+            item.setBarriers(blankToNull(src.getBarriers()));
+            item.setSupportNeeded(blankToNull(src.getSupportNeeded()));
+            item.setAchieveWay(blankToNull(src.getAchieveWay()));
+            item.setReviewNode(blankToNull(src.getReviewNode()));
             planItemMapper.insert(item);
         }
 
@@ -137,9 +141,7 @@ public class IdpFillServiceImpl implements IdpFillService {
     }
 
     private static void validatePart1(IdpFillDTO.Part1Request req) {
-        if (req.getGoals().size() > 3) {
-            throw new BusinessException(400, "绩效目标最多 3 条");
-        }
+        // 2026-12-11 需求：绩效目标不设上限，仅要求至少 1 条（@NotEmpty 已拦）
         // 重复选择在这里拦下：UX_idp_plan_item_item(plan_id, item_id) 唯一索引兜底
         // 是 500「服务暂不可用」，对用户不友好（2026-12-10 实测同一能力项选两次触发）
         Set<Long> picked = new HashSet<>();
@@ -147,6 +149,12 @@ public class IdpFillServiceImpl implements IdpFillService {
         for (IdpFillDTO.Part1Item item : req.getItems()) {
             if (item.getItemId() == null || item.getItemId() < 0) {
                 throw new BusinessException(400, "能力项 ID 非法");
+            }
+            // 目标等级必填（2026-12-16）：uf_idp_plan_item.target_level_name NOT NULL，
+            // 空值放过去 insert 直接撞库 500，先在这里拦成可读的 400
+            if (item.getItemId() > 0
+                    && (item.getTargetLevelName() == null || item.getTargetLevelName().isBlank())) {
+                throw new BusinessException(400, "请为每个能力项选择目标等级");
             }
             if (item.getItemId() > 0 && !picked.add(item.getItemId())) {
                 throw new BusinessException(400, "能力项重复选择，请删除重复项后再提交");
@@ -194,8 +202,37 @@ public class IdpFillServiceImpl implements IdpFillService {
                     row.setItemName(i.getItemName());
                     row.setCurrentLevelName(i.getCurrentLevelName());
                     row.setTargetLevelName(i.getTargetLevelName());
+                    row.setBarriers(i.getBarriers());
+                    row.setSupportNeeded(i.getSupportNeeded());
+                    row.setAchieveWay(i.getAchieveWay());
+                    row.setReviewNode(i.getReviewNode());
                     return row;
                 }).toList());
+        // 能力模型类别名（第二步页面按「大类 → 能力项」分块）：一次 JOIN 全带出，
+        // 手填项（item_id=0）查不到类别，留 null 由页面归到「其他」
+        if (!vo.getPlanItems().isEmpty()) {
+            List<Long> itemIds = vo.getPlanItems().stream()
+                    .map(IdpPlanVO.PlanItemRow::getItemId)
+                    .filter(id -> id != null && id > 0).distinct().toList();
+            Map<Long, String> categoryNames = itemIds.isEmpty() ? Map.of()
+                    : jdbc.query(
+                            "SELECT i.id AS item_id, c.category_name FROM uf_pa_item i"
+                                    + " LEFT JOIN uf_pa_category c ON c.id = i.category_id"
+                                    + " WHERE i.id IN (" + joinPlaceholders(itemIds.size()) + ")",
+                            rs -> {
+                                Map<Long, String> m = new HashMap<>();
+                                while (rs.next()) {
+                                    m.put(rs.getLong("item_id"), rs.getString("category_name"));
+                                }
+                                return m;
+                            },
+                            itemIds.toArray());
+            for (IdpPlanVO.PlanItemRow row : vo.getPlanItems()) {
+                if (row.getItemId() != null && row.getItemId() > 0) {
+                    row.setCategoryName(categoryNames.get(row.getItemId()));
+                }
+            }
+        }
         return vo;
     }
 
@@ -382,6 +419,20 @@ public class IdpFillServiceImpl implements IdpFillService {
         vo.setLeaderSubmitTime(leader == null ? null : leader.getSubmitTime());
         vo.setSelfItems(self == null ? List.of() : parseDraftItems(self.getDetailJson()));
         vo.setLeaderItems(leader == null ? List.of() : parseDraftItems(leader.getDetailJson()));
+        // 能力项级扩展（第一部分存的）：合并页按 itemId 对齐带入终稿
+        vo.setPlanItems(planItemMapper.selectList(new LambdaQueryWrapper<IdpPlanItem>()
+                .eq(IdpPlanItem::getPlanId, planId).orderByAsc(IdpPlanItem::getSort))
+                .stream().map(i -> {
+                    IdpPlanVO.PlanItemRow row = new IdpPlanVO.PlanItemRow();
+                    row.setId(i.getId());
+                    row.setItemId(i.getItemId());
+                    row.setItemName(i.getItemName());
+                    row.setBarriers(i.getBarriers());
+                    row.setSupportNeeded(i.getSupportNeeded());
+                    row.setAchieveWay(i.getAchieveWay());
+                    row.setReviewNode(i.getReviewNode());
+                    return row;
+                }).toList());
 
         // 终稿基底：两份草稿的并集（同能力项同类别去重，本人行优先——上级在页面上改）
         List<IdpFillVO.DraftItemRow> base = new ArrayList<>();
@@ -509,6 +560,10 @@ public class IdpFillServiceImpl implements IdpFillService {
             throw new BusinessException(IdpPlanServiceImpl.ERR_STATE_ILLEGAL,
                     "当前状态不允许" + what + "（计划状态 " + statusName(plan.getStatus()) + "）");
         }
+    }
+
+    private static String joinPlaceholders(int n) {
+        return String.join(",", java.util.Collections.nCopies(n, "?"));
     }
 
     private static String statusName(Integer status) {

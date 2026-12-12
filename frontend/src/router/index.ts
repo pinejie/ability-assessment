@@ -240,6 +240,13 @@ const routes: RouteRecordRaw[] = [
     meta: { title: '计划详情', bare: true },
   },
   {
+    // 填写第一部分（移动版，2026-12-11 补齐）：上级在手机上填绩效目标与能力项
+    path: '/m/idp/plan/:id/part1',
+    name: 'IdpPart1FillMobile',
+    component: () => import('@/views/idp/IdpPart1FillMobile.vue'),
+    meta: { title: '填写第一部分', bare: true },
+  },
+  {
     path: '/m/idp/review/:id',
     name: 'IdpReviewMobile',
     component: () => import('@/views/idp/IdpReviewMobile.vue'),
@@ -298,8 +305,12 @@ router.beforeEach((to) => {
     if (to.name === 'IdpPlanDetail') {
       return { name: 'IdpPlanMobile', params: to.params, query: to.query, replace: true }
     }
-    if (to.name === 'IdpPart1Fill' || to.name === 'IdpMerge') {
-      // 移动版填写/合并流程页为后续批次，先跳 M2 详情页看进度
+    if (to.name === 'IdpPart1Fill') {
+      // 2026-12-11 移动版填写页已补，直接同名映射
+      return { name: 'IdpPart1FillMobile', params: to.params, query: to.query, replace: true }
+    }
+    if (to.name === 'IdpMerge') {
+      // 移动版合并流程页为后续批次，先跳 M2 详情页看进度
       return { name: 'IdpPlanMobile', params: { id: to.params.id }, query: to.query, replace: true }
     }
     if (to.name === 'IdpFill') {

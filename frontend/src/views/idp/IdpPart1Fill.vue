@@ -10,9 +10,9 @@
       </div>
 
       <template v-if="detail && detail.status === 0">
-        <!-- 绩效目标：2-3 条纯文本 -->
+        <!-- 绩效目标：不设上限，默认 1 条必填 -->
         <div class="idp-card">
-          <h3 class="idp-card-title">绩效目标 <span class="idp-req">2-3 条</span></h3>
+          <h3 class="idp-card-title">绩效目标 <span class="idp-req">至少 1 条</span></h3>
           <div v-for="(_, i) in goals" :key="i" class="idp-goal-row">
             <el-input v-model="goals[i]" :placeholder="`目标 ${i + 1}`" maxlength="200"
                       show-word-limit>
@@ -21,47 +21,65 @@
               </template>
             </el-input>
           </div>
-          <el-button v-if="goals.length < 3" link type="primary" @click="goals.push('')">
+          <el-button link type="primary" @click="goals.push('')">
             + 添加目标
           </el-button>
         </div>
 
-        <!-- 优先发展能力项：从测评带出（未配模型手填），带当前等级，填目标等级 -->
+        <!-- 优先发展能力项：只能下拉选；岗位未自动匹配时先选测评岗位 -->
         <div class="idp-card">
           <h3 class="idp-card-title">
             优先发展能力项
-            <span class="idp-req">不限数量，默认 3 行引导</span>
+            <span class="idp-req">至少 1 条，不限数量</span>
           </h3>
-          <div v-for="(item, i) in items" :key="i" class="idp-item-row">
-            <div class="idp-item-line1">
-              <template v-if="item.mode === 'select'">
+          <div v-if="needPostPick" class="idp-post-pick">
+            <span class="idp-post-hint">该人员未自动匹配到测评岗位，请先选择（必填）：</span>
+            <el-select v-model="pickedPostId" filterable placeholder="选择测评岗位"
+                       style="width: 280px" @change="onPostPicked">
+              <el-option v-for="p in postOptions" :key="p.id"
+                         :label="postLabel(p)" :value="p.id" />
+            </el-select>
+          </div>
+          <template v-else>
+            <p v-if="paPostId" class="idp-post-hint">
+              测评岗位：{{ paPostName }}（能力项来自该岗位的能力模型）
+            </p>
+            <div v-for="(item, i) in items" :key="i" class="idp-item-row">
+              <div class="idp-item-line">
                 <el-select v-model="item.itemId" filterable placeholder="选择能力项"
-                           style="width: 240px" @change="onItemPicked(i)">
+                           style="width: 220px" @change="onItemPicked(i)">
                   <el-option v-for="c in paItems" :key="c.itemId"
                              :label="c.itemName" :value="c.itemId" />
                 </el-select>
-                <el-button link @click="switchToManual(i)">手填</el-button>
-              </template>
-              <template v-else>
-                <el-input v-model="item.manualName" placeholder="手填能力项名"
-                          style="width: 240px" />
-                <el-button v-if="paItems.length" link @click="switchToSelect(i)">改选</el-button>
-              </template>
-              <span class="idp-item-current">
-                当前：{{ item.currentLevelName || '暂无' }}
-              </span>
-              <el-button link type="danger" @click="items.splice(i, 1)">删除</el-button>
+                <span class="idp-item-current">
+                  当前：{{ item.currentLevelName || '暂无' }}
+                </span>
+                <el-select v-model="item.targetLevelName" placeholder="目标等级（必填）"
+                           style="width: 150px" :disabled="!item.itemId">
+                  <el-option v-for="l in levelsOf(item)" :key="l.levelId"
+                             :label="l.levelName" :value="l.levelName" />
+                </el-select>
+                <el-button link type="danger" @click="items.splice(i, 1)">删除</el-button>
+              </div>
+              <!-- 能力项级扩展（选填）：障碍/支持/达成方式/回顾节点，第二步只拆学习内容 -->
+              <div class="idp-item-ext">
+                <el-select v-model="item.barriers" placeholder="障碍/挑战（选填）" clearable
+                           filterable allow-create style="width: 200px">
+                  <el-option label="时间不足" value="时间不足" />
+                  <el-option label="缺乏经验" value="缺乏经验" />
+                  <el-option label="资源受限" value="资源受限" />
+                  <el-option label="跨部门协调" value="跨部门协调" />
+                </el-select>
+                <el-input v-model="item.supportNeeded" maxlength="200"
+                          placeholder="需要的支持/资源（选填）" />
+                <el-input v-model="item.achieveWay" maxlength="200"
+                          placeholder="衡量达成方式（选填）" />
+                <el-input v-model="item.reviewNode" maxlength="100"
+                          placeholder="回顾节点（选填）" />
+              </div>
             </div>
-            <div class="idp-item-line2">
-              目标等级：
-              <el-select v-model="item.targetLevelName" placeholder="选择目标等级"
-                         style="width: 180px" :disabled="!item.itemId">
-                <el-option v-for="l in levelsOf(item)" :key="l.levelId"
-                           :label="l.levelName" :value="l.levelName" />
-              </el-select>
-            </div>
-          </div>
-          <el-button link type="primary" @click="addRow">+ 添加能力项</el-button>
+            <el-button link type="primary" @click="addRow">+ 添加能力项</el-button>
+          </template>
         </div>
 
         <div class="idp-p1-actions">
@@ -79,8 +97,9 @@
 
 <script setup lang="ts">
 /**
- * P3 上级第一部分填写（F2，接口 4）：绩效目标 2-3 条 + 优先发展能力项。
- * 能力项候选走接口 15（按人带模型匹配），未配模型退手填（itemId=0）。
+ * P3 上级第一部分填写（F2，接口 4）：绩效目标（不限条数）+ 优先发展能力项。
+ * 能力项只能下拉选（2026-12-11 需求，手填撤除）：初始化按人自动匹配测评岗位，
+ * 匹配不到时上级必选测评岗位（该部门 + 全公司通用岗位），选中后加载该岗位模型的能力项。
  */
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -91,14 +110,19 @@ import {
   getIdpPlan,
   submitIdpPart1,
 } from '@/api/idp'
-import type { IdpPaItemRow, IdpPlanDetail } from '@/types/idp'
+import { listPaPosts } from '@/api/paPost'
+import { getPaModel } from '@/api/paModel'
+import type { PaPostVO } from '@/types/paPost'
+import type { IdpLevelRow, IdpPaItemRow, IdpPlanDetail } from '@/types/idp'
 
 interface Row {
-  mode: 'select' | 'manual'
   itemId: number | null
-  manualName: string
   currentLevelName?: string
   targetLevelName?: string
+  barriers?: string
+  supportNeeded?: string
+  achieveWay?: string
+  reviewNode?: string
 }
 
 const route = useRoute()
@@ -109,13 +133,58 @@ const loading = ref(false)
 const detail = ref<IdpPlanDetail | null>(null)
 const paItems = ref<IdpPaItemRow[]>([])
 const paPostId = ref<number | null>(null)
+const paPostName = ref('')
 
-const goals = ref<string[]>(['', '', ''])
+/** 自动匹配失败时的岗位下拉：该部门 + 全公司通用岗位（与自动匹配同口径） */
+const postOptions = ref<PaPostVO[]>([])
+const pickedPostId = ref<number | null>(null)
+
+const goals = ref<string[]>([''])
 const items = ref<Row[]>([])
 const submitting = ref(false)
 
+/** 能力项候选是否就绪（自动匹配成功 或 上级已选岗位） */
+const needPostPick = computed(() => !paPostId.value && !paItems.value.length)
+
+const postLabel = (p: PaPostVO) =>
+  p.departmentName ? `${p.departmentName} · ${p.postName}` : `${p.postName}（通用）`
+
 const addRow = () => {
-  items.value.push({ mode: paItems.value.length ? 'select' : 'manual', itemId: null, manualName: '' })
+  items.value.push({ itemId: null })
+}
+
+/** 按岗位 id 加载能力模型 → 能力项候选（顺带换岗位时清掉已选行，防跨岗位串数据） */
+const loadModelItems = async (postId: number, postName: string) => {
+  try {
+    const model = await getPaModel(postId)
+    paItems.value = (model.items || [])
+      .filter(it => it.status === 1 && it.levels.length >= 2)
+      .map(it => ({
+        itemId: it.id,
+        itemName: it.itemName,
+        definition: it.definition,
+        categoryId: it.categoryId,
+        categoryName: it.categoryName,
+        levels: it.levels.map(l => ({
+          levelId: l.id,
+          levelName: l.levelName,
+          score: l.score,
+          sort: l.sort,
+        })),
+      }))
+    paPostId.value = postId
+    paPostName.value = postName
+    items.value = []
+    addRow()
+  } catch {
+    paItems.value = []
+  }
+}
+
+const onPostPicked = async (postId: number) => {
+  const post = postOptions.value.find(p => p.id === postId)
+  if (!post) return
+  await loadModelItems(postId, post.postName)
 }
 
 const load = async () => {
@@ -123,17 +192,32 @@ const load = async () => {
   try {
     detail.value = await getIdpPlan(planId.value)
     if (detail.value.status === 0) {
-      // 能力项候选：按培养对象带出（未配模型=空 → 全手填）
+      // 能力项候选：按培养对象自动匹配测评岗位（未配模型 → 上级必选岗位）
       try {
         const res = await getIdpPaItems(detail.value.resourceId)
-        paItems.value = res.items
-        paPostId.value = res.paPostId ?? null
-      } catch {
-        paItems.value = []
+        if (res.paPostId && res.items.length) {
+          paPostId.value = res.paPostId
+          paPostName.value = res.postName ?? ''
+          paItems.value = res.items
+        }
+      } catch { /* 匹配失败 → 走岗位选择 */ }
+      if (needPostPick.value) {
+        try {
+          // 该部门 + 通用岗位两个接口都拉，前端合并（同自动匹配口径）
+          const [deptPosts, genericPosts] = await Promise.all([
+            detail.value.departmentId
+              ? listPaPosts(detail.value.departmentId).catch(() => [])
+              : Promise.resolve([]),
+            listPaPosts().then(all =>
+              all.filter(p => p.departmentId == null)).catch(() => []),
+          ])
+          postOptions.value = [...deptPosts, ...genericPosts.filter(
+            g => !deptPosts.some(d => d.id === g.id))]
+        } catch {
+          postOptions.value = []
+        }
       }
-      if (!items.value.length) {
-        for (let i = 0; i < 3; i++) addRow()
-      }
+      if (!items.value.length) addRow()
     }
   } finally {
     loading.value = false
@@ -147,65 +231,64 @@ const onItemPicked = async (i: number) => {
   const picked = paItems.value.find(c => c.itemId === row.itemId)
   if (!picked) return
   row.currentLevelName = picked.currentLevelName
-  if (picked.levels?.length && !row.targetLevelName) {
-    // 等级候选已随接口 15 带出，无需再调接口 16
-  }
+  // 等级候选已随接口 15 / 模型接口带出（levelsOf 读取），无需再调接口 16
 }
 
-const levelsOf = (row: Row) =>
+const levelsOf = (row: Row): IdpLevelRow[] =>
   paItems.value.find(c => c.itemId === row.itemId)?.levels ?? []
-
-const switchToManual = (i: number) => {
-  items.value[i] = { mode: 'manual', itemId: 0, manualName: '', currentLevelName: undefined }
-}
-const switchToSelect = (i: number) => {
-  items.value[i] = { mode: 'select', itemId: null, manualName: '' }
-}
 
 const submit = async () => {
   const gs = goals.value.map(g => g.trim()).filter(Boolean)
-  if (gs.length < 2 || gs.length > 3) {
-    ElMessage.warning('请填写 2-3 条绩效目标')
+  if (!gs.length) {
+    ElMessage.warning('请至少填写一条绩效目标')
+    return
+  }
+  // 岗位未定（自动匹配失败且上级没选）→ 能力项区域整体隐藏，先拦在岗位
+  if (needPostPick.value || !paItems.value.length) {
+    ElMessage.warning('请先选择测评岗位，再选择能力项')
     return
   }
   const rows = items.value
-    .filter(r => (r.mode === 'select' ? r.itemId : r.manualName.trim()))
+    .filter(r => r.itemId)
     .map(r => ({
-      itemId: r.mode === 'select' ? r.itemId! : 0,
-      itemName: r.mode === 'manual' ? r.manualName.trim() : undefined,
+      itemId: r.itemId!,
       currentLevelName: r.currentLevelName || undefined,
       targetLevelName: r.targetLevelName || undefined,
+      barriers: r.barriers || undefined,
+      supportNeeded: r.supportNeeded || undefined,
+      achieveWay: r.achieveWay || undefined,
+      reviewNode: r.reviewNode || undefined,
     }))
-  // 同一能力项/同名手填只能选一次：后端有 (plan_id, item_id) 唯一索引，
+  // 目标等级必填（2026-12-16）：后端 NOT NULL，空值会 400
+  const missingTarget = rows.find(r => !r.targetLevelName)
+  if (missingTarget) {
+    const n = paItems.value.find(c => c.itemId === missingTarget.itemId)?.itemName ?? ''
+    ElMessage.warning(`能力项「${n}」未选择目标等级`)
+    return
+  }
+  // 同一能力项只能选一次：后端有 (plan_id, item_id) 唯一索引，
   // 重复提交会 500「服务暂不可用」，这里先拦给友好提示（2026-12-10 实测踩中）
   const nameOf = (id: number) =>
     paItems.value.find(c => c.itemId === id)?.itemName ?? String(id)
   const pickedIds = new Set<number>()
-  const pickedNames = new Set<string>()
   for (const r of rows) {
-    if (r.itemId > 0) {
-      if (pickedIds.has(r.itemId)) {
-        ElMessage.warning(`能力项「${nameOf(r.itemId)}」重复选择，请删除重复行`)
-        return
-      }
-      pickedIds.add(r.itemId)
-    } else if (r.itemName) {
-      if (pickedNames.has(r.itemName)) {
-        ElMessage.warning(`手填能力项「${r.itemName}」名称重复，请删除重复行`)
-        return
-      }
-      pickedNames.add(r.itemName)
+    if (pickedIds.has(r.itemId)) {
+      ElMessage.warning(`能力项「${nameOf(r.itemId)}」重复选择，请删除重复行`)
+      return
     }
+    pickedIds.add(r.itemId)
   }
   if (!rows.length) {
-    ElMessage.warning('请至少选择或手填一个优先发展能力项')
+    ElMessage.warning('请至少选择一个优先发展能力项')
     return
   }
   submitting.value = true
   try {
     await submitIdpPart1(planId.value, { goals: gs, items: rows })
-    ElMessage.success('第一部分已提交')
-    router.replace(`/idp/plans/${planId.value}`)
+    ElMessage.success('第一部分已提交，请继续填写发展计划')
+    // 0→1 后上级自己的发展计划也要填（与本人同时各填一份）：提交完直接接到下一页，
+    // 像表单翻页一样自然；填完回详情页
+    router.replace(`/idp/plans/${planId.value}/fill`)
   } finally {
     submitting.value = false
   }
@@ -215,6 +298,9 @@ const submit = async () => {
 <style scoped>
 .idp-part1 {
   max-width: 860px;
+  margin: 0 auto;
+  padding: 20px 24px 40px;
+  box-sizing: border-box;
 }
 .idp-p1-head {
   margin-bottom: 16px;
@@ -250,29 +336,51 @@ const submit = async () => {
 .idp-goal-row {
   margin-bottom: 10px;
 }
+.idp-post-pick {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+  border: 1px dashed #d25f00;
+  border-radius: 6px;
+  margin-bottom: 12px;
+}
+.idp-post-hint {
+  font-size: 13px;
+  color: var(--color-text-secondary, #4e5969);
+  margin: 0 0 12px;
+}
+/* 提示文字在 .idp-post-pick 弹性行里与下拉框垂直居中，不吃自身下边距 */
+.idp-post-pick .idp-post-hint {
+  margin: 0;
+}
 .idp-item-row {
   padding: 10px;
   border: 1px solid var(--color-border, #e5e6eb);
   border-radius: 6px;
   margin-bottom: 10px;
 }
-.idp-item-line1 {
+.idp-item-line {
   display: flex;
   align-items: center;
   gap: 10px;
+}
+.idp-item-ext {
+  display: flex;
+  gap: 10px;
   flex-wrap: wrap;
+  align-items: center;
+  margin-top: 8px;
+}
+.idp-item-ext :deep(.el-input) {
+  flex: 1;
+  min-width: 170px;
 }
 .idp-item-current {
+  flex: 1;
   font-size: 13px;
   color: var(--color-text-secondary, #4e5969);
-}
-.idp-item-line2 {
-  margin-top: 8px;
-  font-size: 13px;
-  color: var(--color-text-secondary, #4e5969);
-  display: flex;
-  align-items: center;
-  gap: 8px;
 }
 .idp-p1-actions {
   display: flex;

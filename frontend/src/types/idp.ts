@@ -83,8 +83,15 @@ export interface IdpPlanItemRow {
   sort: number
   itemId: number
   itemName: string
+  /** 能力模型类别名快照（uf_pa_item → uf_pa_category），后端 2026-12-11 起回填 */
+  categoryName?: string
   currentLevelName?: string
   targetLevelName?: string
+  /** 能力项级扩展（第一部分存，合并页对齐带入终稿） */
+  barriers?: string
+  supportNeeded?: string
+  achieveWay?: string
+  reviewNode?: string
 }
 
 export interface IdpOwnerRef {
@@ -211,6 +218,8 @@ export interface IdpMergeView {
   leaderItems: IdpDraftItemRow[]
   /** 终稿基底：默认双方并集 */
   mergedItems: IdpDraftItemRow[]
+  /** 能力项级扩展（第一部分存的，按 itemId 对齐带入终稿） */
+  planItems: IdpPlanItemRow[]
 }
 
 // ------------------------------------------------ 接口 11~14：复盘/评价
@@ -368,6 +377,11 @@ export interface IdpPart1Item {
   itemName?: string
   currentLevelName?: string
   targetLevelName?: string
+  /** 能力项级扩展（选填，2026-12-11 从第二部分明细上移） */
+  barriers?: string
+  supportNeeded?: string
+  achieveWay?: string
+  reviewNode?: string
 }
 
 export interface IdpPart1Request {

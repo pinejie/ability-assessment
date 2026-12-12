@@ -23,11 +23,12 @@ public final class IdpFillDTO {
     @Data
     public static class Part1Request {
 
-        /** 绩效目标 1-3 条 */
+        /** 绩效目标条数不限（2026-12-11 需求：允许任意增删，至少 1 条） */
         @NotEmpty(message = "绩效目标至少 1 条")
         private List<String> goals;
 
-        /** 优先发展能力项（不限数量，Q8；未配模型时 itemId=0 + itemName 手填名） */
+        /** 优先发展能力项（不限数量；能力项只下拉选 uf_pa_item，2026-12-11 起前端不再手填，
+         *  itemId=0 + itemName 分支保留兼容历史调用） */
         @NotEmpty(message = "优先发展能力项至少 1 条")
         private List<Part1Item> items;
     }
@@ -46,6 +47,18 @@ public final class IdpFillDTO {
 
         /** 目标等级（名称快照；手填项可空） */
         private String targetLevelName;
+
+        /** 障碍/挑战（能力项级，选填；2026-12-11 从第二部分明细上移） */
+        private String barriers;
+
+        /** 需要的支持/资源（能力项级，选填） */
+        private String supportNeeded;
+
+        /** 衡量达成方式（能力项级，选填） */
+        private String achieveWay;
+
+        /** 回顾节点（能力项级，选填） */
+        private String reviewNode;
     }
 
     /** 草稿明细行（接口 6 入参，也是 detail_json 快照的元素结构） */

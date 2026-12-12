@@ -1,0 +1,383 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
+<title>我的发展 · 移动端原型</title>
+<style>
+  /* 设计令牌 = theme.css；卡片排版 = 现有 H5 计划页同款 */
+  :root {
+    --color-primary: #2563EB;
+    --color-text: #1D2129;
+    --color-text-secondary: #4E5969;
+    --color-text-muted: #86909C;
+    --color-bg: #F5F7FA;
+    --color-card: #FFFFFF;
+    --color-border: #E5E6EB;
+    --color-danger: #F53F3F;
+    --color-warning: #D25F00;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: "PingFang SC", "Microsoft YaHei", -apple-system, sans-serif;
+    background: var(--color-bg);
+    color: var(--color-text);
+    font-size: 14px;
+    /* 手机壳外背景 */
+    background: #DCDFE6;
+    display: flex; justify-content: center; padding: 24px 12px;
+  }
+  .phone {
+    width: 375px; max-width: 100%;
+    min-height: 780px;
+    background: var(--color-bg);
+    border-radius: 24px;
+    box-shadow: 0 8px 32px rgba(29,33,41,.18);
+    overflow: hidden;
+    padding: 16px 14px 32px;
+  }
+
+  /* 状态切换器（原型工具） */
+  .proto-bar {
+    display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+    font-size: 11px; color: var(--color-text-muted); margin-bottom: 12px;
+  }
+  .proto-bar button {
+    padding: 3px 10px; border: 1px solid var(--color-border); background: #fff;
+    border-radius: 4px; cursor: pointer; font-size: 11px; color: var(--color-text-secondary);
+  }
+  .proto-bar button.on { background: var(--color-primary); border-color: var(--color-primary); color: #fff; }
+
+  /* 页头 */
+  header h1 { font-size: 20px; font-weight: 600; }
+  header .sub { margin: 4px 0 0; font-size: 13px; color: var(--color-text-secondary); }
+
+  /* 待办速览（横滑小卡） */
+  .todo-strip { display: flex; gap: 8px; margin: 14px 0 4px; overflow-x: auto; padding-bottom: 4px; }
+  .todo-card {
+    flex-shrink: 0; background: var(--color-card); border-radius: 10px;
+    padding: 10px 14px; min-width: 132px; box-shadow: 0 1px 3px rgba(29,33,41,.05);
+  }
+  .todo-card .n { font-size: 22px; font-weight: 600; color: var(--color-primary); }
+  .todo-card .n.warn { color: var(--color-warning); }
+  .todo-card .t { font-size: 12px; color: var(--color-text); margin-top: 2px; }
+  .todo-card .t small { display: block; font-size: 10px; color: var(--color-text-muted); margin-top: 2px; }
+
+  /* Tabs */
+  .mtabs {
+    display: flex; gap: 18px; margin-top: 14px; border-bottom: 1px solid var(--color-border);
+  }
+  .mtab {
+    padding: 9px 2px; font-size: 14px; color: var(--color-text-secondary);
+    cursor: pointer; border-bottom: 2px solid transparent; margin-bottom: -1px;
+    display: flex; align-items: center; gap: 5px;
+  }
+  .mtab.on { color: var(--color-primary); border-bottom-color: var(--color-primary); font-weight: 500; }
+  .mtab .cnt {
+    min-width: 17px; height: 17px; line-height: 17px; border-radius: 9px;
+    background: var(--color-border); color: var(--color-text-secondary);
+    font-size: 10px; text-align: center; padding: 0 4px;
+  }
+  .mtab .cnt.todo { background: #FFF7E8; color: var(--color-warning); }
+
+  /* 计划卡片（H5 计划页同款排版） */
+  .plan-card {
+    background: var(--color-card); border-radius: 10px; padding: 14px;
+    margin-top: 10px; box-shadow: 0 1px 3px rgba(29,33,41,.05);
+  }
+  .plan-card.todo { border-left: 3px solid var(--color-primary); }
+  .plan-card .head { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
+  .plan-card .head b { font-size: 15px; color: var(--color-text); line-height: 1.4; }
+  .plan-card .head small { display: block; font-size: 11px; color: var(--color-text-muted); margin-top: 3px; }
+  .status {
+    flex-shrink: 0; font-size: 12px; border-radius: 999px; padding: 1px 8px;
+  }
+  .st-0 { color: #4E5969; background: #F2F3F5; }
+  .st-1 { color: #1D4ED8; background: #EFF4FF; }
+  .st-2 { color: #D25F00; background: #FFF7E8; }
+  .st-3 { color: #008C1E; background: #E8FFEA; }
+  .st-4 { color: #1D2129; background: #E5E6EB; }
+  .st-5 { color: #C9252C; background: #FFECE8; }
+  .lamp { display: inline-flex; align-items: center; gap: 4px; margin: 8px 0; }
+  .lamp i { width: 7px; height: 7px; border-radius: 50%; border: 1px solid var(--color-border); background: transparent; }
+  .lamp i.lit { background: var(--color-primary); border-color: var(--color-primary); }
+  .prog { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+  .prog .bar { flex: 1; height: 6px; border-radius: 3px; background: var(--color-border); overflow: hidden; }
+  .prog .fill { height: 100%; background: var(--color-primary); border-radius: 3px; }
+  .prog .num { font-size: 12px; color: var(--color-text-secondary); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .foot { display: flex; justify-content: space-between; font-size: 12px; color: var(--color-text-muted); flex-wrap: wrap; gap: 4px; }
+  .foot .due { color: var(--color-warning); }
+  .todo-flag { font-size: 11px; color: var(--color-warning); background: #FFF7E8; padding: 2px 8px; border-radius: 4px; }
+
+  /* 卡片动作按钮 */
+  .card-actions { display: flex; gap: 8px; margin-top: 10px; }
+  .abtn {
+    flex: 1; padding: 9px 0; border-radius: 8px; font-size: 14px; text-align: center; cursor: pointer;
+    border: 1px solid transparent;
+  }
+  .abtn-p { background: var(--color-primary); color: #fff; }
+  .abtn-o { background: #fff; color: var(--color-text-secondary); border-color: var(--color-border); }
+
+  /* 待我评价入口（H5 计划页同款） */
+  .entry {
+    display: flex; align-items: center; justify-content: space-between;
+    width: 100%; margin-top: 14px; padding: 14px 16px;
+    border: none; border-radius: 10px; background: var(--color-card);
+    box-shadow: 0 1px 3px rgba(29,33,41,.05); font-size: 15px;
+    color: var(--color-text); cursor: pointer;
+  }
+  .entry-count {
+    min-width: 22px; height: 22px; line-height: 22px; text-align: center;
+    border-radius: 11px; background: var(--color-danger); color: #fff;
+    font-size: 12px; padding: 0 6px;
+  }
+
+  /* 待我评价 tab 内的任务卡 */
+  .task-card {
+    background: var(--color-card); border-radius: 10px; padding: 13px 14px;
+    margin-top: 10px; box-shadow: 0 1px 3px rgba(29,33,41,.05);
+  }
+  .task-card .t1 { font-size: 14px; color: var(--color-text); }
+  .task-card .t2 { font-size: 12px; color: var(--color-text-muted); margin-top: 5px; line-height: 1.6; }
+  .task-card .t2 .overdue { color: var(--color-warning); }
+
+  /* 空/加载/错误 */
+  .empty { text-align: center; padding: 64px 16px; color: var(--color-text-muted); font-size: 14px; line-height: 1.8; }
+  .empty .ico { font-size: 38px; margin-bottom: 10px; }
+  .loading { text-align: center; padding: 80px 0; color: var(--color-text-muted); font-size: 14px; }
+  .spin {
+    width: 26px; height: 26px; margin: 0 auto 12px; border-radius: 50%;
+    border: 3px solid var(--color-border); border-top-color: var(--color-primary);
+    animation: rot 1s linear infinite;
+  }
+  @keyframes rot { to { transform: rotate(360deg); } }
+  .error { text-align: center; padding: 80px 16px; }
+  .error .t1 { color: var(--color-danger); font-size: 14px; }
+  .ebtn { margin-top: 16px; padding: 9px 26px; border: none; border-radius: 8px; background: var(--color-primary); color: #fff; font-size: 14px; }
+
+  .hide { display: none !important; }
+</style>
+</head>
+<body>
+<div class="phone">
+
+  <!-- 原型状态切换器 -->
+  <div class="proto-bar">
+    状态：
+    <button class="on" data-st="normal" onclick="setST('normal')">正常（有下属）</button>
+    <button data-st="loading" onclick="setST('loading')">加载</button>
+    <button data-st="empty" onclick="setST('empty')">空</button>
+    <button data-st="error" onclick="setST('error')">错误</button>
+  </div>
+
+  <!-- ===== 正常态 ===== -->
+  <div id="st-normal">
+    <header>
+      <h1>我的发展</h1>
+      <p class="sub">自己的计划 · 下属的计划 · 待我评价</p>
+    </header>
+
+    <!-- 待办速览：横滑 -->
+    <div class="todo-strip">
+      <div class="todo-card" onclick="showTab('mine')">
+        <div class="n">2</div>
+        <div class="t">待我填写</div><small>双击进入我的计划</small>
+      </div>
+      <div class="todo-card" onclick="showTab('subs')">
+        <div class="n warn">1</div>
+        <div class="t">待我合并</div><small>在下属的计划里</small>
+      </div>
+      <div class="todo-card" onclick="showTab('resp')">
+        <div class="n">3</div>
+        <div class="t">待我评价</div><small>任务进展评价</small>
+      </div>
+    </div>
+
+    <!-- Tabs -->
+    <div class="mtabs">
+      <div class="mtab on" id="tab-mine" onclick="showTab('mine')">我的计划 <span class="cnt todo">3</span></div>
+      <div class="mtab" id="tab-subs" onclick="showTab('subs')">下属的计划 <span class="cnt">4</span></div>
+      <div class="mtab" id="tab-resp" onclick="showTab('resp')">待我评价 <span class="cnt todo">3</span></div>
+    </div>
+
+    <!-- Tab 1 我的计划 -->
+    <div id="pane-mine">
+      <!-- 状态 1：可填 -->
+      <div class="plan-card todo">
+        <div class="head">
+          <div><b>张三 2026 年度发展计划</b><small>2026-01-01 ~ 2026-12-31 · 12 个区间</small></div>
+          <span class="status st-1">双方填写中</span>
+        </div>
+        <div class="lamp"><i class="lit"></i><i class="lit"></i><i></i><i></i><i></i></div>
+        <div class="prog">
+          <div class="bar"><div class="fill" style="width:25%"></div></div>
+          <span class="num">3/12 · 25%</span>
+        </div>
+        <div class="foot"><span>上级：王建国</span></div>
+        <div class="card-actions">
+          <button class="abtn abtn-p">去填写</button>
+          <button class="abtn abtn-o">详情</button>
+        </div>
+      </div>
+      <!-- 状态 3：去复盘 -->
+      <div class="plan-card">
+        <div class="head">
+          <div><b>张三 渠道管理专项培养</b><small>2026-07-01 ~ 2026-09-30 · 3 个区间</small></div>
+          <span class="status st-3">执行中</span>
+        </div>
+        <div class="lamp"><i class="lit"></i><i class="lit"></i><i class="lit"></i><i class="lit"></i><i></i></div>
+        <div class="prog">
+          <div class="bar"><div class="fill" style="width:66%"></div></div>
+          <span class="num">2/3 · 66%</span>
+        </div>
+        <div class="foot"><span>本区间截止 2027-01-25</span><span class="due">复盘未填</span></div>
+        <div class="card-actions">
+          <button class="abtn abtn-p">去复盘</button>
+          <button class="abtn abtn-o">详情</button>
+        </div>
+      </div>
+      <!-- 状态 0：只有详情 -->
+      <div class="plan-card">
+        <div class="head">
+          <div><b>张三 客户成功方向培养</b><small>2027 年度 · 等上级填写第一部分</small></div>
+          <span class="status st-0">待上级填写</span>
+        </div>
+        <div class="lamp"><i class="lit"></i><i></i><i></i><i></i><i></i></div>
+        <div class="prog">
+          <div class="bar"><div class="fill" style="width:0%"></div></div>
+          <span class="num">0/12 · 0%</span>
+        </div>
+        <div class="card-actions">
+          <button class="abtn abtn-o">详情</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Tab 2 下属的计划 -->
+    <div id="pane-subs" class="hide">
+      <!-- 待合并 -->
+      <div class="plan-card todo">
+        <div class="head">
+          <div><b>王五 · 大客户开拓培养</b><small>2026-10-01 ~ 2027-03-31 · 6 个区间</small></div>
+          <span class="status st-2">待合并</span>
+        </div>
+        <div class="prog">
+          <div class="bar"><div class="fill" style="width:100%"></div></div>
+          <span class="num">6/6 · 100%</span>
+        </div>
+        <div class="foot"><span><span class="todo-flag">双方已提交</span></span></div>
+        <div class="card-actions">
+          <button class="abtn abtn-p">去合并</button>
+        </div>
+      </div>
+      <!-- 待我填第一部分 -->
+      <div class="plan-card todo">
+        <div class="head">
+          <div><b>李四 · 2027 年度发展计划</b><small>2027 年度 · 等我填写第一部分</small></div>
+          <span class="status st-0">待上级填写</span>
+        </div>
+        <div class="prog">
+          <div class="bar"><div class="fill" style="width:0%"></div></div>
+          <span class="num">0/12 · 0%</span>
+        </div>
+        <div class="card-actions">
+          <button class="abtn abtn-p">填第一部分</button>
+        </div>
+      </div>
+      <!-- 双方填写中 -->
+      <div class="plan-card todo">
+        <div class="head">
+          <div><b>赵六 · 品牌进阶培养计划</b><small>2026 年度 · 我的方案还没提交</small></div>
+          <span class="status st-1">双方填写中</span>
+        </div>
+        <div class="prog">
+          <div class="bar"><div class="fill" style="width:33%"></div></div>
+          <span class="num">4/12 · 33%</span>
+        </div>
+        <div class="card-actions">
+          <button class="abtn abtn-p">去填写</button>
+          <button class="abtn abtn-o">详情</button>
+        </div>
+      </div>
+      <!-- 只读 -->
+      <div class="plan-card">
+        <div class="head">
+          <div><b>孙七 · 活动统筹能力培养</b><small>2026 年度 · 执行中</small></div>
+          <span class="status st-3">执行中</span>
+        </div>
+        <div class="prog">
+          <div class="bar"><div class="fill" style="width:58%"></div></div>
+          <span class="num">7/12 · 58%</span>
+        </div>
+        <div class="card-actions">
+          <button class="abtn abtn-o">详情</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Tab 3 待我评价 -->
+    <div id="pane-resp" class="hide">
+      <div class="task-card">
+        <div class="t1">李四 · 区间 1</div>
+        <div class="t2">完成新媒体账号矩阵搭建<br>计划完成 2027-01-31 · 实际 <span class="overdue">未完成</span></div>
+        <div class="card-actions"><button class="abtn abtn-p">去评价</button></div>
+      </div>
+      <div class="task-card">
+        <div class="t1">王五 · 区间 6</div>
+        <div class="t2">独立跟进 2 家重点客户签约<br>计划完成 2026-12-31 · 实际 2026-12-28</div>
+        <div class="card-actions"><button class="abtn abtn-p">去评价</button></div>
+      </div>
+      <div class="task-card">
+        <div class="t1">赵六 · 区间 4</div>
+        <div class="t2">输出 2 篇品牌传播文案并上线<br>计划完成 2026-12-15 · 实际 2026-12-20</div>
+        <div class="card-actions"><button class="abtn abtn-p">去评价</button></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===== 加载态 ===== -->
+  <div id="st-loading" class="loading hide">
+    <div class="spin"></div>
+    正在加载…
+  </div>
+
+  <!-- ===== 空态 ===== -->
+  <div id="st-empty" class="hide">
+    <header>
+      <h1>我的发展</h1>
+      <p class="sub">自己的计划 · 下属的计划 · 待我评价</p>
+    </header>
+    <div class="empty">
+      <div class="ico">🌱</div>
+      还没有与您有关的发展计划。<br>
+      人力资源部发起后这里会显示计划与进度，<br>
+      相关提醒也会出现在消息中心。
+    </div>
+  </div>
+
+  <!-- ===== 错误态 ===== -->
+  <div id="st-error" class="error hide">
+    <div class="t1">加载失败，请稍后重试</div>
+    <button class="ebtn" onclick="setST('normal')">重新加载</button>
+  </div>
+
+</div>
+
+<script>
+  function showTab(name) {
+    ['mine','subs','resp'].forEach(n => {
+      document.getElementById('tab-'+n).classList.toggle('on', n===name);
+      document.getElementById('pane-'+n).classList.toggle('hide', n!==name);
+    });
+  }
+  function setST(st) {
+    ['normal','loading','empty','error'].forEach(s => {
+      document.getElementById('st-'+s).classList.toggle('hide', s!==st);
+    });
+    document.querySelectorAll('.proto-bar button').forEach(b => {
+      b.classList.toggle('on', b.dataset.st===st);
+    });
+  }
+</script>
+</body>
+</html>

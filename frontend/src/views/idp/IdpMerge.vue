@@ -10,47 +10,89 @@
         </p>
       </div>
 
-      <!-- 三列裁决表（04 §3.1）：本人稿 | 上级稿 | 终稿 -->
-      <div
-        v-for="(group, gIdx) in rowGroups"
-        :key="gIdx"
-        class="idp-merge-group"
-      >
-        <h3 class="idp-merge-group-title">{{ group.itemName }}</h3>
-        <table class="idp-merge-table">
+      <!-- 差异摘要（§3.1）置顶：开页先看工作量 -->
+      <div class="idp-merge-summary">
+        共 {{ flatRows.length }} 行明细 ·
+        <span v-if="diffStats.selfOnly"> {{ diffStats.selfOnly }} 行仅本人填写 · </span>
+        <span v-if="diffStats.leaderOnly"> {{ diffStats.leaderOnly }} 行仅上级填写 · </span>
+        {{ diffStats.both }} 行双方都写了（需裁决）
+        <p class="idp-merge-promise">两份原始填写将永久留痕，可在详情页回看。</p>
+      </div>
+
+      <!-- 三层组织对齐填写页（2026-12-11 版式重排）：大类 → 能力项 → 内容行；
+           本人稿/上级稿只读完整格式 + 采用按钮，终稿唯一可编辑 -->
+      <div v-for="block in catBlocks" :key="block.cat" class="idp-merge-cat-block">
+        <h2 class="idp-merge-cat-title">{{ CAT_NAMES[block.cat] }}</h2>
+        <table
+          v-for="group in block.items"
+          :key="group.itemName"
+          class="idp-merge-table"
+        >
+          <colgroup>
+            <col class="col-item" />
+            <col />
+            <col />
+            <col class="col-final" />
+          </colgroup>
           <thead>
             <tr>
-              <th class="col-src">来源</th>
-              <th class="col-cell">本人稿</th>
-              <th class="col-cell">上级稿</th>
-              <th class="col-cell is-final">终稿（唯一可编辑区）</th>
+              <th>能力项</th>
+              <th>本人稿</th>
+              <th>上级稿</th>
+              <th class="is-final">终稿</th>
             </tr>
           </thead>
           <tbody>
-            <tr v-for="row in group.rows" :key="row.key">
-              <td class="col-src">
-                <span class="idp-merge-cat">{{ CAT_NAMES[row.category] }}</span>
-                <span v-if="row.mode === 'self'" class="idp-merge-flag">仅本人</span>
-                <span v-else-if="row.mode === 'leader'" class="idp-merge-flag">仅上级</span>
-                <span v-else class="idp-merge-flag is-decide">需裁决</span>
+            <tr v-for="(row, rIdx) in group.rows" :key="row.key">
+              <td v-if="rIdx === 0" :rowspan="group.rows.length" class="col-item">
+                <span class="idp-merge-item-name">{{ group.itemName }}</span>
+                <span
+                  v-if="itemMode(group)"
+                  class="idp-merge-flag"
+                  :class="{ 'is-decide': itemMode(group) === 'both' }"
+                >
+                  {{ MODE_NAMES[itemMode(group)!] }}
+                </span>
               </td>
               <td class="col-cell">
                 <template v-if="row.self">
-                  <div class="idp-merge-snippet">{{ row.self.content }}</div>
-                  <div class="idp-merge-meta">衡量：{{ row.self.measure }}</div>
-                  <el-button link type="primary" size="small"
-                             @click="adoptSelf(row)">采用本人</el-button>
+                  <div class="idp-merge-view-content">{{ row.self.content }}</div>
+                  <div class="idp-merge-view-measure">{{ row.self.measure }}</div>
+                  <div class="idp-merge-view-foot">
+                    <span class="idp-merge-view-owners">
+                      <el-tag v-for="o in toOwners(row.self)" :key="o.resourceId" size="small">
+                        {{ o.name }}
+                      </el-tag>
+                    </span>
+                    <span class="idp-merge-view-date">完成时间：{{ row.self.dueDate || '—' }}</span>
+                  </div>
+                  <div class="idp-merge-cell-foot">
+                    <el-button link type="primary" size="small" @click="adoptSelf(row)">
+                      采用本人
+                    </el-button>
+                  </div>
                 </template>
-                <span v-else class="idp-merge-none">（未填）</span>
+                <div v-else class="idp-merge-none">（未填）</div>
               </td>
               <td class="col-cell">
                 <template v-if="row.leader">
-                  <div class="idp-merge-snippet">{{ row.leader.content }}</div>
-                  <div class="idp-merge-meta">衡量：{{ row.leader.measure }}</div>
-                  <el-button link type="primary" size="small"
-                             @click="adoptLeader(row)">采用上级</el-button>
+                  <div class="idp-merge-view-content">{{ row.leader.content }}</div>
+                  <div class="idp-merge-view-measure">{{ row.leader.measure }}</div>
+                  <div class="idp-merge-view-foot">
+                    <span class="idp-merge-view-owners">
+                      <el-tag v-for="o in toOwners(row.leader)" :key="o.resourceId" size="small">
+                        {{ o.name }}
+                      </el-tag>
+                    </span>
+                    <span class="idp-merge-view-date">完成时间：{{ row.leader.dueDate || '—' }}</span>
+                  </div>
+                  <div class="idp-merge-cell-foot">
+                    <el-button link type="primary" size="small" @click="adoptLeader(row)">
+                      采用上级
+                    </el-button>
+                  </div>
                 </template>
-                <span v-else class="idp-merge-none">（未填）</span>
+                <div v-else class="idp-merge-none">（未填）</div>
               </td>
               <td class="col-cell is-final">
                 <el-input v-model="row.finalContent" type="textarea" :rows="3" maxlength="500"
@@ -58,27 +100,25 @@
                 <el-input v-model="row.finalMeasure" maxlength="200" placeholder="衡量标准"
                           class="idp-merge-final-input"
                           :class="{ 'is-missing': !row.finalMeasure?.trim() }" />
-                <div class="idp-merge-final-grid">
-                  <el-date-picker v-model="row.finalDueDate" type="date" value-format="YYYY-MM-DD"
-                                  placeholder="完成时间" style="width: 140px" />
-                  <IdpOwnerSelect v-model="row.finalOwners" />
+                <!-- 责任人：输入框整行在上，已选责任人单独一行显示，不再互挤 -->
+                <div class="idp-merge-final-owners">
+                  <IdpOwnerSearch v-model="row.finalOwners" placeholder="责任人（必填，姓名/拼音搜索）"
+                                  :class="{ 'is-missing': !row.finalOwners.length }" />
                 </div>
-                <el-button v-if="group.rows.length > 1" link type="danger" size="small"
-                           @click="dropRow(group, row)">不采用（移除）</el-button>
+                <el-date-picker v-model="row.finalDueDate" type="date" value-format="YYYY-MM-DD"
+                                placeholder="完成时间" style="width: 220px"
+                                :class="{ 'is-missing': !row.finalDueDate }" />
+                <div v-if="group.rows.length > 1" class="idp-merge-cell-foot">
+                  <el-button link type="danger" size="small" @click="dropRow(group, row)">
+                    不采用（移除）
+                  </el-button>
+                </div>
               </td>
             </tr>
           </tbody>
         </table>
       </div>
-
-      <!-- 差异摘要（§3.1） -->
-      <div class="idp-merge-summary">
-        共 {{ rowGroups.reduce((n, g) => n + g.rows.length, 0) }} 行明细 ·
-        <span v-if="diffStats.selfOnly"> {{ diffStats.selfOnly }} 行仅本人填写 · </span>
-        <span v-if="diffStats.leaderOnly"> {{ diffStats.leaderOnly }} 行仅上级填写 · </span>
-        {{ diffStats.both }} 行双方都写了（需裁决）
-        <p class="idp-merge-promise">两份原始填写将永久留痕，可在详情页回看。</p>
-      </div>
+      <div v-if="!flatRows.length" class="idp-merge-empty">双方均未填写明细</div>
 
       <div class="idp-merge-actions">
         <el-button @click="rejectVisible = true">退回重填</el-button>
@@ -99,21 +139,28 @@
 
 <script setup lang="ts">
 /**
- * P5 对比合并（F4，接口 7/8 + R9 驳回）——全站设计重心页。
+ * P5 对比合并（F4，接口 7/8 + R9 驳回）。
  *
- * 版式是三列裁决表不是左右两栏编辑器（04 §3.1）：本人稿 | 上级稿 | 终稿并排，
- * 行级三态徽标（仅本人/仅上级/需裁决），仅一方填的行终稿自动带入该方内容，
- * [合并生效] 前逐项校验终稿无空缺。
+ * 版式（2026-12-11 与填写页对齐）：大类 → 能力项 → 内容行三层；每能力项一张
+ * 四列表（能力项 | 本人稿 | 上级稿 | 终稿，表头居中、列宽全站统一）。
+ * 本人稿/上级稿只读完整格式（内容/衡量/责任人/完成时间）+ 底部采用按钮；
+ * 终稿唯一可编辑，责任人输入框独占一行、已选责任人显示在其下方。
+ * 仅一方填的行终稿自动带入该方内容，[合并生效] 前逐项校验终稿无空缺。
  */
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import PaBackLink from '@/components/PaBackLink.vue'
-import IdpOwnerSelect, { type IdpOwnerPicked } from '@/components/idp/IdpOwnerSelect.vue'
+import IdpOwnerSearch, { type IdpOwnerPicked } from '@/components/idp/IdpOwnerSearch.vue'
 import { getIdpMergeView, mergeIdpPlan, rejectIdpPlan } from '@/api/idp'
 import type { IdpDraftItemRow, IdpMergeView } from '@/types/idp'
 
-const CAT_NAMES: Record<number, string> = { 1: '在岗历练 A', 2: '他人辅导 B', 3: '课堂学习 C' }
+const CAT_NAMES: Record<number, string> = { 1: '在岗历练 (A)', 2: '他人辅导 (B)', 3: '课堂学习 (C)' }
+const MODE_NAMES: Record<'self' | 'leader' | 'both', string> = {
+  self: '仅本人稿',
+  leader: '仅上级稿',
+  both: '需裁决',
+}
 
 interface FinalRow {
   key: number
@@ -126,11 +173,21 @@ interface FinalRow {
   finalMeasure: string
   finalDueDate?: string
   finalOwners: IdpOwnerPicked[]
+  /** 能力项级扩展（障碍/支持/达成方式/回顾节点），随行带到终稿明细 */
+  finalBarriers?: string
+  finalSupportNeeded?: string
+  finalAchieveWay?: string
+  finalReviewNode?: string
 }
 
-interface RowGroup {
+interface ItemGroup {
   itemName: string
   rows: FinalRow[]
+}
+
+interface CatBlock {
+  cat: 1 | 2 | 3
+  items: ItemGroup[]
 }
 
 const route = useRoute()
@@ -139,7 +196,7 @@ const planId = computed(() => Number(route.params.id))
 
 const loading = ref(false)
 const view = ref<IdpMergeView | null>(null)
-const rowGroups = ref<RowGroup[]>([])
+const catBlocks = ref<CatBlock[]>([])
 const rejectVisible = ref(false)
 const rejectReason = ref('')
 const submitting = ref(false)
@@ -161,7 +218,10 @@ const build = (v: IdpMergeView) => {
   for (const it of v.selfItems) push('self', it)
   for (const it of v.leaderItems) push('leader', it)
 
-  const groups: RowGroup[] = []
+  // 能力项级扩展来自第一部分存的能力项行（障碍/支持/达成方式/回顾节点），按 itemId 对齐
+  const extOf = (itemId: number) => v.planItems?.find(p => p.itemId === itemId)
+
+  const groups: (ItemGroup & { category: 1 | 2 | 3; orderId: number })[] = []
   for (const [k, cell] of byKey) {
     const [itemName, catStr] = k.split('|')
     const category = Number(catStr) as 1 | 2 | 3
@@ -173,6 +233,7 @@ const build = (v: IdpMergeView) => {
       const mode: FinalRow['mode'] = self && leader ? 'both' : self ? 'self' : 'leader'
       // 仅一方填的行终稿自动带入该方内容（§3.1）
       const base = mode === 'self' ? self : mode === 'leader' ? leader : null
+      const ext = extOf((self ?? leader)!.itemId)
       rows.push({
         key: keySeq++,
         itemName: itemName!,
@@ -184,12 +245,37 @@ const build = (v: IdpMergeView) => {
         finalMeasure: base?.measure ?? '',
         finalDueDate: base?.dueDate,
         finalOwners: toOwners(base ?? undefined),
+        finalBarriers: ext?.barriers || undefined,
+        finalSupportNeeded: ext?.supportNeeded || undefined,
+        finalAchieveWay: ext?.achieveWay || undefined,
+        finalReviewNode: ext?.reviewNode || undefined,
       })
     }
-    groups.push({ itemName: itemName!, rows })
+    groups.push({
+      itemName: itemName!,
+      rows,
+      category,
+      // 排序跟随第一部分的能力项顺序，与填写页一致
+      orderId: v.planItems?.find(p => p.itemName === itemName)?.itemId ?? 0,
+    })
   }
-  rowGroups.value = groups
+
+  const orderOf = new Map<number, number>()
+  v.planItems?.forEach((p, i) => orderOf.set(p.itemId, i))
+  catBlocks.value = ([1, 2, 3] as const)
+    .map(cat => ({
+      cat,
+      items: groups
+        .filter(g => g.category === cat)
+        .sort((a, b) => (orderOf.get(a.orderId) ?? 1e9) - (orderOf.get(b.orderId) ?? 1e9))
+        .map(({ itemName, rows }) => ({ itemName, rows })),
+    }))
+    .filter(b => b.items.length)
 }
+
+/** 组内各行状态一致时显示徽标；混合时不显示，以格子内容自明 */
+const itemMode = (g: ItemGroup) =>
+  g.rows.every(r => r.mode === g.rows[0].mode) ? g.rows[0].mode : undefined
 
 const adoptSelf = (row: FinalRow) => {
   if (!row.self) return
@@ -207,20 +293,20 @@ const adoptLeader = (row: FinalRow) => {
   row.finalOwners = toOwners(row.leader)
 }
 
-const dropRow = (group: RowGroup, row: FinalRow) => {
+const dropRow = (group: ItemGroup, row: FinalRow) => {
   group.rows = group.rows.filter(r => r !== row)
 }
+
+const flatRows = computed(() => catBlocks.value.flatMap(b => b.items.flatMap(g => g.rows)))
 
 const diffStats = computed(() => {
   let selfOnly = 0
   let leaderOnly = 0
   let both = 0
-  for (const g of rowGroups.value) {
-    for (const r of g.rows) {
-      if (r.mode === 'self') selfOnly++
-      else if (r.mode === 'leader') leaderOnly++
-      else both++
-    }
+  for (const r of flatRows.value) {
+    if (r.mode === 'self') selfOnly++
+    else if (r.mode === 'leader') leaderOnly++
+    else both++
   }
   return { selfOnly, leaderOnly, both }
 })
@@ -255,7 +341,7 @@ const doReject = async () => {
 }
 
 const submitMerge = async () => {
-  const flat = rowGroups.value.flatMap(g => g.rows)
+  const flat = flatRows.value
   if (!flat.length) {
     ElMessage.warning('终稿明细不能为空')
     return
@@ -278,6 +364,10 @@ const submitMerge = async () => {
         measure: r.finalMeasure.trim(),
         dueDate: r.finalDueDate!,
         ownerIds: r.finalOwners.map(o => o.resourceId),
+        barriers: r.finalBarriers || undefined,
+        supportNeeded: r.finalSupportNeeded || undefined,
+        achieveWay: r.finalAchieveWay || undefined,
+        reviewNode: r.finalReviewNode || undefined,
       })),
     })
     ElMessage.success('合并完成，计划已生效')
@@ -292,7 +382,10 @@ const fmt = (s?: string) => (s ? s.replace('T', ' ').slice(0, 16) : '—')
 
 <style scoped>
 .idp-merge {
-  max-width: 1200px;
+  max-width: 1280px;
+  margin: 0 auto;
+  padding: 20px 24px 40px;
+  box-sizing: border-box;
 }
 .idp-merge-head {
   margin-bottom: 12px;
@@ -307,21 +400,38 @@ const fmt = (s?: string) => (s ? s.replace('T', ' ').slice(0, 16) : '—')
   color: var(--color-text-secondary, #4e5969);
   margin: 0;
 }
-.idp-merge-group {
+.idp-merge-summary {
   margin-bottom: 16px;
+  padding: 10px 14px;
+  background: var(--color-bg, #f5f7fa);
+  border-radius: 8px;
+  font-size: 13px;
+  color: var(--color-text-secondary, #4e5969);
 }
-.idp-merge-group-title {
-  font-size: 15px;
-  font-weight: 500;
-  margin: 0 0 8px;
+.idp-merge-promise {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--color-text-muted, #86909c);
+}
+.idp-merge-cat-block {
+  margin-bottom: 18px;
+}
+.idp-merge-cat-title {
+  font-size: 16px;
+  font-weight: 600;
+  margin: 0 0 10px;
+  padding-left: 8px;
+  border-left: 3px solid var(--color-primary, #2563eb);
 }
 .idp-merge-table {
   width: 100%;
+  table-layout: fixed;
   border-collapse: collapse;
   background: var(--color-card, #fff);
   border: 1px solid var(--color-border, #e5e6eb);
   border-radius: 8px;
   overflow: hidden;
+  margin-bottom: 14px;
 }
 .idp-merge-table th,
 .idp-merge-table td {
@@ -335,15 +445,19 @@ const fmt = (s?: string) => (s ? s.replace('T', ' ').slice(0, 16) : '—')
   background: var(--color-bg, #f5f7fa);
   font-weight: 500;
   color: var(--color-text-secondary, #4e5969);
+  text-align: center;
 }
-.col-src {
-  width: 110px;
+/* 列宽全站统一：能力项窄列，本人/上级等宽弹性，终稿加宽（唯一可编辑区） */
+.col-item {
+  width: 150px;
 }
-.col-cell.is-final {
-  width: 320px;
-  background: var(--color-primary-light, #eff4ff);
+.col-final {
+  width: 40%;
 }
-.idp-merge-cat {
+.col-item {
+  vertical-align: top;
+}
+.idp-merge-item-name {
   display: block;
   font-weight: 500;
   color: var(--color-text, #1d2129);
@@ -361,45 +475,90 @@ const fmt = (s?: string) => (s ? s.replace('T', ' ').slice(0, 16) : '—')
   color: #d25f00;
   background: #fff7e8;
 }
-.idp-merge-snippet {
+/* 只读稿与终稿同格式：内容/衡量为带边框盒子，责任人+时间一行 */
+.idp-merge-view-content {
+  min-height: 76px;
+  padding: 8px 10px;
+  border: 1px solid var(--color-border, #e5e6eb);
+  border-radius: 6px;
+  background: #fff;
   white-space: pre-wrap;
   word-break: break-word;
   color: var(--color-text, #1d2129);
+  box-sizing: border-box;
 }
-.idp-merge-meta {
-  margin-top: 4px;
-  color: var(--color-text-muted, #86909c);
+.idp-merge-view-measure {
+  margin-top: 6px;
+  min-height: 34px;
+  padding: 6px 10px;
+  border: 1px solid var(--color-border, #e5e6eb);
+  border-radius: 6px;
+  background: #fff;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--color-text, #1d2129);
+  box-sizing: border-box;
+}
+.idp-merge-view-foot {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 6px;
+}
+.idp-merge-view-owners {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.idp-merge-view-date {
   font-size: 12px;
+  color: var(--color-text-muted, #86909c);
+  white-space: nowrap;
 }
 .idp-merge-none {
+  border: 1px dashed var(--color-border, #e5e6eb);
+  border-radius: 6px;
+  padding: 24px 10px;
+  text-align: center;
   color: var(--color-text-muted, #86909c);
+  background: var(--color-bg, #fafbfc);
+}
+.idp-merge-cell-foot {
+  text-align: right;
+  margin-top: 6px;
+}
+.col-cell.is-final {
+  background: var(--color-primary-light, #eff4ff);
 }
 .idp-merge-final-input {
   margin-top: 6px;
 }
-.idp-merge-final-grid {
-  display: flex;
-  gap: 8px;
-  align-items: flex-start;
+.idp-merge-final-owners {
   margin-top: 6px;
 }
-.idp-merge-final-grid :deep(.idp-owner-select) {
-  flex: 1;
+/* 责任人独占一行：搜索框占满整行，已选 tag 顺势落到下一行，不再互挤 */
+.idp-merge-final-owners :deep(.idp-owner-search) {
+  flex-wrap: wrap;
 }
-.is-missing {
-  border-color: var(--color-danger, #f53f3f) !important;
+.idp-merge-final-owners :deep(.idp-owner-search-input) {
+  width: 100%;
 }
-.idp-merge-summary {
-  padding: 10px 14px;
-  background: var(--color-bg, #f5f7fa);
-  border-radius: 8px;
-  font-size: 13px;
-  color: var(--color-text-secondary, #4e5969);
+/* 缺格高亮与填写页同款：内描边红框，填上即灭 */
+.idp-merge :deep(.el-textarea.is-missing .el-textarea__inner),
+.idp-merge :deep(.el-input.is-missing .el-input__wrapper),
+.idp-merge :deep(.el-date-editor.is-missing),
+.idp-merge :deep(.idp-owner-search.is-missing .el-input__wrapper) {
+  box-shadow: 0 0 0 1px #f56c6c inset;
 }
-.idp-merge-promise {
-  margin: 4px 0 0;
-  font-size: 12px;
+.idp-merge-empty {
+  padding: 24px;
+  text-align: center;
   color: var(--color-text-muted, #86909c);
+  background: var(--color-card, #fff);
+  border: 1px solid var(--color-border, #e5e6eb);
+  border-radius: 8px;
 }
 .idp-merge-actions {
   display: flex;

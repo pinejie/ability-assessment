@@ -473,11 +473,13 @@ public class AssessPushService {
      *
      * <p>用 {@code &} 还是 {@code ?}：fillPath 目前都不带查询串，直接用 {@code ?} 最简单。
      * 将来若有路径自带参数，这里要改成按是否已含 {@code ?} 决定分隔符。</p>
+     *
+     * <p><b>token 为 null 也照常拼链接（2026-12-11）</b>：IDP 的各条通知（发起/催办/作废/
+     * 复盘提醒）传的 paths 是完整路由路径、token 传 null，原来这里直接返回 null，
+     * 结果 IDP 消息在泛微里没有可点的链接（库中 pc_url/mobile_url 全空）。
+     * IDP 落地页走登录态鉴权，不依赖 token；测评邀请 token 仍非空，行为不变。</p>
      */
     private String link(String token, String fillPath, Long dimensionId) {
-        if (token == null) {
-            return null;
-        }
         String base = fillBaseUrl == null ? "" : fillBaseUrl.trim();
         if (base.isEmpty()) {
             // 未配置时不编造域名：留空由泛微侧兜底，避免生成一个打不开的链接
@@ -489,7 +491,8 @@ public class AssessPushService {
         }
         // 算不出维度时不带号：宁可按后端默认维度走（现状），也不编一个数字出来
         String dimensionParam = dimensionId == null ? "" : "?p=" + dimensionId;
-        return base + fillPath + token + dimensionParam;
+        // token 为 null 时不能直接拼进字符串（会变成 "null"），置空串
+        return base + fillPath + (token == null ? "" : token) + dimensionParam;
     }
 
     private static String truncate(String s) {

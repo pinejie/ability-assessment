@@ -142,6 +142,20 @@ class IdpFillFlowTest {
     }
 
     @Test
+    @DisplayName("第一部分：选定项缺目标等级→400（2026-12-16 必填；DB 列 NOT NULL 空值会 500）")
+    void part1RejectsMissingTargetLevel() {
+        PaTestData.loginAs(LEADER, "u" + LEADER);
+        IdpFillDTO.Part1Request req = part1Req();
+        req.getItems().get(0).setTargetLevelName(null);
+        BusinessException e = assertThrows(BusinessException.class,
+                () -> fillService.submitPart1(planId, req));
+        assertEquals(400, e.getCode());
+        assertTrue(e.getMessage().contains("目标等级"));
+        assertEquals(0, statusOf(planId));
+        assertEquals(0, count("SELECT COUNT(*) FROM uf_idp_plan_item WHERE plan_id = " + planId));
+    }
+
+    @Test
     @DisplayName("第一部分：同一能力项选两次→400 查重拦截（不落 DB 唯一索引 500）")
     void part1RejectsDuplicateItem() {
         PaTestData.loginAs(LEADER, "u" + LEADER);

@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>IDP 个人工作台 · 原型索引</title>
+<style>
+  :root {
+    --color-primary: #2563EB;
+    --color-text: #1D2129;
+    --color-text-secondary: #4E5969;
+    --color-text-muted: #86909C;
+    --color-bg: #F5F7FA;
+    --color-card: #FFFFFF;
+    --color-border: #E5E6EB;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: "PingFang SC", "Microsoft YaHei", -apple-system, sans-serif;
+    background: var(--color-bg);
+    color: var(--color-text);
+    min-height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 32px 20px;
+  }
+  .wrap { max-width: 640px; width: 100%; }
+  h1 { font-size: 22px; margin-bottom: 6px; }
+  .sub { font-size: 13px; color: var(--color-text-secondary); margin-bottom: 24px; line-height: 1.7; }
+  .card {
+    background: var(--color-card);
+    border-radius: 10px;
+    box-shadow: 0 1px 3px rgba(29,33,41,.05);
+    padding: 20px;
+    margin-bottom: 14px;
+  }
+  .card h2 { font-size: 15px; margin-bottom: 4px; }
+  .card p { font-size: 13px; color: var(--color-text-secondary); line-height: 1.7; margin-bottom: 14px; }
+  a.btn {
+    display: inline-flex; align-items: center; gap: 8px;
+    padding: 9px 18px; border-radius: 6px; font-size: 14px;
+    text-decoration: none; font-weight: 500;
+  }
+  a.btn-pc { background: var(--color-primary); color: #fff; }
+  a.btn-m { background: var(--color-card); color: var(--color-primary); border: 1px solid var(--color-primary); }
+  .states { font-size: 12px; color: var(--color-text-muted); margin-top: 12px; }
+  .note { font-size: 12px; color: var(--color-text-muted); line-height: 1.8; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>IDP 个人工作台「我的发展」— 页面原型</h1>
+  <p class="sub">
+    所有人可见的个人工作台：自己的培养计划 + 与我有关的消息入口 + 下属的计划（有下属才显示）。
+    不挂菜单，地址固定，后续消息提醒可指向这里。中保真，假数据。
+  </p>
+
+  <div class="card">
+    <h2>PC 端</h2>
+    <p>布局内（左侧导航 + 顶栏，页面本身不进菜单）。三个标签页：我的计划 / 下属的计划 / 待我评价，顶部一排待办计数直达。</p>
+    <a class="btn btn-pc" href="pc-my-development.html">打开 PC 原型 →</a>
+  </div>
+
+  <div class="card">
+    <h2>移动端（H5）</h2>
+    <p>整页自绘，与现有 H5 计划页同款风格。标签页切换 + 计划卡片 + 待办入口。</p>
+    <a class="btn btn-m" href="m-my-development.html">打开移动原型 →</a>
+  </div>
+
+  <div class="card note">
+    每页右上角有状态切换器：正常 / 加载 / 空 / 错误 四态可切。
+    「下属的计划」标签仅在登录人有直接下属时出现——原型里两态都做出来了（正常态带下属，可对比）。
+  </div>
+</div>
+</body>
+</html>

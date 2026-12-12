@@ -117,6 +117,9 @@ const doSubmit = async () => {
 <style scoped>
 .idp-resp {
   max-width: 1100px;
+  margin: 0 auto;
+  padding: 20px 24px 40px;
+  box-sizing: border-box;
 }
 .idp-resp-head {
   margin-bottom: 14px;

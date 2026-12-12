@@ -31,13 +31,17 @@
         </template>
       </el-result>
 
-      <!-- 编辑态：按能力项 × A/B/C 三线组织 -->
+      <!-- 编辑态：A/B/C 大类 → 能力项 → 学习内容 三层组织 -->
       <template v-else>
-        <div v-for="pi in draft.planItems" :key="pi.id" class="idp-fill-group">
-          <h3 class="idp-fill-group-title">{{ pi.itemName }}</h3>
-          <div v-for="cat in ([1, 2, 3] as const)" :key="cat" class="idp-fill-cat">
+        <div v-for="cat in ([1, 2, 3] as const)" :key="cat" class="idp-fill-cat-block">
+          <h2 class="idp-fill-cat-title">{{ CAT_NAMES[cat] }}</h2>
+          <div v-for="pi in draft.planItems" :key="pi.id" class="idp-fill-group">
+            <h3 class="idp-fill-group-title">
+              {{ pi.itemName }}
+              <span v-if="pi.categoryName" class="idp-fill-group-cat">{{ pi.categoryName }}</span>
+            </h3>
             <div class="idp-fill-cat-head">
-              <b>{{ CAT_NAMES[cat] }}</b>
+              <b class="idp-fill-cat-subtitle">学习内容</b>
               <el-button link type="primary" size="small" @click="addRow(pi, cat)">
                 + 添加明细
               </el-button>
@@ -48,28 +52,19 @@
               class="idp-fill-row"
             >
               <el-input v-model="row.content" type="textarea" :rows="2" maxlength="500"
-                        placeholder="具体行动/学习内容（多行，①②③写法原样保留）" />
+                        :class="{ 'is-missing': isMissing(row, 'content') }"
+                        placeholder="该能力项要做的学习任务，一条填一件事" />
+              <el-input v-model="row.measure" type="textarea" :rows="2" maxlength="200"
+                        :class="{ 'is-missing': isMissing(row, 'measure') }"
+                        placeholder="衡量标准（必填）" />
               <div class="idp-fill-row-grid">
-                <el-input v-model="row.measure" maxlength="200" placeholder="衡量标准（必填）" />
+                <IdpOwnerSearch v-model="row.owners" placeholder="责任人（必填，姓名/拼音搜索）"
+                                :class="{ 'is-missing': isMissing(row, 'owners') }" />
                 <el-date-picker v-model="row.dueDate" type="date" value-format="YYYY-MM-DD"
+                                :class="{ 'is-missing': isMissing(row, 'dueDate') }"
                                 placeholder="完成时间" style="width: 150px" />
-                <el-select v-model="row.barriers" placeholder="障碍/挑战（选填）" clearable
-                           filterable allow-create style="width: 200px">
-                  <el-option label="时间不足" value="时间不足" />
-                  <el-option label="缺乏经验" value="缺乏经验" />
-                  <el-option label="资源受限" value="资源受限" />
-                  <el-option label="跨部门协调" value="跨部门协调" />
-                </el-select>
               </div>
-              <div class="idp-fill-row-owner">
-                <span class="idp-fill-owner-label">责任人：</span>
-                <IdpOwnerSelect v-model="row.owners" />
-              </div>
-              <div class="idp-fill-row-ext">
-                <el-input v-model="row.supportNeeded" maxlength="200" placeholder="需要的支持/资源（选填）" />
-                <el-input v-model="row.achieveWay" maxlength="200" placeholder="衡量达成方式（选填）" />
-                <el-input v-model="row.reviewNode" maxlength="100" placeholder="回顾节点（选填）" />
-              </div>
+              <!-- 推行注释：grid 内搜索框固定宽靠左，tag 自然排在中间，完成时间靠最右 -->
               <div class="idp-fill-row-foot">
                 <el-button link type="danger" @click="removeRow(row)">删除本条</el-button>
               </div>
@@ -97,7 +92,7 @@ import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import PaBackLink from '@/components/PaBackLink.vue'
-import IdpOwnerSelect, { type IdpOwnerPicked } from '@/components/idp/IdpOwnerSelect.vue'
+import IdpOwnerSearch, { type IdpOwnerPicked } from '@/components/idp/IdpOwnerSearch.vue'
 import { getIdpMyDraft, submitIdpDraft, withdrawIdpDraft } from '@/api/idp'
 import type { IdpMyDraft } from '@/types/idp'
 
@@ -129,6 +124,8 @@ const rows = ref<EditRow[]>([])
 const editing = ref(false)
 const submitting = ref(false)
 const acting = ref(false)
+/** 校验未过的明细行（key 集合）：行内缺格输入框标红 */
+const missingFields = ref<Set<number>>(new Set())
 let keySeq = 1
 
 const roleLabel = computed(() => (draft.value?.authorRole === 1 ? '本人视角' : '上级视角'))
@@ -136,6 +133,16 @@ const planName = computed(() => `计划 #${planId.value}`)
 
 const rowsFor = (itemId: number, cat: number) =>
   rows.value.filter(r => r.itemId === itemId && r.category === cat)
+
+/** 校验高亮：该行在缺格名单里且对应字段当前仍为空（填上即灭） */
+const isMissing = (row: EditRow, field: 'content' | 'measure' | 'dueDate' | 'owners') => {
+  if (!missingFields.value.has(row.key)) return false
+  return field === 'owners'
+    ? row.owners.length === 0
+    : field === 'dueDate'
+      ? !row.dueDate
+      : !row[field].trim()
+}
 
 const addRow = (pi: IdpMyDraft['planItems'][number], cat: 1 | 2 | 3) => {
   rows.value.push({
@@ -152,10 +159,12 @@ const addRow = (pi: IdpMyDraft['planItems'][number], cat: 1 | 2 | 3) => {
 
 const removeRow = (row: EditRow) => {
   rows.value = rows.value.filter(r => r !== row)
+  missingFields.value.delete(row.key)
 }
 
 /** 已有草稿（首次提交/撤回后）回填编辑态 */
 const hydrate = (d: IdpMyDraft) => {
+  missingFields.value.clear()
   rows.value = d.items.map(it => ({
     key: keySeq++,
     itemId: it.itemId,
@@ -166,10 +175,6 @@ const hydrate = (d: IdpMyDraft) => {
     measure: it.measure,
     dueDate: it.dueDate,
     owners: (it.owners ?? []).map(o => ({ resourceId: o.resourceId, name: o.name })),
-    barriers: it.barriers,
-    supportNeeded: it.supportNeeded,
-    achieveWay: it.achieveWay,
-    reviewNode: it.reviewNode,
   }))
 }
 
@@ -207,13 +212,40 @@ const submit = async () => {
     ElMessage.warning('请至少添加一条明细')
     return
   }
-  // 校验：内容/衡量/完成时间/责任人必填；覆盖 A/B/C 三类至少各 1 条
-  for (const [i, r] of rows.value.entries()) {
-    if (!r.content.trim() || !r.measure.trim() || !r.dueDate || !r.owners.length) {
-      ElMessage.warning(`第 ${i + 1} 条明细请填全：内容、衡量标准、完成时间、责任人`)
+  // 校验 1：每个能力项在每个大类下都必须有明细（2026-12-11 业务方要求）——
+  // 页面给每个能力项 × A/B/C 都开了「添加明细」入口，哪个组合空着就点名拦下
+  for (const c of [1, 2, 3]) {
+    const emptyItems = draft.value!.planItems
+      .filter(pi => !rows.value.some(r => r.itemId === pi.itemId && r.category === c))
+      .map(pi => pi.itemName)
+    if (emptyItems.length) {
+      ElMessage.warning(`${CAT_NAMES[c]} 还有 ${emptyItems.length} 个能力项未添加学习内容：${emptyItems.join('、')}`)
       return
     }
   }
+  // 校验 2：内容/衡量/完成时间/责任人四项全必填；缺格字段逐个点名，行内标红
+  const missingLabels = { content: '学习内容', measure: '衡量标准', dueDate: '完成时间', owners: '责任人' }
+  const missing: string[] = []
+  for (const r of rows.value) {
+    const lacks: string[] = []
+    if (!r.content.trim()) lacks.push(missingLabels.content)
+    if (!r.measure.trim()) lacks.push(missingLabels.measure)
+    if (!r.dueDate) lacks.push(missingLabels.dueDate)
+    if (!r.owners.length) lacks.push(missingLabels.owners)
+    if (lacks.length) {
+      missingFields.value.add(r.key)
+      // 多条缺格时不刷屏，只提示总数；第一条带上字段明细
+      missing.push(r.itemName
+        ? `${r.itemName}（${CAT_NAMES[r.category]}）缺：${lacks.join('、')}`
+        : `有明细缺：${lacks.join('、')}`)
+    }
+  }
+  if (missing.length) {
+    ElMessage.warning(`还有 ${missing.length} 条明细未填全：${missing[0]}`)
+    return
+  }
+  missingFields.value.clear()
+  // 校验 3（兜底，能力项全覆盖时自然满足）：A/B/C 三类各至少 1 条
   const cats = new Set(rows.value.map(r => r.category))
   for (const c of [1, 2, 3]) {
     if (!cats.has(c as 1 | 2 | 3)) {
@@ -233,10 +265,6 @@ const submit = async () => {
         measure: r.measure.trim(),
         dueDate: r.dueDate!,
         ownerIds: r.owners.map(o => o.resourceId),
-        barriers: r.barriers || undefined,
-        supportNeeded: r.supportNeeded || undefined,
-        achieveWay: r.achieveWay || undefined,
-        reviewNode: r.reviewNode || undefined,
       })),
     })
     ElMessage.success('发展计划已提交')
@@ -252,6 +280,9 @@ const fmt = (s?: string) => (s ? s.replace('T', ' ').slice(0, 16) : '')
 <style scoped>
 .idp-fill {
   max-width: 960px;
+  margin: 0 auto;
+  padding: 20px 24px 40px;
+  box-sizing: border-box;
 }
 .idp-fill-head {
   margin-bottom: 14px;
@@ -286,6 +317,25 @@ const fmt = (s?: string) => (s ? s.replace('T', ' ').slice(0, 16) : '')
   font-weight: 500;
   margin: 0 0 10px;
 }
+.idp-fill-cat-block {
+  margin-bottom: 14px;
+}
+.idp-fill-cat-title {
+  font-size: 16px;
+  font-weight: 600;
+  margin: 0 0 10px;
+  padding-left: 8px;
+  border-left: 3px solid var(--color-primary, #2563eb);
+}
+.idp-fill-group-cat {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--color-text-muted, #86909c);
+  margin-left: 8px;
+}
+.idp-fill-cat-subtitle {
+  font-weight: 400;
+}
 .idp-fill-cat {
   margin-bottom: 12px;
 }
@@ -298,7 +348,8 @@ const fmt = (s?: string) => (s ? s.replace('T', ' ').slice(0, 16) : '')
   margin-bottom: 6px;
 }
 .idp-fill-row {
-  border: 1px dashed var(--color-border, #e5e6eb);
+  border: 1px dashed #e5888c;
+  background: #fdf7f7;
   border-radius: 6px;
   padding: 10px;
   margin-bottom: 8px;
@@ -310,27 +361,20 @@ const fmt = (s?: string) => (s ? s.replace('T', ' ').slice(0, 16) : '')
 .idp-fill-row-grid {
   display: flex;
   gap: 10px;
-  flex-wrap: wrap;
+  align-items: center;
 }
-.idp-fill-row-grid :deep(.el-input) {
+/* 搜索框固定宽靠左；中间 tag 区吃掉剩余空间；完成时间靠最右 */
+.idp-fill-row-grid :deep(.idp-owner-search) {
   flex: 1;
-  min-width: 180px;
+  min-width: 0;
 }
-.idp-fill-row-owner {
-  margin-bottom: 8px;
+/* 提交校验缺格高亮：缺的框红框，填上即灭 */
+.idp-fill-row :deep(.el-textarea.is-missing .el-textarea__inner),
+.idp-fill-row :deep(.el-date-editor.is-missing) {
+  box-shadow: 0 0 0 1px #f56c6c inset;
 }
-.idp-fill-owner-label {
-  font-size: 13px;
-  color: var(--color-text-secondary, #4e5969);
-}
-.idp-fill-row-ext {
-  display: flex;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-.idp-fill-row-ext :deep(.el-input) {
-  flex: 1;
-  min-width: 160px;
+.idp-fill-row :deep(.idp-owner-search.is-missing .el-input__wrapper) {
+  box-shadow: 0 0 0 1px #f56c6c inset;
 }
 .idp-fill-row-foot {
   text-align: right;

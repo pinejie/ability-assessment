@@ -69,7 +69,8 @@ const rest = computed(() => plans.value.filter(p => p.status !== 0 && p.status !
 const todoLabel = (p: IdpPlanRow) => (p.status === 0 ? '待填写第一部分' : '待合并')
 
 const goPlan = (p: IdpPlanRow) => {
-  if (p.status === 0) router.push(`/idp/plans/${p.id}/part1`)
+  // 2026-12-11 移动版填写页已补：待填写跳 H5 填写页（原来跳 PC 版，手机上没法操作）
+  if (p.status === 0) router.push(`/m/idp/plan/${p.id}/part1`)
   else if (p.status === 2) router.push(`/idp/plans/${p.id}/merge`)
   else router.push(`/m/idp/plan/${p.id}`)
 }

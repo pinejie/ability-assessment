@@ -39,4 +39,16 @@ public class IdpPlanItem {
 
     /** 目标等级（名称快照） */
     private String targetLevelName;
+
+    /** 障碍/挑战（能力项级，2026-12-11 从第二部分明细上移） */
+    private String barriers;
+
+    /** 需要的支持/资源（能力项级） */
+    private String supportNeeded;
+
+    /** 衡量达成方式（能力项级） */
+    private String achieveWay;
+
+    /** 回顾节点（能力项级） */
+    private String reviewNode;
 }

@@ -119,6 +119,9 @@ const submit = async () => {
 <style scoped>
 .idp-review {
   max-width: 760px;
+  margin: 0 auto;
+  padding: 20px 24px 40px;
+  box-sizing: border-box;
 }
 .idp-review-head {
   margin-bottom: 12px;

@@ -21,7 +21,7 @@
         </div>
       </div>
 
-      <!-- Tab：发展目标 / 发展计划 / 复盘记录 / 时间线 -->
+      <!-- Tab：发展目标 / 发展计划 / 复盘记录 / 进度监控 -->
       <el-tabs v-model="tab" class="idp-detail-tabs">
         <el-tab-pane label="发展目标" name="goals">
           <div class="idp-section">
@@ -42,27 +42,25 @@
 
         <el-tab-pane label="发展计划" name="plan">
           <template v-if="detail.details?.length">
-            <div v-for="(group, itemName) in groupedDetails" :key="itemName" class="idp-plan-group">
-              <h3 class="idp-section-title">{{ itemName }}</h3>
-              <div v-for="cat in ['A', 'B', 'C']" :key="cat">
-                <template v-if="group[cat]?.length">
-                  <div class="idp-plan-cat">{{ CAT_NAMES[cat] }}</div>
-                  <el-table :data="group[cat]" size="small">
-                    <el-table-column prop="content" label="具体内容" min-width="240" show-overflow-tooltip />
-                    <el-table-column prop="measure" label="衡量标准" min-width="180" show-overflow-tooltip />
-                    <el-table-column prop="dueDate" label="完成时间" width="110" />
-                    <el-table-column label="责任人" min-width="140">
-                      <template #default="{ row }">
-                        {{ row.owners?.map((o: IdpOwnerRef) => o.name).join('、') || '—' }}
-                      </template>
-                    </el-table-column>
-                    <el-table-column label="状态" width="90">
-                      <template #default="{ row }">
-                        <span :class="detailStatusCls(row.status)">{{ detailStatusName(row.status) }}</span>
-                      </template>
-                    </el-table-column>
-                  </el-table>
-                </template>
+            <div v-for="block in catBlocks" :key="block.cat" class="idp-plan-cat-block">
+              <h3 class="idp-plan-cat-title">{{ CAT_NAMES[block.cat] }} ({{ block.cat }})</h3>
+              <div v-for="item in block.items" :key="item.itemName" class="idp-plan-group">
+                <h4 class="idp-plan-item-title">{{ item.itemName }}</h4>
+                <el-table :data="item.rows" size="small">
+                  <el-table-column prop="content" label="具体内容" min-width="240" show-overflow-tooltip />
+                  <el-table-column prop="measure" label="衡量标准" min-width="180" show-overflow-tooltip />
+                  <el-table-column prop="dueDate" label="完成时间" width="110" />
+                  <el-table-column label="责任人" min-width="140">
+                    <template #default="{ row }">
+                      {{ row.owners?.map((o: IdpOwnerRef) => o.name).join('、') || '—' }}
+                    </template>
+                  </el-table-column>
+                  <el-table-column label="状态" width="90">
+                    <template #default="{ row }">
+                      <span :class="detailStatusCls(row.status)">{{ detailStatusName(row.status) }}</span>
+                    </template>
+                  </el-table-column>
+                </el-table>
               </div>
             </div>
           </template>
@@ -108,20 +106,17 @@
           <p v-else class="idp-empty">暂无复盘记录（执行中开始出现）</p>
         </el-tab-pane>
 
-        <el-tab-pane label="时间线" name="logs">
-          <IdpTimeline :logs="detail.logs" />
+        <el-tab-pane label="进度监控" name="logs">
+          <IdpProgressMonitor :logs="detail.logs" :status="detail.status" />
         </el-tab-pane>
       </el-tabs>
 
-      <!-- HR 操作条（已结束/作废后只读）。撤回只从列表页走（2026-12-10），详情页不重复给入口 -->
-      <div v-if="isHr" class="idp-detail-actions">
-        <el-button v-if="detail.status === 3" type="warning" plain @click="finishVisible = true">
-          手动提前结束
-        </el-button>
-        <el-button v-if="detail.status === 5" type="primary" plain @click="goRelaunch">
+      <!-- HR 操作条（已结束/作废后只读）。撤回/手动提前结束只从列表页走（2026-12-10/16），详情页不重复给入口 -->
+      <div v-if="isHr && detail.status === 5" class="idp-detail-actions">
+        <el-button type="primary" plain @click="goRelaunch">
           重新发起
         </el-button>
-        <el-button v-if="detail.status === 5" type="danger" plain @click="confirmDelete">
+        <el-button type="danger" plain @click="confirmDelete">
           删除
         </el-button>
       </div>
@@ -141,7 +136,7 @@
 
 <script setup lang="ts">
 /**
- * P2 计划详情（F7）：头部（灯带+基本信息）+ 四 Tab（目标/计划/复盘/时间线）+ HR 操作。
+ * P2 计划详情（F7）：头部（灯带+基本信息）+ 四 Tab（目标/计划/复盘/进度监控）+ HR 操作。
  */
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -149,7 +144,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import PaBackLink from '@/components/PaBackLink.vue'
 import IdpLampBand from '@/components/idp/IdpLampBand.vue'
 import IdpStatusTag from '@/components/idp/IdpStatusTag.vue'
-import IdpTimeline from '@/components/idp/IdpTimeline.vue'
+import IdpProgressMonitor from '@/components/idp/IdpProgressMonitor.vue'
 import { deleteIdpPlan, finishIdpPlan, getIdpPlan, getIdpReviews } from '@/api/idp'
 import type { IdpDetailRow, IdpOwnerRef, IdpPlanDetail, IdpReviewsView } from '@/types/idp'
 import { useUserStore } from '@/stores/user'
@@ -203,15 +198,25 @@ watch(planId, () => {
 })
 load()
 
-/** 明细按能力项 × A/B/C 分组 */
-const groupedDetails = computed(() => {
-  const out: Record<string, Record<string, IdpDetailRow[]>> = {}
+/** 明细分三层：大类（A/B/C）→ 能力项 → 内容行（与填写页/合并页同构） */
+const catBlocks = computed(() => {
+  const CAT_OF: Record<number, string> = { 1: 'A', 2: 'B', 3: 'C' }
+  const blocks: { cat: string; items: { itemName: string; rows: IdpDetailRow[] }[] }[] = (
+    ['A', 'B', 'C'] as const
+  ).map((cat) => ({ cat, items: [] }))
+  const indexOf = new Map(blocks.map((b) => [b.cat, blocks.indexOf(b)]))
   for (const d of detail.value?.details ?? []) {
+    const cat = CAT_OF[Number(d.category)] ?? 'A'
+    const block = blocks[indexOf.get(cat)!]
     const key = d.itemName || '未命名'
-    const cat = String(d.category)
-    ;(out[key] ??= { A: [], B: [], C: [] })[cat].push(d)
+    let item = block.items.find((i) => i.itemName === key)
+    if (!item) {
+      item = { itemName: key, rows: [] }
+      block.items.push(item)
+    }
+    item.rows.push(d)
   }
-  return out
+  return blocks.filter((b) => b.items.length > 0)
 })
 
 const detailStatusName = (s?: number) => TASK_STATUS[s ?? 0]?.name ?? '—'
@@ -300,14 +305,24 @@ const confirmDelete = () => {
   font-size: 14px;
   line-height: 1.9;
 }
+.idp-plan-cat-block {
+  margin-bottom: 14px;
+}
+.idp-plan-cat-title {
+  font-size: 16px;
+  font-weight: 600;
+  margin: 0 0 10px;
+  padding-left: 8px;
+  border-left: 3px solid var(--color-primary, #2563eb);
+}
 .idp-plan-group {
   margin-bottom: 12px;
 }
-.idp-plan-cat {
-  font-size: 13px;
+.idp-plan-item-title {
+  font-size: 14px;
   font-weight: 500;
-  color: var(--color-text-secondary, #4e5969);
-  margin: 10px 0 6px;
+  margin: 8px 0 6px;
+  color: var(--color-text, #1d2129);
 }
 .idp-review-block {
   border: 1px solid var(--color-border, #e5e6eb);

@@ -174,6 +174,7 @@
                     -->
                     <el-select
                       v-model="row.resourceIds"
+                      :ref="(el: any) => setRaterRef(row, el)"
                       multiple
                       filterable
                       remote
@@ -186,6 +187,7 @@
                       :disabled="!form.year"
                       :placeholder="`为「${row.itemName}」选择测评人`"
                       :no-data-text="raterEmptyText"
+                      @change="onRaterChange(row)"
                       style="width: 100%"
                     >
                       <el-option
@@ -803,6 +805,22 @@ const optionsForRow = (row: Rater360Row): ResourceOption[] =>
 const personLabel = (id: number, fallback?: string) => {
   const person = knownPeople.value.get(id)
   return person ? formatPerson(person) : fallback || String(id)
+}
+
+/**
+ * 选中一人后立刻把下拉收起（2026-12-11 业务方要求，对齐 IDP 责任人框的手感）：
+ * 多选模式下选完人搜索词被自动清空，空面板会挂着「输入姓名或拼音搜索」提示不消失，
+ * 看着像没选上。收起后要再加人就重新点输入框搜 —— select 实例按行记在 Map 里。
+ */
+const raterSelectRefs = new Map<number, { blur: () => void; focus: () => void }>()
+const setRaterRef = (row: Rater360Row, el: unknown) => {
+  if (el) raterSelectRefs.set(row.itemId, el as { blur: () => void; focus: () => void })
+  else raterSelectRefs.delete(row.itemId)
+}
+const onRaterChange = (row: Rater360Row) => {
+  raterSelectRefs.get(row.itemId)?.blur()
+  raterKeyword.value = ''
+  raterOptions.value = []
 }
 
 /**

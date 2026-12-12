@@ -103,6 +103,13 @@ public final class IdpPlanVO {
         private String itemName;
         private String currentLevelName;
         private String targetLevelName;
+        /** 能力模型类别名快照（uf_pa_item → uf_pa_category，第二步页面按大类分块用；查不到=null） */
+        private String categoryName;
+        /** 能力项级扩展：障碍/支持/达成方式/回顾节点（2026-12-11 从第二部分明细上移） */
+        private String barriers;
+        private String supportNeeded;
+        private String achieveWay;
+        private String reviewNode;
     }
 
     /** 执行中明细档案行（T5；状态为批次侧汇合的展示标记） */

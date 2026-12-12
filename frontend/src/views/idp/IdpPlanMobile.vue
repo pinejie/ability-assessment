@@ -35,13 +35,19 @@
       <button
         v-if="isLeader && detail.status === 0"
         class="m-idp-action is-primary"
-        @click="router.push(`/m/idp/plan/${planId}?part=1`)"
+        @click="router.push(`/m/idp/plan/${planId}/part1`)"
       >填写第一部分</button>
       <button
         v-if="isLeader && detail.status === 2"
         class="m-idp-action is-primary"
         @click="router.push(`/m/idp/plan/${planId}?merge=1`)"
       >去合并</button>
+      <!-- 双方填写中：上级自己那份也要填（移动填写页后续批次，暂走 PC 版整页） -->
+      <button
+        v-if="isLeader && detail.status === 1"
+        class="m-idp-action is-primary"
+        @click="router.push(`/idp/plans/${planId}/fill`)"
+      >填写发展计划</button>
 
       <!-- 发展计划明细（按能力项分组的明细卡） -->
       <div v-if="detail.details?.length">

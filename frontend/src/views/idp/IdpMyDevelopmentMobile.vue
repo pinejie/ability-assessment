@@ -106,7 +106,7 @@ const goTodo = (t: IdpTodoRow) => {
   switch (t.type) {
     case 1: router.push(`/m/idp/plan/${t.planId}/part1`); break
     case 2: router.push(`/m/idp/plan/${t.planId}/fill`); break
-    case 3: router.push(`/m/idp/plan/${t.planId}`); break
+    case 3: router.push(`/m/idp/plan/${t.planId}/merge`); break
     case 4: router.push(`/m/idp/review/${t.planId}`); break
     case 5: router.push('/m/idp/responsible'); break
   }

@@ -31,7 +31,7 @@
       <button
         v-if="isLeader && detail.status === 2"
         class="m-idp-action is-primary"
-        @click="router.push(`/m/idp/plan/${planId}?merge=1`)"
+        @click="router.push(`/m/idp/plan/${planId}/merge`)"
       >去合并</button>
       <!-- 双方填写中：本人/上级各填各的草稿，直达移动填写页 -->
       <button
@@ -56,6 +56,7 @@
       <!-- 进度监控：复用 PC 的 IdpProgressMonitor，宽栅格在本页降为单列 -->
       <div v-if="tab === 'logs'" class="m-idp-card m-idp-mon">
         <IdpProgressMonitor
+          compact
           :logs="detail.logs"
           :status="detail.status"
           :strategy="detail.reviewStrategy"

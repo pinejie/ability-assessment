@@ -432,6 +432,8 @@ export interface IdpDraftRequest {
 
 export interface IdpMergeRequest {
   items: IdpDraftItemRequest[]
+  /** 未采用的行（留痕，不进正式计划） */
+  droppedItems?: IdpDraftItemRequest[]
 }
 
 export interface IdpSelfReviewRequest {

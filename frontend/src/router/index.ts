@@ -255,6 +255,13 @@ const routes: RouteRecordRaw[] = [
     meta: { title: '填写第一部分', bare: true },
   },
   {
+    // 对比合并（移动版，2026-12-14 补齐）：上级裁决终稿，与 PC 版 IdpMerge 同口径
+    path: '/m/idp/plan/:id/merge',
+    name: 'IdpMergeMobile',
+    component: () => import('@/views/idp/IdpMergeMobile.vue'),
+    meta: { title: '对比合并', bare: true },
+  },
+  {
     // 双方填行动计划（移动版，2026-12-17 补齐）：与 PC 版 IdpFill 同口径
     path: '/m/idp/plan/:id/fill',
     name: 'IdpFillMobile',
@@ -332,8 +339,8 @@ router.beforeEach((to) => {
       return { name: 'IdpPart1FillMobile', params: to.params, query: to.query, replace: true }
     }
     if (to.name === 'IdpMerge') {
-      // 移动版合并流程页为后续批次，先跳 M2 详情页看进度
-      return { name: 'IdpPlanMobile', params: { id: to.params.id }, query: to.query, replace: true }
+      // 2026-12-14 移动版合并流程页已补，直接同名映射
+      return { name: 'IdpMergeMobile', params: to.params, query: to.query, replace: true }
     }
     if (to.name === 'IdpFill') {
       return { name: 'IdpPlanMobile', params: { id: to.params.id }, query: to.query, replace: true }

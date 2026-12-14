@@ -532,8 +532,17 @@ public class IdpFillServiceImpl implements IdpFillService {
         if (updated == 0) {
             throw new BusinessException(IdpPlanServiceImpl.ERR_STATE_ILLEGAL, "计划状态已变化，请刷新后重试");
         }
+        // 未采用的行留痕（2026-12-14：不采用只是不进正式计划，记录要保留）
+        String dropNote = "";
+        if (req.getDroppedItems() != null && !req.getDroppedItems().isEmpty()) {
+            dropNote = req.getDroppedItems().stream()
+                    .map(d -> d.getItemName() + "(类别" + d.getCategory() + ")")
+                    .distinct()
+                    .collect(java.util.stream.Collectors.joining("、"));
+        }
         writeLog(planId, "合并", user.resourceId(),
-                "合并终稿 " + req.getItems().size() + " 行，生成区间①批次任务");
+                "合并终稿 " + req.getItems().size() + " 行，生成区间①批次任务"
+                        + (dropNote.isEmpty() ? "" : "；未采用：" + dropNote));
         notify(plan, plan.getResourceId(), ROLE_SELF,
                 "「" + plan.getPlanName() + "」已合并生效，进入执行。请按区间复盘。",
                 "/idp/plans/" + planId, "/m/idp/plan/" + planId);

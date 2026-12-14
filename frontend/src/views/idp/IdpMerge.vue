@@ -16,6 +16,7 @@
         <span v-if="diffStats.selfOnly"> {{ diffStats.selfOnly }} 行仅本人填写 · </span>
         <span v-if="diffStats.leaderOnly"> {{ diffStats.leaderOnly }} 行仅上级填写 · </span>
         {{ diffStats.both }} 行双方都写了（需裁决）
+        <span v-if="diffStats.dropped"> · {{ diffStats.dropped }} 行不采用（进不了正式计划）</span>
         <p class="idp-merge-promise">两份原始填写将永久留痕，可在详情页回看。</p>
       </div>
 
@@ -94,23 +95,29 @@
                 </template>
                 <div v-else class="idp-merge-none">（未填）</div>
               </td>
-              <td class="col-cell is-final">
-                <el-input v-model="row.finalContent" type="textarea" :rows="3" maxlength="500"
-                          placeholder="终稿内容" :class="{ 'is-missing': !row.finalContent?.trim() }" />
-                <el-input v-model="row.finalMeasure" maxlength="200" placeholder="衡量标准"
-                          class="idp-merge-final-input"
-                          :class="{ 'is-missing': !row.finalMeasure?.trim() }" />
-                <!-- 责任人：输入框整行在上，已选责任人单独一行显示，不再互挤 -->
-                <div class="idp-merge-final-owners">
-                  <IdpOwnerSearch v-model="row.finalOwners" placeholder="责任人（必填，姓名/拼音搜索）"
-                                  :class="{ 'is-missing': !row.finalOwners.length }" />
-                </div>
-                <el-date-picker v-model="row.finalDueDate" type="date" value-format="YYYY-MM-DD"
-                                placeholder="完成时间" style="width: 220px"
-                                :class="{ 'is-missing': !row.finalDueDate }" />
+              <td class="col-cell is-final" :class="{ 'is-dropped': row.dropped }">
+                <template v-if="!row.dropped">
+                  <el-input v-model="row.finalContent" type="textarea" :rows="3" maxlength="500"
+                            placeholder="终稿内容" :class="{ 'is-missing': !row.finalContent?.trim() }" />
+                  <el-input v-model="row.finalMeasure" maxlength="200" placeholder="衡量标准"
+                            class="idp-merge-final-input"
+                            :class="{ 'is-missing': !row.finalMeasure?.trim() }" />
+                  <!-- 责任人：输入框整行在上，已选责任人单独一行显示，不再互挤 -->
+                  <div class="idp-merge-final-owners">
+                    <IdpOwnerSearch v-model="row.finalOwners" placeholder="责任人（必填，姓名/拼音搜索）"
+                                    :class="{ 'is-missing': !row.finalOwners.length }" />
+                  </div>
+                  <el-date-picker v-model="row.finalDueDate" type="date" value-format="YYYY-MM-DD"
+                                  placeholder="完成时间" style="width: 220px"
+                                  :class="{ 'is-missing': !row.finalDueDate }" />
+                </template>
+                <div v-else class="idp-merge-dropped-note">不采用——终稿不含此行，两份稿记录保留</div>
                 <div class="idp-merge-cell-foot">
-                  <el-button link type="danger" size="small" @click="dropRow(group, row)">
-                    不采用（移除）
+                  <el-button v-if="!row.dropped" link type="danger" size="small" @click="toggleDrop(row)">
+                    不采用
+                  </el-button>
+                  <el-button v-else link type="primary" size="small" @click="toggleDrop(row)">
+                    恢复采用
                   </el-button>
                 </div>
               </td>
@@ -146,6 +153,8 @@
  * 本人稿/上级稿只读完整格式（内容/衡量/责任人/完成时间）+ 底部采用按钮；
  * 终稿唯一可编辑，责任人输入框独占一行、已选责任人显示在其下方。
  * 仅一方填的行终稿自动带入该方内容，[合并生效] 前逐项校验终稿无空缺。
+ * 「不采用」只是终稿不含该行（提交时过滤+留痕到合并 log），行本身保留在
+ * 表格里可随时恢复——两份原始稿的对比记录始终可见。
  */
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -169,6 +178,8 @@ interface FinalRow {
   mode: 'self' | 'leader' | 'both'
   self: IdpDraftItemRow | null
   leader: IdpDraftItemRow | null
+  /** 不采用：行保留展示（两份稿留痕），终稿置灰不进正式计划 */
+  dropped: boolean
   finalContent: string
   finalMeasure: string
   finalDueDate?: string
@@ -241,6 +252,7 @@ const build = (v: IdpMergeView) => {
         mode,
         self,
         leader,
+        dropped: false,
         finalContent: base?.content ?? '',
         finalMeasure: base?.measure ?? '',
         finalDueDate: base?.dueDate,
@@ -293,22 +305,27 @@ const adoptLeader = (row: FinalRow) => {
   row.finalOwners = toOwners(row.leader)
 }
 
-const dropRow = (group: ItemGroup, row: FinalRow) => {
-  group.rows = group.rows.filter(r => r !== row)
+/** 不采用：行保留（两份稿留痕可见），终稿置灰；提交时不进正式计划 */
+const toggleDrop = (row: FinalRow) => {
+  row.dropped = !row.dropped
 }
 
 const flatRows = computed(() => catBlocks.value.flatMap(b => b.items.flatMap(g => g.rows)))
+
+const adoptedRows = computed(() => flatRows.value.filter(r => !r.dropped))
 
 const diffStats = computed(() => {
   let selfOnly = 0
   let leaderOnly = 0
   let both = 0
+  let dropped = 0
   for (const r of flatRows.value) {
-    if (r.mode === 'self') selfOnly++
+    if (r.dropped) dropped++
+    else if (r.mode === 'self') selfOnly++
     else if (r.mode === 'leader') leaderOnly++
     else both++
   }
-  return { selfOnly, leaderOnly, both }
+  return { selfOnly, leaderOnly, both, dropped }
 })
 
 const load = async () => {
@@ -341,9 +358,10 @@ const doReject = async () => {
 }
 
 const submitMerge = async () => {
-  const flat = flatRows.value
+  // 不采用的行不进正式计划（行仍保留在页面上作记录）
+  const flat = adoptedRows.value
   if (!flat.length) {
-    ElMessage.warning('终稿明细不能为空')
+    ElMessage.warning('不采用全部行则终稿为空，无法合并生效')
     return
   }
   for (const [i, r] of flat.entries()) {
@@ -355,6 +373,16 @@ const submitMerge = async () => {
   }
   submitting.value = true
   try {
+    // 未采用行的留痕数据：itemName+类别即足够（内容/衡量等不参与正式计划）
+    const dropped = flatRows.value.filter(r => r.dropped).map(r => ({
+      itemId: (r.self ?? r.leader)!.itemId,
+      itemName: r.itemName,
+      category: r.category,
+      content: '',
+      measure: '',
+      dueDate: '1970-01-01',
+      ownerIds: [],
+    }))
     await mergeIdpPlan(planId.value, {
       items: flat.map(r => ({
         itemId: (r.self ?? r.leader)!.itemId,
@@ -369,6 +397,7 @@ const submitMerge = async () => {
         achieveWay: r.finalAchieveWay || undefined,
         reviewNode: r.finalReviewNode || undefined,
       })),
+      droppedItems: dropped.length ? dropped : undefined,
     })
     ElMessage.success('合并完成，计划已生效')
     router.replace(`/idp/plans/${planId.value}`)
@@ -531,6 +560,17 @@ const fmt = (s?: string) => (s ? s.replace('T', ' ').slice(0, 16) : '—')
 }
 .col-cell.is-final {
   background: var(--color-primary-light, #eff4ff);
+}
+.col-cell.is-final.is-dropped {
+  background: var(--color-bg, #fafbfc);
+}
+.idp-merge-dropped-note {
+  padding: 18px 10px;
+  border: 1px dashed var(--color-border, #e5e6eb);
+  border-radius: 6px;
+  text-align: center;
+  color: var(--color-text-muted, #86909c);
+  font-size: 12px;
 }
 .idp-merge-final-input {
   margin-top: 6px;

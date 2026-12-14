@@ -150,5 +150,8 @@ public final class IdpFillDTO {
     public static class MergeRequest {
         @NotEmpty(message = "终稿明细至少 1 行")
         private List<MergeItem> items;
+
+        /** 未采用的行（留痕：itemName+类别），可空 */
+        private List<MergeItem> droppedItems;
     }
 }

@@ -1,0 +1,529 @@
+<template>
+  <div class="m-idp">
+    <header class="m-idp-header">
+      <button class="m-back" aria-label="返回" @click="router.back()">‹</button>
+      <div class="m-idp-head-main">
+        <h1>对比合并</h1>
+        <p class="m-idp-sub">
+          本人提交于 {{ fmt(view?.selfSubmitTime) }} · 上级提交于 {{ fmt(view?.leaderSubmitTime) }}
+        </p>
+      </div>
+    </header>
+
+    <div v-if="loading" class="m-idp-loading">加载中…</div>
+
+    <template v-else-if="view">
+      <p class="m-idp-tip">
+        共 {{ flatRows.length }} 行 · 不采用 {{ droppedCount }} 行。
+        行保留可随时恢复，不采用的不进正式计划。
+      </p>
+
+      <div v-for="group in groups" :key="group.itemName + '|' + group.category" class="m-merge-group">
+        <p class="m-merge-group-title">
+          {{ group.itemName }}
+          <span class="m-merge-cat">{{ catName(group.category) }}</span>
+        </p>
+
+        <div v-for="row in group.rows" :key="row.key" class="m-idp-card" :class="{ 'is-dropped': row.dropped }">
+          <!-- 本人稿 -->
+          <div class="m-merge-side is-self">
+            <p class="m-merge-side-label">本人稿</p>
+            <template v-if="row.self">
+              <p class="m-merge-side-content">{{ row.self.content }}</p>
+              <p class="m-merge-side-meta">衡量：{{ row.self.measure }} · 完成 {{ row.self.dueDate || '—' }}</p>
+              <button v-if="!row.dropped" class="m-merge-adopt" @click="adoptSelf(row)">采用本人</button>
+            </template>
+            <p v-else class="m-merge-none">（未填）</p>
+          </div>
+
+          <!-- 上级稿 -->
+          <div class="m-merge-side is-leader">
+            <p class="m-merge-side-label">上级稿</p>
+            <template v-if="row.leader">
+              <p class="m-merge-side-content">{{ row.leader.content }}</p>
+              <p class="m-merge-side-meta">衡量：{{ row.leader.measure }} · 完成 {{ row.leader.dueDate || '—' }}</p>
+              <button v-if="!row.dropped" class="m-merge-adopt" @click="adoptLeader(row)">采用上级</button>
+            </template>
+            <p v-else class="m-merge-none">（未填）</p>
+          </div>
+
+          <!-- 终稿（唯一可编辑；不采用时置灰只读） -->
+          <template v-if="!row.dropped">
+            <p class="m-merge-final-label">终稿</p>
+            <textarea v-model="row.finalContent" class="m-idp-native-textarea" rows="3" maxlength="500"
+                      placeholder="终稿内容" />
+            <input v-model="row.finalMeasure" class="m-idp-native-input" maxlength="200" placeholder="衡量标准" />
+            <div class="m-merge-owners">
+              <IdpOwnerSearch v-model="row.finalOwners" />
+            </div>
+            <input v-model="row.finalDueDate" class="m-idp-native-input" type="date" placeholder="完成时间" />
+            <button class="m-merge-drop" @click="toggleDrop(row)">不采用</button>
+          </template>
+          <template v-else>
+            <p class="m-merge-dropped-note">不采用——终稿不含此行，两份稿记录保留</p>
+            <button class="m-merge-restore" @click="toggleDrop(row)">恢复采用</button>
+          </template>
+        </div>
+      </div>
+
+      <div v-if="!flatRows.length" class="m-idp-empty">双方均未填写明细。</div>
+
+      <button class="m-idp-action is-secondary" :disabled="acting" @click="rejectVisible = true">退回重填</button>
+      <button class="m-idp-action is-primary" :disabled="submitting" @click="submitMerge">
+        {{ submitting ? '合并中…' : '合并生效' }}
+      </button>
+
+      <!-- 驳回理由（原生弹层，04 §五不用桌面组件弹窗） -->
+      <div v-if="rejectVisible" class="m-merge-sheet" @click.self="rejectVisible = false">
+        <div class="m-merge-sheet-body">
+          <p class="m-merge-sheet-title">驳回重填</p>
+          <p class="m-merge-sheet-note">驳回后计划回「双方填写中」，双方在原草稿基础上重填。</p>
+          <textarea v-model="rejectReason" class="m-idp-native-textarea" rows="3" maxlength="200"
+                    placeholder="驳回理由（必填）" />
+          <button class="m-idp-action is-primary" :disabled="acting" @click="doReject">确认驳回</button>
+          <button class="m-idp-action" @click="rejectVisible = false">取消</button>
+        </div>
+      </div>
+    </template>
+
+    <div v-else class="m-idp-empty">当前没有可合并的计划。</div>
+  </div>
+</template>
+
+<script setup lang="ts">
+/**
+ * M4 对比合并（移动版，上级页面）：能力项×类别一块卡片，本人稿/上级稿纵向堆叠，
+ * 终稿原生输入可编辑；「不采用」只摘出终稿（行保留可恢复，留痕到合并 log），
+ * 与 PC 版 IdpMerge 同口径。原生 input/textarea + 底部弹层（04 §五）。
+ */
+import { computed, onMounted, ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { ElMessage } from 'element-plus'
+import IdpOwnerSearch, { type IdpOwnerPicked } from '@/components/idp/IdpOwnerSearch.vue'
+import { getIdpMergeView, mergeIdpPlan, rejectIdpPlan } from '@/api/idp'
+import type { IdpDraftItemRow, IdpMergeView } from '@/types/idp'
+
+const route = useRoute()
+const router = useRouter()
+const planId = computed(() => Number(route.params.id))
+
+const CAT_NAMES: Record<number, string> = { 1: '在岗历练', 2: '他人辅导', 3: '课堂学习' }
+const catName = (c: number) => CAT_NAMES[c] ?? ''
+
+interface FinalRow {
+  key: number
+  itemName: string
+  category: 1 | 2 | 3
+  itemId: number
+  self: IdpDraftItemRow | null
+  leader: IdpDraftItemRow | null
+  /** 不采用：行保留展示（两份稿留痕），终稿不进正式计划 */
+  dropped: boolean
+  finalContent: string
+  finalMeasure: string
+  finalDueDate?: string
+  finalOwners: IdpOwnerPicked[]
+}
+
+interface RowGroup {
+  itemName: string
+  category: 1 | 2 | 3
+  rows: FinalRow[]
+}
+
+const loading = ref(true)
+const view = ref<IdpMergeView | null>(null)
+const groups = ref<RowGroup[]>([])
+const rejectVisible = ref(false)
+const rejectReason = ref('')
+const submitting = ref(false)
+const acting = ref(false)
+let keySeq = 1
+
+const toOwners = (it?: IdpDraftItemRow): IdpOwnerPicked[] =>
+  (it?.owners ?? []).map(o => ({ resourceId: o.resourceId, name: o.name }))
+
+/** 两份草稿按（能力项, 类别）聚合；同格内多行按序配对（与 PC build 同逻辑） */
+const build = (v: IdpMergeView) => {
+  const byKey = new Map<string, { self: IdpDraftItemRow[]; leader: IdpDraftItemRow[] }>()
+  const push = (side: 'self' | 'leader', it: IdpDraftItemRow) => {
+    const k = `${it.itemName}|${it.category}`
+    const cell = byKey.get(k) ?? { self: [], leader: [] }
+    cell[side].push(it)
+    byKey.set(k, cell)
+  }
+  for (const it of v.selfItems) push('self', it)
+  for (const it of v.leaderItems) push('leader', it)
+
+  // 排序跟随第一部分的能力项顺序
+  const orderOf = new Map<number, number>()
+  v.planItems?.forEach((p, i) => orderOf.set(p.itemId, i))
+  const orderName = (itemName: string) => orderOf.get(v.planItems?.find(p => p.itemName === itemName)?.itemId ?? -1) ?? 1e9
+
+  const out: RowGroup[] = []
+  for (const [k, cell] of byKey) {
+    const [itemName, catStr] = k.split('|')
+    const category = Number(catStr) as 1 | 2 | 3
+    const max = Math.max(cell.self.length, cell.leader.length)
+    const rows: FinalRow[] = []
+    for (let i = 0; i < max; i++) {
+      const self = cell.self[i] ?? null
+      const leader = cell.leader[i] ?? null
+      // 仅一方填的行终稿自动带入该方内容（§3.1）
+      const base = self && leader ? null : (self ?? leader)
+      rows.push({
+        key: keySeq++,
+        itemName: itemName!,
+        category,
+        itemId: (self ?? leader)!.itemId,
+        self,
+        leader,
+        dropped: false,
+        finalContent: base?.content ?? '',
+        finalMeasure: base?.measure ?? '',
+        finalDueDate: base?.dueDate,
+        finalOwners: toOwners(base ?? undefined),
+      })
+    }
+    out.push({ itemName: itemName!, category, rows })
+  }
+  out.sort((a, b) => orderName(a.itemName) - orderName(b.itemName))
+  groups.value = out
+}
+
+const flatRows = computed(() => groups.value.flatMap(g => g.rows))
+const droppedCount = computed(() => flatRows.value.filter(r => r.dropped).length)
+const adoptedRows = computed(() => flatRows.value.filter(r => !r.dropped))
+
+const adoptSelf = (row: FinalRow) => {
+  if (!row.self) return
+  row.finalContent = row.self.content
+  row.finalMeasure = row.self.measure
+  row.finalDueDate = row.self.dueDate
+  row.finalOwners = toOwners(row.self)
+}
+
+const adoptLeader = (row: FinalRow) => {
+  if (!row.leader) return
+  row.finalContent = row.leader.content
+  row.finalMeasure = row.leader.measure
+  row.finalDueDate = row.leader.dueDate
+  row.finalOwners = toOwners(row.leader)
+}
+
+/** 不采用：行保留（两份稿留痕可见），提交时不进正式计划 */
+const toggleDrop = (row: FinalRow) => {
+  row.dropped = !row.dropped
+}
+
+const load = async () => {
+  loading.value = true
+  try {
+    const v = await getIdpMergeView(planId.value)
+    view.value = v
+    build(v)
+  } catch {
+    view.value = null
+  } finally {
+    loading.value = false
+  }
+}
+
+onMounted(load)
+
+const doReject = async () => {
+  if (!rejectReason.value.trim()) {
+    ElMessage.warning('请填写驳回理由')
+    return
+  }
+  acting.value = true
+  try {
+    await rejectIdpPlan(planId.value, rejectReason.value.trim())
+    rejectVisible.value = false
+    ElMessage.success('已驳回，双方可重新填写')
+    router.replace(`/m/idp/plan/${planId.value}`)
+  } finally {
+    acting.value = false
+  }
+}
+
+const submitMerge = async () => {
+  // 不采用的行不进正式计划（行仍保留在页面上作记录）
+  const flat = adoptedRows.value
+  if (!flat.length) {
+    ElMessage.warning('不采用全部行则终稿为空，无法合并生效')
+    return
+  }
+  for (const r of flat) {
+    if (!r.finalContent.trim() || !r.finalMeasure.trim() || !r.finalDueDate || !r.finalOwners.length) {
+      ElMessage.warning(`「${r.itemName}」终稿有缺格（内容/衡量/时间/责任人）`)
+      return
+    }
+  }
+  submitting.value = true
+  try {
+    // 未采用行的留痕数据：itemName+类别即足够
+    const dropped = flatRows.value.filter(r => r.dropped).map(r => ({
+      itemId: r.itemId,
+      itemName: r.itemName,
+      category: r.category,
+      content: '',
+      measure: '',
+      dueDate: '1970-01-01',
+      ownerIds: [],
+    }))
+    await mergeIdpPlan(planId.value, {
+      items: flat.map(r => ({
+        itemId: r.itemId,
+        itemName: r.itemName,
+        category: r.category,
+        content: r.finalContent.trim(),
+        measure: r.finalMeasure.trim(),
+        dueDate: r.finalDueDate!,
+        ownerIds: r.finalOwners.map(o => o.resourceId),
+      })),
+      droppedItems: dropped.length ? dropped : undefined,
+    })
+    ElMessage.success('合并完成，计划已生效')
+    router.replace(`/m/idp/plan/${planId.value}`)
+  } finally {
+    submitting.value = false
+  }
+}
+
+const fmt = (s?: string) => (s ? s.replace('T', ' ').slice(0, 16) : '—')
+</script>
+
+<style scoped>
+.m-idp {
+  min-height: 100vh;
+  background: var(--color-bg, #f5f7fa);
+  padding: 12px 14px 32px;
+  box-sizing: border-box;
+}
+.m-idp-header {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.m-back {
+  width: 36px;
+  height: 36px;
+  border: none;
+  border-radius: 50%;
+  background: var(--color-card, #fff);
+  font-size: 20px;
+  line-height: 1;
+  color: var(--color-text, #1d2129);
+  cursor: pointer;
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+.m-idp-head-main {
+  flex: 1;
+}
+.m-idp-header h1 {
+  font-size: 18px;
+  font-weight: 600;
+  margin: 0;
+}
+.m-idp-sub {
+  margin: 4px 0 0;
+  font-size: 13px;
+  color: var(--color-text-secondary, #4e5969);
+}
+.m-idp-loading,
+.m-idp-empty {
+  text-align: center;
+  padding: 40px 0;
+  color: var(--color-text-muted, #86909c);
+}
+.m-idp-tip {
+  font-size: 12px;
+  color: var(--color-text-muted, #86909c);
+  margin: 0 0 10px;
+}
+.m-idp-card {
+  background: var(--color-card, #fff);
+  border-radius: 10px;
+  padding: 14px;
+  margin-bottom: 10px;
+  box-shadow: 0 1px 3px rgba(29, 33, 41, 0.05);
+}
+.m-idp-card.is-dropped {
+  opacity: 0.62;
+}
+.m-merge-group {
+  margin-bottom: 12px;
+}
+.m-merge-group-title {
+  margin: 0 0 8px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--color-text, #1d2129);
+}
+.m-merge-cat {
+  margin-left: 6px;
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--color-text-muted, #86909c);
+  background: var(--color-bg, #f5f7fa);
+  border-radius: 4px;
+  padding: 1px 6px;
+}
+/* 两份稿纵向堆叠，色条区分身份（本人蓝 / 上级绿） */
+.m-merge-side {
+  border: 1px solid var(--color-border, #e5e6eb);
+  border-left-width: 3px;
+  border-radius: 8px;
+  padding: 8px 10px;
+  margin-bottom: 8px;
+  background: #fff;
+}
+.m-merge-side.is-self {
+  border-left-color: var(--color-primary, #2563eb);
+}
+.m-merge-side.is-leader {
+  border-left-color: #00a870;
+}
+.m-merge-side-label {
+  margin: 0 0 4px;
+  font-size: 12px;
+  color: var(--color-text-muted, #86909c);
+}
+.m-merge-side-content {
+  margin: 0;
+  font-size: 13px;
+  color: var(--color-text, #1d2129);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.m-merge-side-meta {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--color-text-secondary, #4e5969);
+  word-break: break-all;
+}
+.m-merge-none {
+  margin: 0;
+  padding: 8px 0;
+  text-align: center;
+  font-size: 12px;
+  color: var(--color-text-muted, #86909c);
+  background: var(--color-bg, #fafbfc);
+  border-radius: 6px;
+}
+.m-merge-adopt {
+  margin-top: 6px;
+  width: 100%;
+  min-height: 36px;
+  border: 1px solid var(--color-primary, #2563eb);
+  border-radius: 8px;
+  background: var(--color-primary-light, #eff4ff);
+  color: var(--color-primary, #2563eb);
+  font-size: 13px;
+  cursor: pointer;
+}
+.m-merge-final-label {
+  margin: 2px 0 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-text, #1d2129);
+}
+.m-idp-native-input {
+  width: 100%;
+  box-sizing: border-box;
+  margin-top: 8px;
+  min-height: 40px;
+  padding: 8px 10px;
+  border: 1px solid var(--color-border, #e5e6eb);
+  border-radius: 8px;
+  font-size: 14px;
+  font-family: inherit;
+  color: var(--color-text, #1d2129);
+  background: var(--color-card, #fff);
+}
+.m-merge-owners {
+  margin-top: 8px;
+}
+.m-merge-drop,
+.m-merge-restore {
+  margin-top: 8px;
+  width: 100%;
+  min-height: 36px;
+  border: none;
+  border-radius: 8px;
+  font-size: 13px;
+  cursor: pointer;
+}
+.m-merge-drop {
+  background: #fff1f0;
+  color: #d54941;
+}
+.m-merge-restore {
+  background: var(--color-primary-light, #eff4ff);
+  color: var(--color-primary, #2563eb);
+}
+.m-merge-dropped-note {
+  margin: 0;
+  padding: 12px 0;
+  text-align: center;
+  font-size: 12px;
+  color: var(--color-text-muted, #86909c);
+  background: var(--color-bg, #fafbfc);
+  border-radius: 8px;
+}
+.m-idp-action {
+  display: block;
+  width: 100%;
+  min-height: 48px;
+  margin: 6px 0 12px;
+  border: 1px solid var(--color-border, #e5e6eb);
+  border-radius: 10px;
+  background: var(--color-card, #fff);
+  color: var(--color-text, #1d2129);
+  font-size: 15px;
+  cursor: pointer;
+}
+.m-idp-action.is-primary {
+  border: none;
+  background: var(--color-primary, #2563eb);
+  color: #fff;
+}
+.m-idp-action.is-secondary {
+  border: none;
+  background: #fff7e8;
+  color: #d25f00;
+}
+.m-idp-action:disabled {
+  opacity: 0.6;
+}
+/* 底部弹层（驳回理由）：半透明遮罩 + 底部滑出卡 */
+.m-merge-sheet {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: rgba(29, 33, 41, 0.45);
+  display: flex;
+  align-items: flex-end;
+}
+.m-merge-sheet-body {
+  width: 100%;
+  box-sizing: border-box;
+  background: var(--color-card, #fff);
+  border-radius: 16px 16px 0 0;
+  padding: 18px 16px 24px;
+}
+.m-merge-sheet-title {
+  margin: 0 0 4px;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--color-text, #1d2129);
+}
+.m-merge-sheet-note {
+  margin: 0 0 10px;
+  font-size: 12px;
+  color: var(--color-text-muted, #86909c);
+}
+</style>

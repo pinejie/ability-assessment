@@ -35,26 +35,31 @@
         </el-tab-pane>
 
         <el-tab-pane label="发展计划" name="plan">
+          <!-- 三列布局：每列一个大类（在岗历练/他人辅导/课堂学习），列内能力项分节 + 行卡片 -->
           <template v-if="detail.details?.length">
-            <div v-for="block in catBlocks" :key="block.cat" class="idp-plan-cat-block">
-              <h3 class="idp-plan-cat-title">{{ CAT_NAMES[block.cat] }} ({{ block.cat }})</h3>
-              <div v-for="item in block.items" :key="item.itemName" class="idp-plan-group">
-                <h4 class="idp-plan-item-title">{{ item.itemName }}</h4>
-                <el-table :data="item.rows" size="small">
-                  <el-table-column prop="content" label="具体内容" min-width="240" show-overflow-tooltip />
-                  <el-table-column prop="measure" label="衡量标准" min-width="180" show-overflow-tooltip />
-                  <el-table-column prop="dueDate" label="完成时间" width="110" />
-                  <el-table-column label="责任人" min-width="140">
-                    <template #default="{ row }">
-                      {{ row.owners?.map((o: IdpOwnerRef) => o.name).join('、') || '—' }}
-                    </template>
-                  </el-table-column>
-                  <el-table-column label="状态" width="90">
-                    <template #default="{ row }">
-                      <span :class="detailStatusCls(row.status)">{{ detailStatusName(row.status) }}</span>
-                    </template>
-                  </el-table-column>
-                </el-table>
+            <div class="idp-plan-cols">
+              <div v-for="block in catBlocks" :key="block.cat" class="idp-plan-col">
+                <h3 class="idp-plan-cat-title">{{ CAT_NAMES[block.cat] }} ({{ block.cat }})</h3>
+                <template v-if="block.items.length">
+                  <div v-for="item in block.items" :key="item.itemName" class="idp-plan-group">
+                    <h4 class="idp-plan-item-title">{{ item.itemName }}</h4>
+                    <div v-for="d in item.rows" :key="d.id" class="idp-plan-rowcard" :class="{ 'is-dropped': d.adopted === 0 }">
+                      <template v-if="d.adopted !== 0">
+                        <p class="idp-plan-rowcard-content">{{ d.content }}</p>
+                        <div class="idp-plan-rowcard-meta">
+                          <span>衡量标准：{{ d.measure || '—' }}</span>
+                          <span>完成时间：{{ d.dueDate || '—' }}</span>
+                        </div>
+                        <p class="idp-plan-rowcard-owners">
+                          责任人：{{ d.owners?.map(o => o.name).join('、') || '—' }}
+                          <span class="idp-plan-rowcard-status" :class="detailStatusCls(d.status)">{{ detailStatusName(d.status) }}</span>
+                        </p>
+                      </template>
+                      <p v-else class="idp-plan-rowcard-dropped">不采用</p>
+                    </div>
+                  </div>
+                </template>
+                <p v-else class="idp-plan-col-empty">暂无</p>
               </div>
             </div>
           </template>
@@ -208,7 +213,7 @@ import IdpLampBand from '@/components/idp/IdpLampBand.vue'
 import IdpStatusTag from '@/components/idp/IdpStatusTag.vue'
 import IdpProgressMonitor from '@/components/idp/IdpProgressMonitor.vue'
 import { deleteIdpPlan, finishIdpPlan, getIdpPlan, getIdpReviews, submitIdpResponsibleReview } from '@/api/idp'
-import type { IdpDetailRow, IdpOwnerRef, IdpPeriodReviews, IdpPlanDetail, IdpReviewsView } from '@/types/idp'
+import type { IdpDetailRow, IdpPeriodReviews, IdpPlanDetail, IdpReviewsView } from '@/types/idp'
 import { useUserStore } from '@/stores/user'
 
 const CAT_NAMES: Record<string, string> = {
@@ -306,7 +311,7 @@ watch(planId, () => {
 })
 load()
 
-/** 明细分三层：大类（A/B/C）→ 能力项 → 内容行（与填写页/合并页同构） */
+/** 明细分三层：大类（A/B/C 三列恒定，空类也保留列位）→ 能力项 → 内容行（与填写页/合并页同构） */
 const catBlocks = computed(() => {
   const CAT_OF: Record<number, string> = { 1: 'A', 2: 'B', 3: 'C' }
   const blocks: { cat: string; items: { itemName: string; rows: IdpDetailRow[] }[] }[] = (
@@ -324,7 +329,7 @@ const catBlocks = computed(() => {
     }
     item.rows.push(d)
   }
-  return blocks.filter((b) => b.items.length > 0)
+  return blocks
 })
 
 const detailStatusName = (s?: number) => TASK_STATUS[s ?? 0]?.name ?? '—'
@@ -415,24 +420,97 @@ const confirmDelete = () => {
   font-size: 14px;
   line-height: 1.9;
 }
-.idp-plan-cat-block {
-  margin-bottom: 14px;
+/* 发展计划：三列布局，每列一个大类，列内能力项分节 + 行卡片 */
+.idp-plan-cols {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 14px;
+  align-items: start;
+}
+.idp-plan-col {
+  background: #fff;
+  border: 1px solid var(--color-border-light, #f0f1f3);
+  border-radius: 8px;
+  padding: 14px 16px;
 }
 .idp-plan-cat-title {
-  font-size: 16px;
+  font-size: 15px;
   font-weight: 600;
   margin: 0 0 10px;
   padding-left: 8px;
   border-left: 3px solid var(--color-primary, #2563eb);
 }
+.idp-plan-col-empty {
+  margin: 4px 0;
+  font-size: 13px;
+  color: var(--color-text-muted, #86909c);
+}
 .idp-plan-group {
   margin-bottom: 12px;
 }
+.idp-plan-group:last-child {
+  margin-bottom: 0;
+}
 .idp-plan-item-title {
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 500;
-  margin: 8px 0 6px;
+  margin: 0 0 6px;
+  color: var(--color-text-secondary, #4e5969);
+}
+.idp-plan-rowcard {
+  background: var(--color-bg, #f5f7fa);
+  border: 1px solid var(--color-border-light, #f0f1f3);
+  border-radius: 6px;
+  padding: 8px 10px;
+  margin-bottom: 6px;
+}
+.idp-plan-rowcard:last-child {
+  margin-bottom: 0;
+}
+.idp-plan-rowcard-content {
+  margin: 0 0 4px;
+  font-size: 13px;
+  line-height: 1.55;
   color: var(--color-text, #1d2129);
+  word-break: break-word;
+}
+.idp-plan-rowcard-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  font-size: 12px;
+  color: var(--color-text-secondary, #4e5969);
+  margin-bottom: 3px;
+}
+.idp-plan-rowcard-owners {
+  margin: 0;
+  font-size: 12px;
+  color: var(--color-text-muted, #86909c);
+}
+.idp-plan-rowcard-status {
+  margin-left: 8px;
+}
+/* 行状态色（与进度监控一致） */
+.idp-plan-rowcard-status.is-blue { color: var(--color-primary, #2563eb); }
+.idp-plan-rowcard-status.is-green { color: var(--color-success, #00b42a); }
+.idp-plan-rowcard-status.is-orange { color: var(--color-warning, #ff7d00); }
+.idp-plan-rowcard-status.is-ink { color: var(--color-text, #1d2129); }
+/* 未采用行：置灰虚线占位，只显「不采用」 */
+.idp-plan-rowcard.is-dropped {
+  border-style: dashed;
+  opacity: 0.65;
+}
+.idp-plan-rowcard-dropped {
+  margin: 0;
+  font-size: 12px;
+  color: var(--color-text-muted, #86909c);
+  letter-spacing: 1px;
+}
+/* 窄屏降级单列 */
+@media (max-width: 1000px) {
+  .idp-plan-cols {
+    grid-template-columns: 1fr;
+  }
 }
 .idp-review-block {
   border: 1px solid var(--color-border, #e5e6eb);

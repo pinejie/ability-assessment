@@ -18,51 +18,81 @@
         行保留可随时恢复，不采用的不进正式计划。
       </p>
 
-      <div v-for="group in groups" :key="group.itemName + '|' + group.category" class="m-merge-group">
-        <p class="m-merge-group-title">
-          {{ group.itemName }}
-          <span class="m-merge-cat">{{ catName(group.category) }}</span>
-        </p>
+      <!-- 大类分节（与进度监控/填写页同构）：A 在岗历练 / B 他人辅导 / C 课堂学习 -->
+      <div v-for="block in catBlocks" :key="block.cat" class="m-merge-cat-block">
+        <h6 class="m-merge-cat-title">{{ catName(block.cat) }} ({{ block.cat }})</h6>
 
-        <div v-for="row in group.rows" :key="row.key" class="m-idp-card" :class="{ 'is-dropped': row.dropped }">
-          <!-- 本人稿 -->
-          <div class="m-merge-side is-self">
-            <p class="m-merge-side-label">本人稿</p>
-            <template v-if="row.self">
-              <p class="m-merge-side-content">{{ row.self.content }}</p>
-              <p class="m-merge-side-meta">衡量：{{ row.self.measure }} · 完成 {{ row.self.dueDate || '—' }}</p>
-              <button v-if="!row.dropped" class="m-merge-adopt" @click="adoptSelf(row)">采用本人</button>
-            </template>
-            <p v-else class="m-merge-none">（未填）</p>
-          </div>
+        <div v-for="group in block.items" :key="group.itemName" class="m-merge-group">
+          <p class="m-merge-group-title">{{ group.itemName }}</p>
 
-          <!-- 上级稿 -->
-          <div class="m-merge-side is-leader">
-            <p class="m-merge-side-label">上级稿</p>
-            <template v-if="row.leader">
-              <p class="m-merge-side-content">{{ row.leader.content }}</p>
-              <p class="m-merge-side-meta">衡量：{{ row.leader.measure }} · 完成 {{ row.leader.dueDate || '—' }}</p>
-              <button v-if="!row.dropped" class="m-merge-adopt" @click="adoptLeader(row)">采用上级</button>
-            </template>
-            <p v-else class="m-merge-none">（未填）</p>
-          </div>
-
-          <!-- 终稿（唯一可编辑；不采用时置灰只读） -->
-          <template v-if="!row.dropped">
-            <p class="m-merge-final-label">终稿</p>
-            <textarea v-model="row.finalContent" class="m-idp-native-textarea" rows="3" maxlength="500"
-                      placeholder="终稿内容" />
-            <input v-model="row.finalMeasure" class="m-idp-native-input" maxlength="200" placeholder="衡量标准" />
-            <div class="m-merge-owners">
-              <IdpOwnerSearch v-model="row.finalOwners" />
+          <div v-for="row in group.rows" :key="row.key" class="m-idp-card" :class="{ 'is-dropped': row.dropped }">
+            <!-- 本人稿（浅蓝段，对齐进度监控双方填写） -->
+            <div class="m-merge-side is-self">
+              <p class="m-merge-side-label">
+                本人稿<template v-if="view?.selfSubmitTime"> · {{ fmt(view.selfSubmitTime) }}</template>
+              </p>
+              <template v-if="row.self">
+                <div class="m-merge-rowcard">
+                  <p class="m-merge-rowcard-content">{{ row.self.content }}</p>
+                  <div class="m-merge-rowcard-meta">
+                    <span>衡量标准：{{ row.self.measure || '—' }}</span>
+                    <span v-if="row.self.dueDate">完成时间：{{ row.self.dueDate }}</span>
+                  </div>
+                  <p class="m-merge-rowcard-owners">
+                    责任人：{{ row.self.owners?.map(o => o.name).join('、') || '—' }}
+                  </p>
+                </div>
+                <button v-if="!row.dropped" class="m-merge-adopt" @click="adoptSelf(row)">采用本人</button>
+              </template>
+              <p v-else class="m-merge-none">未填写</p>
             </div>
-            <input v-model="row.finalDueDate" class="m-idp-native-input" type="date" placeholder="完成时间" />
-            <button class="m-merge-drop" @click="toggleDrop(row)">不采用</button>
-          </template>
-          <template v-else>
-            <p class="m-merge-dropped-note">不采用——终稿不含此行，两份稿记录保留</p>
-            <button class="m-merge-restore" @click="toggleDrop(row)">恢复采用</button>
-          </template>
+
+            <!-- 上级稿（浅绿段） -->
+            <div class="m-merge-side is-leader">
+              <p class="m-merge-side-label">
+                上级稿<template v-if="view?.leaderSubmitTime"> · {{ fmt(view.leaderSubmitTime) }}</template>
+              </p>
+              <template v-if="row.leader">
+                <div class="m-merge-rowcard">
+                  <p class="m-merge-rowcard-content">{{ row.leader.content }}</p>
+                  <div class="m-merge-rowcard-meta">
+                    <span>衡量标准：{{ row.leader.measure || '—' }}</span>
+                    <span v-if="row.leader.dueDate">完成时间：{{ row.leader.dueDate }}</span>
+                  </div>
+                  <p class="m-merge-rowcard-owners">
+                    责任人：{{ row.leader.owners?.map(o => o.name).join('、') || '—' }}
+                  </p>
+                </div>
+                <button v-if="!row.dropped" class="m-merge-adopt" @click="adoptLeader(row)">采用上级</button>
+              </template>
+              <p v-else class="m-merge-none">未填写</p>
+            </div>
+
+            <!-- 终稿（淡褐底 = 进度监控「合并后」段；唯一可编辑；不采用时置灰只读） -->
+            <template v-if="!row.dropped">
+              <div class="m-merge-side is-final">
+                <p class="m-merge-side-label">终稿</p>
+                <textarea v-model="row.finalContent" class="m-idp-native-textarea" rows="3" maxlength="500"
+                          placeholder="终稿内容" />
+                <input v-model="row.finalMeasure" class="m-idp-native-input" maxlength="200" placeholder="衡量标准" />
+                <div class="m-merge-owners">
+                  <IdpOwnerSearch v-model="row.finalOwners" />
+                </div>
+                <input v-model="row.finalDueDate" class="m-idp-native-input" type="date" placeholder="完成时间" />
+              </div>
+              <div class="m-merge-row-actions">
+                <button class="m-merge-drop" @click="toggleDrop(row)">不采用</button>
+              </div>
+            </template>
+            <template v-else>
+              <div class="m-merge-side is-final is-off">
+                <p class="m-merge-dropped-note">不采用——终稿不含此行，两份稿记录保留</p>
+              </div>
+              <div class="m-merge-row-actions">
+                <button class="m-merge-restore" @click="toggleDrop(row)">恢复采用</button>
+              </div>
+            </template>
+          </div>
         </div>
       </div>
 
@@ -127,13 +157,18 @@ interface FinalRow {
 
 interface RowGroup {
   itemName: string
-  category: 1 | 2 | 3
   rows: FinalRow[]
+}
+
+/** 大类分节：A/B/C → 能力项 → 行（与填写页/进度监控同构） */
+interface CatBlock {
+  cat: 1 | 2 | 3
+  items: RowGroup[]
 }
 
 const loading = ref(true)
 const view = ref<IdpMergeView | null>(null)
-const groups = ref<RowGroup[]>([])
+const catBlocks = ref<CatBlock[]>([])
 const rejectVisible = ref(false)
 const rejectReason = ref('')
 const submitting = ref(false)
@@ -158,9 +193,10 @@ const build = (v: IdpMergeView) => {
   // 排序跟随第一部分的能力项顺序
   const orderOf = new Map<number, number>()
   v.planItems?.forEach((p, i) => orderOf.set(p.itemId, i))
-  const orderName = (itemName: string) => orderOf.get(v.planItems?.find(p => p.itemName === itemName)?.itemId ?? -1) ?? 1e9
+  const orderName = (itemName: string) =>
+    orderOf.get(v.planItems?.find(p => p.itemName === itemName)?.itemId ?? -1) ?? 1e9
 
-  const out: RowGroup[] = []
+  const groups: (RowGroup & { category: 1 | 2 | 3 })[] = []
   for (const [k, cell] of byKey) {
     const [itemName, catStr] = k.split('|')
     const category = Number(catStr) as 1 | 2 | 3
@@ -185,13 +221,21 @@ const build = (v: IdpMergeView) => {
         finalOwners: toOwners(base ?? undefined),
       })
     }
-    out.push({ itemName: itemName!, category, rows })
+    groups.push({ itemName: itemName!, rows, category })
   }
-  out.sort((a, b) => orderName(a.itemName) - orderName(b.itemName))
-  groups.value = out
+
+  catBlocks.value = ([1, 2, 3] as const)
+    .map(cat => ({
+      cat,
+      items: groups
+        .filter(g => g.category === cat)
+        .sort((a, b) => orderName(a.itemName) - orderName(b.itemName))
+        .map(({ itemName, rows }) => ({ itemName, rows })),
+    }))
+    .filter(b => b.items.length)
 }
 
-const flatRows = computed(() => groups.value.flatMap(g => g.rows))
+const flatRows = computed(() => catBlocks.value.flatMap(b => b.items.flatMap(g => g.rows)))
 const droppedCount = computed(() => flatRows.value.filter(r => r.dropped).length)
 const adoptedRows = computed(() => flatRows.value.filter(r => !r.dropped))
 
@@ -354,56 +398,111 @@ const fmt = (s?: string) => (s ? s.replace('T', ' ').slice(0, 16) : '—')
 .m-idp-card.is-dropped {
   opacity: 0.62;
 }
+/* 大类分节：与进度监控/填写页同构的 A/B/C 小节标题 */
+.m-merge-cat-block {
+  margin-bottom: 14px;
+}
+.m-merge-cat-title {
+  margin: 0 0 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-text, #1d2129);
+}
 .m-merge-group {
   margin-bottom: 12px;
 }
 .m-merge-group-title {
   margin: 0 0 8px;
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--color-text, #1d2129);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--color-text-secondary, #4e5969);
 }
-.m-merge-cat {
-  margin-left: 6px;
-  font-size: 11px;
-  font-weight: 400;
-  color: var(--color-text-muted, #86909c);
-  background: var(--color-bg, #f5f7fa);
-  border-radius: 4px;
-  padding: 1px 6px;
-}
-/* 两份稿纵向堆叠，色条区分身份（本人蓝 / 上级绿） */
+/* 两份稿+终稿纵向堆叠：三段底色对齐进度监控（本人浅蓝 / 上级浅绿 / 终稿淡褐） */
 .m-merge-side {
-  border: 1px solid var(--color-border, #e5e6eb);
-  border-left-width: 3px;
-  border-radius: 8px;
+  border: 1px solid var(--color-border-light, #f0f1f3);
+  border-radius: 6px;
   padding: 8px 10px;
   margin-bottom: 8px;
   background: #fff;
 }
 .m-merge-side.is-self {
-  border-left-color: var(--color-primary, #2563eb);
+  background: #f0f6ff;
+  border-color: #d9e2f2;
+}
+.m-merge-side.is-self .m-merge-side-label {
+  color: var(--color-primary, #2563eb);
+}
+.m-merge-side.is-self .m-merge-rowcard {
+  background: rgba(255, 255, 255, 0.8);
+  border-color: #d9e2f2;
 }
 .m-merge-side.is-leader {
-  border-left-color: #00a870;
+  background: #f0faf3;
+  border-color: #d6ecd9;
+}
+.m-merge-side.is-leader .m-merge-side-label {
+  color: #2e9e5b;
+}
+.m-merge-side.is-leader .m-merge-rowcard {
+  background: rgba(255, 255, 255, 0.8);
+  border-color: #d6ecd9;
+}
+/* 终稿段：沿用 PC 合并列的淡褐点纹底色，标识「最终生效」 */
+.m-merge-side.is-final {
+  background:
+    radial-gradient(circle at 1px 1px, rgba(146, 118, 74, 0.10) 1px, transparent 1.3px) 0 0 / 9px 9px,
+    linear-gradient(180deg, #f7f1e4 0%, #f2e9d9 55%, #f8f3ea 100%);
+  border-color: #e2d5bd;
+}
+.m-merge-side.is-final .m-merge-side-label {
+  color: #a0793f;
+}
+.m-merge-side.is-final.is-off {
+  background: var(--color-bg, #fafbfc);
+  border-style: dashed;
+}
+.m-merge-side.is-final .m-idp-native-textarea,
+.m-merge-side.is-final .m-idp-native-input {
+  background: rgba(255, 255, 255, 0.85);
+  border-color: #e2d5bd;
 }
 .m-merge-side-label {
   margin: 0 0 4px;
-  font-size: 12px;
-  color: var(--color-text-muted, #86909c);
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--color-text-secondary, #4e5969);
 }
-.m-merge-side-content {
-  margin: 0;
-  font-size: 13px;
+/* 段内记录卡（同进度监控 idp-nd-rowcard）：白底小卡 */
+.m-merge-rowcard {
+  background: rgba(255, 255, 255, 0.8);
+  border: 1px solid var(--color-border-light, #f0f1f3);
+  border-radius: 6px;
+  padding: 8px 10px;
+  margin-bottom: 6px;
+}
+.m-merge-rowcard:last-of-type {
+  margin-bottom: 0;
+}
+.m-merge-rowcard-content {
+  margin: 0 0 4px;
+  font-size: 12px;
+  line-height: 1.5;
   color: var(--color-text, #1d2129);
   white-space: pre-wrap;
   word-break: break-word;
 }
-.m-merge-side-meta {
-  margin: 4px 0 0;
-  font-size: 12px;
+.m-merge-rowcard-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  font-size: 11px;
   color: var(--color-text-secondary, #4e5969);
-  word-break: break-all;
+  margin-bottom: 3px;
+}
+.m-merge-rowcard-owners {
+  margin: 0;
+  font-size: 11px;
+  color: var(--color-text-muted, #86909c);
 }
 .m-merge-none {
   margin: 0;
@@ -411,25 +510,32 @@ const fmt = (s?: string) => (s ? s.replace('T', ' ').slice(0, 16) : '—')
   text-align: center;
   font-size: 12px;
   color: var(--color-text-muted, #86909c);
-  background: var(--color-bg, #fafbfc);
+  background: rgba(255, 255, 255, 0.7);
+  border: 1px dashed var(--color-border, #e5e6eb);
   border-radius: 6px;
 }
 .m-merge-adopt {
   margin-top: 6px;
   width: 100%;
-  min-height: 36px;
-  border: 1px solid var(--color-primary, #2563eb);
+  min-height: 34px;
+  border: 1px solid var(--color-border, #e5e6eb);
   border-radius: 8px;
-  background: var(--color-primary-light, #eff4ff);
+  background: var(--color-card, #fff);
   color: var(--color-primary, #2563eb);
   font-size: 13px;
   cursor: pointer;
 }
-.m-merge-final-label {
-  margin: 2px 0 6px;
-  font-size: 13px;
-  font-weight: 600;
+.m-idp-native-textarea {
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid var(--color-border, #e5e6eb);
+  border-radius: 8px;
+  padding: 10px;
+  font-size: 14px;
+  font-family: inherit;
   color: var(--color-text, #1d2129);
+  background: var(--color-card, #fff);
+  resize: vertical;
 }
 .m-idp-native-input {
   width: 100%;
@@ -447,32 +553,43 @@ const fmt = (s?: string) => (s ? s.replace('T', ' ').slice(0, 16) : '—')
 .m-merge-owners {
   margin-top: 8px;
 }
+.m-merge-owners :deep(.idp-owner-search) {
+  flex-wrap: wrap;
+}
+.m-merge-owners :deep(.idp-owner-search-input) {
+  width: 100%;
+}
+/* 行动作：不采用/恢复，靠右窄按钮不占整行 */
+.m-merge-row-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 4px;
+}
 .m-merge-drop,
 .m-merge-restore {
-  margin-top: 8px;
-  width: 100%;
-  min-height: 36px;
-  border: none;
+  min-height: 32px;
+  padding: 4px 16px;
+  border: 1px solid var(--color-border, #e5e6eb);
   border-radius: 8px;
+  background: var(--color-card, #fff);
   font-size: 13px;
   cursor: pointer;
 }
 .m-merge-drop {
-  background: #fff1f0;
   color: #d54941;
+  border-color: #f3d3d0;
 }
 .m-merge-restore {
-  background: var(--color-primary-light, #eff4ff);
   color: var(--color-primary, #2563eb);
+  border-color: #c6d6f5;
 }
 .m-merge-dropped-note {
   margin: 0;
-  padding: 12px 0;
+  padding: 6px 0;
   text-align: center;
   font-size: 12px;
   color: var(--color-text-muted, #86909c);
-  background: var(--color-bg, #fafbfc);
-  border-radius: 8px;
 }
 .m-idp-action {
   display: block;

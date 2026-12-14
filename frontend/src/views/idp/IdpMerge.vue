@@ -96,29 +96,32 @@
                 <div v-else class="idp-merge-none">（未填）</div>
               </td>
               <td class="col-cell is-final" :class="{ 'is-dropped': row.dropped }">
-                <template v-if="!row.dropped">
-                  <el-input v-model="row.finalContent" type="textarea" :rows="3" maxlength="500"
-                            placeholder="终稿内容" :class="{ 'is-missing': !row.finalContent?.trim() }" />
-                  <el-input v-model="row.finalMeasure" maxlength="200" placeholder="衡量标准"
-                            class="idp-merge-final-input"
-                            :class="{ 'is-missing': !row.finalMeasure?.trim() }" />
-                  <!-- 责任人：输入框整行在上，已选责任人单独一行显示，不再互挤 -->
-                  <div class="idp-merge-final-owners">
-                    <IdpOwnerSearch v-model="row.finalOwners" placeholder="责任人（必填，姓名/拼音搜索）"
-                                    :class="{ 'is-missing': !row.finalOwners.length }" />
-                  </div>
+                <!-- 终稿 DOM 常驻：不采用 = 内容置空 + 禁用置灰，不卸载 -->
+                <el-input v-model="row.finalContent" type="textarea" :rows="3" maxlength="500"
+                          placeholder="终稿内容" :disabled="row.dropped"
+                          :class="{ 'is-missing': !row.dropped && !row.finalContent?.trim() }" />
+                <el-input v-model="row.finalMeasure" maxlength="200" placeholder="衡量标准"
+                          class="idp-merge-final-input" :disabled="row.dropped"
+                          :class="{ 'is-missing': !row.dropped && !row.finalMeasure?.trim() }" />
+                <!-- 责任人：输入框整行在上，已选责任人单独一行显示，不再互挤 -->
+                <div class="idp-merge-final-owners">
+                  <IdpOwnerSearch v-model="row.finalOwners" placeholder="责任人（必填，姓名/拼音搜索）"
+                                  :disabled="row.dropped"
+                                  :class="{ 'is-missing': !row.dropped && !row.finalOwners.length }" />
+                </div>
+                <div class="idp-merge-final-due-row">
                   <el-date-picker v-model="row.finalDueDate" type="date" value-format="YYYY-MM-DD"
-                                  placeholder="完成时间" style="width: 220px"
-                                  :class="{ 'is-missing': !row.finalDueDate }" />
-                </template>
-                <div v-else class="idp-merge-dropped-note">不采用——终稿不含此行，两份稿记录保留</div>
-                <div class="idp-merge-cell-foot">
+                                  placeholder="完成时间" style="width: 220px" :disabled="row.dropped"
+                                  :class="{ 'is-missing': !row.dropped && !row.finalDueDate }" />
                   <el-button v-if="!row.dropped" link type="danger" size="small" @click="toggleDrop(row)">
                     不采用
                   </el-button>
                   <el-button v-else link type="primary" size="small" @click="toggleDrop(row)">
                     恢复采用
                   </el-button>
+                </div>
+                <div v-if="row.dropped" class="idp-merge-dropped-note">
+                  不采用——终稿不含此行，两份稿记录保留
                 </div>
               </td>
             </tr>
@@ -306,8 +309,18 @@ const adoptLeader = (row: FinalRow) => {
 }
 
 /** 不采用：行保留（两份稿留痕可见），终稿置灰；提交时不进正式计划 */
+/**
+ * 不采用：行保留（两份稿留痕可见），终稿内容置空 + 禁用置灰（DOM 常驻不卸载），
+ * 提交时不进正式计划；恢复采用后输入框回到可编辑态，内容需重新填或重新采用。
+ */
 const toggleDrop = (row: FinalRow) => {
   row.dropped = !row.dropped
+  if (row.dropped) {
+    row.finalContent = ''
+    row.finalMeasure = ''
+    row.finalDueDate = undefined
+    row.finalOwners = []
+  }
 }
 
 const flatRows = computed(() => catBlocks.value.flatMap(b => b.items.flatMap(g => g.rows)))
@@ -563,9 +576,11 @@ const fmt = (s?: string) => (s ? s.replace('T', ' ').slice(0, 16) : '—')
 }
 .col-cell.is-final.is-dropped {
   background: var(--color-bg, #fafbfc);
+  opacity: 0.72;
 }
 .idp-merge-dropped-note {
-  padding: 18px 10px;
+  margin-top: 6px;
+  padding: 6px 10px;
   border: 1px dashed var(--color-border, #e5e6eb);
   border-radius: 6px;
   text-align: center;
@@ -576,6 +591,14 @@ const fmt = (s?: string) => (s ? s.replace('T', ' ').slice(0, 16) : '—')
   margin-top: 6px;
 }
 .idp-merge-final-owners {
+  margin-top: 6px;
+}
+/* 完成时间 + 不采用按钮同行：按钮在日期框右侧，不再独占一行 */
+.idp-merge-final-due-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   margin-top: 6px;
 }
 /* 责任人独占一行：搜索框占满整行，已选 tag 顺势落到下一行，不再互挤 */

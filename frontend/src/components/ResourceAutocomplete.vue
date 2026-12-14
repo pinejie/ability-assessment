@@ -3,6 +3,7 @@
     <el-input
       v-model="searchKeyword"
       :placeholder="placeholder"
+      :disabled="props.disabled"
       @focus="handleFocus"
       @click="handleFocus"
       @blur="handleBlur"
@@ -78,6 +79,8 @@ interface Props {
   maxRecent?: number
   /** 选中后清空输入框，便于连续添加下一个人（默认保留人名，筛选框用） */
   resetOnSelect?: boolean
+  /** 禁用态：输入框只读、下拉不展开 */
+  disabled?: boolean
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -175,6 +178,7 @@ const openDropdown = () => {
 
 // 获取焦点 / 点击输入框
 const handleFocus = () => {
+  if (props.disabled) return
   openDropdown()
   const keyword = searchKeyword.value.trim()
   if (keyword) {

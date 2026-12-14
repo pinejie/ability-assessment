@@ -68,30 +68,25 @@
               <p v-else class="m-merge-none">未填写</p>
             </div>
 
-            <!-- 终稿（淡褐底 = 进度监控「合并后」段；唯一可编辑；不采用时置灰只读） -->
-            <template v-if="!row.dropped">
-              <div class="m-merge-side is-final">
-                <p class="m-merge-side-label">终稿</p>
-                <textarea v-model="row.finalContent" class="m-idp-native-textarea" rows="3" maxlength="500"
-                          placeholder="终稿内容" />
-                <input v-model="row.finalMeasure" class="m-idp-native-input" maxlength="200" placeholder="衡量标准" />
-                <div class="m-merge-owners">
-                  <IdpOwnerSearch v-model="row.finalOwners" />
-                </div>
-                <input v-model="row.finalDueDate" class="m-idp-native-input" type="date" placeholder="完成时间" />
+            <!-- 终稿（淡褐底 = 进度监控「合并后」段；唯一可编辑；
+                 不采用 = 内容置空 + 整段置灰禁用，DOM 常驻不卸载） -->
+            <div class="m-merge-side is-final" :class="{ 'is-off': row.dropped }">
+              <p class="m-merge-side-label">终稿</p>
+              <textarea v-model="row.finalContent" class="m-idp-native-textarea" rows="3" maxlength="500"
+                        placeholder="终稿内容" :disabled="row.dropped" />
+              <input v-model="row.finalMeasure" class="m-idp-native-input" maxlength="200" placeholder="衡量标准"
+                     :disabled="row.dropped" />
+              <div class="m-merge-owners" :class="{ 'is-off': row.dropped }">
+                <IdpOwnerSearch v-model="row.finalOwners" :disabled="row.dropped" />
               </div>
-              <div class="m-merge-row-actions">
-                <button class="m-merge-drop" @click="toggleDrop(row)">不采用</button>
-              </div>
-            </template>
-            <template v-else>
-              <div class="m-merge-side is-final is-off">
-                <p class="m-merge-dropped-note">不采用——终稿不含此行，两份稿记录保留</p>
-              </div>
-              <div class="m-merge-row-actions">
-                <button class="m-merge-restore" @click="toggleDrop(row)">恢复采用</button>
-              </div>
-            </template>
+              <input v-model="row.finalDueDate" class="m-idp-native-input" type="date" placeholder="完成时间"
+                     :disabled="row.dropped" />
+              <p v-if="row.dropped" class="m-merge-dropped-note">不采用——终稿不含此行，两份稿记录保留</p>
+            </div>
+            <div class="m-merge-row-actions">
+              <button v-if="!row.dropped" class="m-merge-drop" @click="toggleDrop(row)">不采用</button>
+              <button v-else class="m-merge-restore" @click="toggleDrop(row)">恢复采用</button>
+            </div>
           </div>
         </div>
       </div>
@@ -255,9 +250,18 @@ const adoptLeader = (row: FinalRow) => {
   row.finalOwners = toOwners(row.leader)
 }
 
-/** 不采用：行保留（两份稿留痕可见），提交时不进正式计划 */
+/**
+ * 不采用：行保留（两份稿留痕可见），终稿内容置空 + 置灰禁用（DOM 常驻不卸载），
+ * 提交时不进正式计划；恢复采用后输入框回到可编辑态，内容需重新填或重新采用。
+ */
 const toggleDrop = (row: FinalRow) => {
   row.dropped = !row.dropped
+  if (row.dropped) {
+    row.finalContent = ''
+    row.finalMeasure = ''
+    row.finalDueDate = undefined
+    row.finalOwners = []
+  }
 }
 
 const load = async () => {
@@ -460,11 +464,22 @@ const fmt = (s?: string) => (s ? s.replace('T', ' ').slice(0, 16) : '—')
 .m-merge-side.is-final.is-off {
   background: var(--color-bg, #fafbfc);
   border-style: dashed;
+  opacity: 0.72;
+}
+.m-merge-side.is-final.is-off .m-merge-side-label {
+  color: var(--color-text-muted, #86909c);
 }
 .m-merge-side.is-final .m-idp-native-textarea,
 .m-merge-side.is-final .m-idp-native-input {
   background: rgba(255, 255, 255, 0.85);
   border-color: #e2d5bd;
+}
+/* 不采用行：输入框禁用态置灰（原生 disabled + 罩一层降透明度） */
+.m-merge-side.is-final.is-off .m-idp-native-textarea,
+.m-merge-side.is-final.is-off .m-idp-native-input {
+  background: var(--color-bg, #f2f3f5);
+  border-color: var(--color-border, #e5e6eb);
+  color: var(--color-text-muted, #86909c);
 }
 .m-merge-side-label {
   margin: 0 0 4px;

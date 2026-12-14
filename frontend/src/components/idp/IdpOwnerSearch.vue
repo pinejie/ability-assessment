@@ -1,10 +1,11 @@
 <template>
-  <div class="idp-owner-search">
+  <div class="idp-owner-search" :class="{ 'is-disabled': disabled }">
     <!-- 搜索框固定在最左，已选 tag 排在它后面（宿主布局负责把完成时间推到最右） -->
     <ResourceAutocomplete
       v-model="pickedId"
       class="idp-owner-search-input"
       :placeholder="placeholder"
+      :disabled="disabled"
       reset-on-select
       @change="onPicked"
     />
@@ -36,7 +37,7 @@ export interface IdpOwnerPicked {
   name: string
 }
 
-withDefaults(defineProps<{ placeholder?: string }>(), {
+withDefaults(defineProps<{ placeholder?: string; disabled?: boolean }>(), {
   placeholder: '责任人（必填，姓名/拼音搜索）',
 })
 
@@ -73,6 +74,11 @@ watch(model, () => {
   flex-wrap: wrap;
   gap: 6px;
   align-items: center;
+}
+/* 禁用态（合并页「不采用」行）：整体不可交互 */
+.idp-owner-search.is-disabled {
+  pointer-events: none;
+  opacity: 0.55;
 }
 .idp-owner-search-input {
   width: 220px;

@@ -191,46 +191,65 @@
           </div>
         </template>
         <div v-else class="idp-nd-fill-grid">
-          <template v-for="slot in fillSlots" :key="slot.role">
-            <div v-if="slot.draft" class="idp-nd-card">
-              <h4 class="idp-nd-card-title">
-                {{ slot.role === 1 ? '本人' : '上级' }}「{{ slot.draft.authorName }}」提交的草稿
-                <span class="idp-nd-draft-time">提交于 {{ fmtTime(slot.draft.submitTime) }}</span>
-              </h4>
-              <template v-if="slot.draft.blocks.length">
-                <div v-for="block in slot.draft.blocks" :key="block.cat" class="idp-nd-cat">
-                  <h5 class="idp-nd-cat-title">{{ CAT_NAMES[block.cat] }} ({{ block.cat }})</h5>
-                  <div v-for="item in block.items" :key="item.itemName" class="idp-nd-group">
-                    <h6 class="idp-nd-group-title">{{ item.itemName }}</h6>
-                    <!-- 紧凑卡片：一条记录一块，纵向堆叠（移动端不出横向滚动） -->
-                    <div v-if="compact">
-                      <div v-for="(row, ri) in item.rows" :key="ri" class="idp-nd-rowcard">
-                        <p class="idp-nd-rowcard-content">{{ row.content }}</p>
-                        <div class="idp-nd-rowcard-meta">
-                          <span>衡量标准：{{ row.measure || '—' }}</span>
-                          <span v-if="row.dueDate">完成时间：{{ row.dueDate }}</span>
-                        </div>
-                        <p class="idp-nd-rowcard-owners">责任人：{{ ownersStr(row) }}</p>
-                      </div>
-                    </div>
-                    <el-table v-else :data="item.rows" size="small">
-                      <el-table-column prop="content" label="具体内容" min-width="180" show-overflow-tooltip />
-                      <el-table-column prop="measure" label="衡量标准" min-width="130" show-overflow-tooltip />
-                      <el-table-column prop="dueDate" label="完成时间" width="90" />
-                      <el-table-column label="责任人" min-width="100">
-                        <template #default="{ row }">
-                          {{ row.owners?.map((o: IdpOwnerRef) => o.name).join('、') || '—' }}
-                        </template>
-                      </el-table-column>
-                    </el-table>
-                  </div>
-                </div>
+          <!-- 顶部列头：本人/上级各占一列，没提交也保留列位 -->
+          <div class="idp-nd-merge-col">
+            <h5 class="idp-nd-merge-col-title">
+              <template v-if="fillSlots[0].draft">
+                本人「{{ fillSlots[0].draft!.authorName }}」
+                <span class="idp-nd-draft-time">提交于 {{ fmtTime(fillSlots[0].draft!.submitTime) }}</span>
               </template>
-              <p v-else class="idp-nd-empty">这份草稿暂无明细内容</p>
+              <template v-else>本人（尚未提交）</template>
+            </h5>
+          </div>
+          <div class="idp-nd-merge-col">
+            <h5 class="idp-nd-merge-col-title">
+              <template v-if="fillSlots[1].draft">
+                上级「{{ fillSlots[1].draft!.authorName }}」
+                <span class="idp-nd-draft-time">提交于 {{ fmtTime(fillSlots[1].draft!.submitTime) }}</span>
+              </template>
+              <template v-else>上级（尚未提交）</template>
+            </h5>
+          </div>
+          <!-- 全集对齐（fillAlignedBlocks）：大类 × 能力项固定全列，
+               左右两格同能力项同行对齐，没填的显「没选择」 -->
+          <template v-for="block in fillAlignedBlocks" :key="block.cat">
+            <h6 class="idp-nd-cat-title idp-nd-cat-title-span">{{ CAT_NAMES[block.cat] }} ({{ block.cat }})</h6>
+            <template v-for="item in block.items" :key="item.itemName">
+              <p class="idp-nd-group-title idp-nd-group-title-span">{{ item.itemName }}</p>
+              <div class="idp-nd-merge-col idp-nd-merge-side is-my">
+                <template v-if="item.myRows.length">
+                  <div v-for="(row, ri) in item.myRows" :key="ri" class="idp-nd-rowcard">
+                    <p class="idp-nd-rowcard-content">{{ row.content }}</p>
+                    <div class="idp-nd-rowcard-meta">
+                      <span>衡量标准：{{ row.measure || '—' }}</span>
+                      <span v-if="row.dueDate">完成时间：{{ row.dueDate }}</span>
+                    </div>
+                    <p class="idp-nd-rowcard-owners">责任人：{{ ownersStr(row) }}</p>
+                  </div>
+                </template>
+                <p v-else class="idp-nd-empty">没选择</p>
+              </div>
+              <div class="idp-nd-merge-col idp-nd-merge-side is-leader">
+                <template v-if="item.leaderRows.length">
+                  <div v-for="(row, ri) in item.leaderRows" :key="ri" class="idp-nd-rowcard">
+                    <p class="idp-nd-rowcard-content">{{ row.content }}</p>
+                    <div class="idp-nd-rowcard-meta">
+                      <span>衡量标准：{{ row.measure || '—' }}</span>
+                      <span v-if="row.dueDate">完成时间：{{ row.dueDate }}</span>
+                    </div>
+                    <p class="idp-nd-rowcard-owners">责任人：{{ ownersStr(row) }}</p>
+                  </div>
+                </template>
+                <p v-else class="idp-nd-empty">没选择</p>
+              </div>
+            </template>
+          </template>
+          <template v-if="!fillAlignedBlocks.length">
+            <div class="idp-nd-merge-col">
+              <p class="idp-nd-empty">双方都还没提交草稿</p>
             </div>
-            <div v-else class="idp-nd-card idp-nd-card-pending">
-              <h4 class="idp-nd-card-title">{{ slot.role === 1 ? '本人' : '上级' }}尚未提交</h4>
-              <p class="idp-nd-empty">还没提交第二部分草稿</p>
+            <div class="idp-nd-merge-col">
+              <p class="idp-nd-empty">双方都还没提交草稿</p>
             </div>
           </template>
         </div>
@@ -723,6 +742,34 @@ const mergeAlignedBlocks = () => {
     return { cat, items }
   })
 }
+
+/**
+ * PC 双方填写节点全集对齐：大类（A/B/C 全列，不随草稿有无缺块）× 能力项（第一部分
+ * 选定序全集，草稿里多出的历史手填项追加在末尾防丢行）生成格子，双方各自取行，
+ * 没填就是空数组——模板显「没选择」。同一能力项在左右两列同行对齐，方便横向对比。
+ */
+const fillAlignedBlocks = computed(() => {
+  const myBlocks = mergeSlot(1)?.blocks ?? []
+  const leaderBlocks = mergeSlot(2)?.blocks ?? []
+  // 能力项全集：先第一部分选定序，草稿独有的（历史手填）追加防丢
+  const orderOf = new Map<string, number>()
+  ;(plan.value?.planItems ?? []).forEach((p, i) => orderOf.set(p.itemName, i))
+  const names = [...new Set<string>([
+    ...(plan.value?.planItems ?? []).map((p) => p.itemName),
+    ...myBlocks.flatMap((b) => b.items.map((i) => i.itemName)),
+    ...leaderBlocks.flatMap((b) => b.items.map((i) => i.itemName)),
+  ])].sort((a, b) => (orderOf.get(a) ?? 1e9) - (orderOf.get(b) ?? 1e9))
+  if (!names.length) return []
+  // A/B/C 三块固定全列：某人某大类没填任何行，块内格子显「没选择」
+  return (['A', 'B', 'C'] as const).map((cat) => ({
+    cat,
+    items: names.map((itemName) => ({
+      itemName,
+      myRows: myBlocks.find((b) => b.cat === cat)?.items.find((i) => i.itemName === itemName)?.rows ?? [],
+      leaderRows: leaderBlocks.find((b) => b.cat === cat)?.items.find((i) => i.itemName === itemName)?.rows ?? [],
+    })),
+  }))
+})
 
 /**
  * 紧凑模式（移动端）双方填写节点：按 大类 → 能力项 把本人/上级两方对齐成一张卡。
@@ -1303,12 +1350,24 @@ const periodCls = (s: number) => ({ 0: 'st-off', 1: 'st-blue', 2: 'st-green', 3:
   gap: 12px;
   align-items: start;
 }
-.idp-nd-fill-grid .idp-nd-card {
-  margin-bottom: 0;
+/* 全集对齐版：大类标题/能力项标题横跨两列，内容格两两同行排布 → 左右逐项对齐 */
+.idp-nd-fill-grid .idp-nd-cat-title-span,
+.idp-nd-fill-grid .idp-nd-group-title-span {
+  grid-column: 1 / -1;
 }
-/* 占位卡：虚线边框弱化，和已提交的实卡区分（选择器带前缀压过 .idp-nd-card 的 border 简写） */
-.idp-nd-fill-grid .idp-nd-card-pending {
-  border-style: dashed;
+.idp-nd-fill-grid .idp-nd-cat-title-span {
+  margin: 4px 0 0;
+}
+.idp-nd-fill-grid .idp-nd-group-title-span {
+  margin: 6px 0 0;
+}
+.idp-nd-fill-grid .idp-nd-merge-side.is-my .idp-nd-rowcard,
+.idp-nd-fill-grid .idp-nd-merge-side.is-leader .idp-nd-rowcard {
+  margin-bottom: 6px;
+}
+/* 列头/内容格复用合并列样式，去掉两侧内容格的独立底色干扰 */
+.idp-nd-fill-grid .idp-nd-merge-col {
+  padding: 10px 12px;
 }
 /* 合并生效：左两列=两个填报人的草稿，第三列=合并后计划（淡蓝底色突出最终结果） */
 .idp-nd-merge-grid {

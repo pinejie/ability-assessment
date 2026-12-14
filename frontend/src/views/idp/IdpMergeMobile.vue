@@ -43,6 +43,7 @@
                   </p>
                 </div>
                 <button v-if="!row.dropped" class="m-merge-adopt" @click="adoptSelf(row)">采用本人</button>
+
               </template>
               <p v-else class="m-merge-none">未填写</p>
             </div>

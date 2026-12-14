@@ -68,7 +68,7 @@
                     <span class="idp-merge-view-date">完成时间：{{ row.self.dueDate || '—' }}</span>
                   </div>
                   <div class="idp-merge-cell-foot">
-                    <el-button link type="primary" size="small" @click="adoptSelf(row)">
+                    <el-button v-if="!row.dropped" link type="primary" size="small" @click="adoptSelf(row)">
                       采用本人
                     </el-button>
                   </div>
@@ -88,7 +88,7 @@
                     <span class="idp-merge-view-date">完成时间：{{ row.leader.dueDate || '—' }}</span>
                   </div>
                   <div class="idp-merge-cell-foot">
-                    <el-button link type="primary" size="small" @click="adoptLeader(row)">
+                    <el-button v-if="!row.dropped" link type="primary" size="small" @click="adoptLeader(row)">
                       采用上级
                     </el-button>
                   </div>

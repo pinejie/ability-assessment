@@ -580,6 +580,7 @@ public class IdpPlanServiceImpl implements IdpPlanService {
             row.setAchieveWay(det.getAchieveWay());
             row.setReviewNode(det.getReviewNode());
             row.setStatus(det.getStatus());
+            row.setAdopted(det.getAdopted() == null ? 1 : det.getAdopted());
             row.setSort(det.getSort());
             List<IdpPlanVO.OwnerRef> owners = new ArrayList<>();
             for (Long rid : IdpOwnerIds.parse(detailMapper(), det.getOwnerIds())) {

@@ -65,6 +65,9 @@ public class IdpDetail {
     /** 0 未结转完成 / 1 已完成（批次侧状态汇合后的展示标记） */
     private Integer status;
 
+    /** 1 已采纳（进批次任务）/ 0 合并时未采用（仅档案留痕，不进任务）；存量行默认 1 */
+    private Integer adopted;
+
     /** 能力项 × A/B/C 分组内展示顺序 */
     private Integer sort;
 }

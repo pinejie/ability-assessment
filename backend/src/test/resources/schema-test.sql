@@ -492,6 +492,7 @@ CREATE TABLE IF NOT EXISTS uf_idp_detail (
     achieve_way VARCHAR(500),
     review_node VARCHAR(100),
     status INT DEFAULT 0 NOT NULL,
+    adopted INT DEFAULT 1 NOT NULL,
     sort INT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS IX_idp_detail ON uf_idp_detail(plan_id, category, sort);

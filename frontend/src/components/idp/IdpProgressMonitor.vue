@@ -125,16 +125,19 @@
             <div v-for="item in block.items" :key="item.itemName" class="idp-nd-merge-item">
               <p class="idp-nd-group-title">{{ item.itemName }}</p>
               <div class="idp-nd-merge-side idp-nd-merge-side-final">
-                <div v-for="(row, ri) in item.rows" :key="ri" class="idp-nd-rowcard">
-                  <p class="idp-nd-rowcard-content">{{ row.content }}</p>
-                  <div class="idp-nd-rowcard-meta">
-                    <span>衡量标准：{{ row.measure || '—' }}</span>
-                    <span v-if="row.dueDate">完成时间：{{ row.dueDate }}</span>
-                  </div>
-                  <p class="idp-nd-rowcard-owners">
-                    责任人：{{ ownersStr(row) }}
-                    <span class="idp-nd-rowcard-status" :class="TASK_STATUS[row.status ?? 0]?.cls">{{ TASK_STATUS[row.status ?? 0]?.name }}</span>
-                  </p>
+                <div v-for="(row, ri) in item.rows" :key="ri" class="idp-nd-rowcard" :class="{ 'is-dropped': row.adopted === 0 }">
+                  <template v-if="row.adopted !== 0">
+                    <p class="idp-nd-rowcard-content">{{ row.content }}</p>
+                    <div class="idp-nd-rowcard-meta">
+                      <span>衡量标准：{{ row.measure || '—' }}</span>
+                      <span v-if="row.dueDate">完成时间：{{ row.dueDate }}</span>
+                    </div>
+                    <p class="idp-nd-rowcard-owners">
+                      责任人：{{ ownersStr(row) }}
+                      <span class="idp-nd-rowcard-status" :class="TASK_STATUS[row.status ?? 0]?.cls">{{ TASK_STATUS[row.status ?? 0]?.name }}</span>
+                    </p>
+                  </template>
+                  <p v-else class="idp-nd-rowcard-dropped">不采用</p>
                 </div>
               </div>
             </div>
@@ -317,16 +320,19 @@
               <div class="idp-nd-merge-side idp-nd-merge-side-final">
                 <p class="idp-nd-merge-side-label">合并后</p>
                 <template v-if="item.mergedRows.length">
-                  <div v-for="(row, ri) in item.mergedRows" :key="ri" class="idp-nd-rowcard">
-                    <p class="idp-nd-rowcard-content">{{ row.content }}</p>
-                    <div class="idp-nd-rowcard-meta">
-                      <span>衡量标准：{{ row.measure || '—' }}</span>
-                      <span v-if="row.dueDate">完成时间：{{ row.dueDate }}</span>
-                    </div>
-                    <p class="idp-nd-rowcard-owners">
-                      责任人：{{ ownersStr(row) }}
-                      <span class="idp-nd-rowcard-status" :class="TASK_STATUS[row.status ?? 0]?.cls">{{ TASK_STATUS[row.status ?? 0]?.name }}</span>
-                    </p>
+                  <div v-for="(row, ri) in item.mergedRows" :key="ri" class="idp-nd-rowcard" :class="{ 'is-dropped': row.adopted === 0 }">
+                    <template v-if="row.adopted !== 0">
+                      <p class="idp-nd-rowcard-content">{{ row.content }}</p>
+                      <div class="idp-nd-rowcard-meta">
+                        <span>衡量标准：{{ row.measure || '—' }}</span>
+                        <span v-if="row.dueDate">完成时间：{{ row.dueDate }}</span>
+                      </div>
+                      <p class="idp-nd-rowcard-owners">
+                        责任人：{{ ownersStr(row) }}
+                        <span class="idp-nd-rowcard-status" :class="TASK_STATUS[row.status ?? 0]?.cls">{{ TASK_STATUS[row.status ?? 0]?.name }}</span>
+                      </p>
+                    </template>
+                    <p v-else class="idp-nd-rowcard-dropped">不采用</p>
                   </div>
                 </template>
                 <p v-else class="idp-nd-empty">未合并</p>
@@ -335,75 +341,65 @@
           </div>
         </template>
         <div v-else class="idp-nd-merge-grid">
-          <!-- 三列共用一套对齐块（mergeCompactBlocks）：同一能力项三列同行对齐，
-               某列该能力项没数据就显示占位——「没填就没填、没合并就没合并」 -->
-          <div v-for="block in mergeCompactBlocks" :key="block.cat" class="idp-nd-cat is-col-block">
-            <h6 class="idp-nd-cat-title">{{ CAT_NAMES[block.cat] }} ({{ block.cat }})</h6>
-            <div v-for="item in block.items" :key="item.itemName" class="idp-nd-merge-row">
-              <!-- 列1：本人草稿 -->
-              <div class="idp-nd-merge-col">
-                <p class="idp-nd-group-title">
-                  {{ item.itemName }}
-                  <template v-if="mergeSlot(1)"> · 「{{ mergeSlot(1)!.authorName }}」</template>
-                </p>
-                <template v-if="item.myRows.length">
-                  <el-table :data="item.myRows" size="small">
-                    <el-table-column prop="content" label="具体内容" min-width="130" show-overflow-tooltip />
-                    <el-table-column prop="measure" label="衡量标准" min-width="90" show-overflow-tooltip />
-                    <el-table-column label="责任人" min-width="70">
-                      <template #default="{ row }">
-                        {{ row.owners?.map((o: IdpOwnerRef) => o.name).join('、') || '—' }}
-                      </template>
-                    </el-table-column>
-                  </el-table>
-                </template>
-                <p v-else class="idp-nd-empty">未填写</p>
+          <!-- 三列逐行列出（mergeAlignedRows）：第1/2列 = 双方草稿全部行，
+               某人没填就显「未填写」；第3列 = 终稿全部行，不采用的标「不采用」 -->
+          <div class="idp-nd-merge-col">
+            <h5 class="idp-nd-merge-col-title">
+              <template v-if="mergeSlot(1)">{{ mergeSlot(1)!.authorRole === 1 ? '本人' : '上级' }}「{{ mergeSlot(1)!.authorName }}」</template>
+              <template v-else>本人</template>
+            </h5>
+            <template v-if="mergeAlignedRows.my.length">
+              <div v-for="(row, ri) in mergeAlignedRows.my" :key="'my' + ri" class="idp-nd-rowcard">
+                <p class="idp-nd-rowcard-content">{{ row.content }}</p>
+                <div class="idp-nd-rowcard-meta">
+                  <span>{{ row.itemName }}</span>
+                  <span>衡量标准：{{ row.measure || '—' }}</span>
+                </div>
+                <p class="idp-nd-rowcard-owners">责任人：{{ ownersStr(row) }}</p>
               </div>
-              <!-- 列2：上级草稿 -->
-              <div class="idp-nd-merge-col">
-                <p class="idp-nd-group-title">
-                  {{ item.itemName }}
-                  <template v-if="mergeSlot(2)"> · 「{{ mergeSlot(2)!.authorName }}」</template>
-                </p>
-                <template v-if="item.leaderRows.length">
-                  <el-table :data="item.leaderRows" size="small">
-                    <el-table-column prop="content" label="具体内容" min-width="130" show-overflow-tooltip />
-                    <el-table-column prop="measure" label="衡量标准" min-width="90" show-overflow-tooltip />
-                    <el-table-column label="责任人" min-width="70">
-                      <template #default="{ row }">
-                        {{ row.owners?.map((o: IdpOwnerRef) => o.name).join('、') || '—' }}
-                      </template>
-                    </el-table-column>
-                  </el-table>
-                </template>
-                <p v-else class="idp-nd-empty">未填写</p>
-              </div>
-              <!-- 列3：合并后（终稿明细） -->
-              <div class="idp-nd-merge-col idp-nd-merge-col-final">
-                <p class="idp-nd-group-title">{{ item.itemName }} · 合并后</p>
-                <template v-if="item.mergedRows.length">
-                  <el-table :data="item.mergedRows" size="small">
-                    <el-table-column prop="content" label="具体内容" min-width="130" show-overflow-tooltip />
-                    <el-table-column prop="measure" label="衡量标准" min-width="90" show-overflow-tooltip />
-                    <el-table-column prop="dueDate" label="完成时间" width="78" />
-                    <el-table-column label="责任人" min-width="70">
-                      <template #default="{ row }">
-                        {{ row.owners?.map((o: IdpOwnerRef) => o.name).join('、') || '—' }}
-                      </template>
-                    </el-table-column>
-                    <el-table-column label="状态" width="66">
-                      <template #default="{ row }">
-                        <span :class="TASK_STATUS[row.status ?? 0]?.cls">{{ TASK_STATUS[row.status ?? 0]?.name }}</span>
-                      </template>
-                    </el-table-column>
-                  </el-table>
-                </template>
-                <p v-else class="idp-nd-empty">未合并</p>
-              </div>
-            </div>
+            </template>
+            <p v-else class="idp-nd-empty">未填写</p>
           </div>
-          <!-- 三方全空：能力项都没填（整卡占位） -->
-          <p v-if="!mergeCompactBlocks.length" class="idp-nd-empty">双方均未填写，也未合并</p>
+          <div class="idp-nd-merge-col">
+            <h5 class="idp-nd-merge-col-title">
+              <template v-if="mergeSlot(2)">{{ mergeSlot(2)!.authorRole === 1 ? '本人' : '上级' }}「{{ mergeSlot(2)!.authorName }}」</template>
+              <template v-else>上级</template>
+            </h5>
+            <template v-if="mergeAlignedRows.leader.length">
+              <div v-for="(row, ri) in mergeAlignedRows.leader" :key="'ld' + ri" class="idp-nd-rowcard">
+                <p class="idp-nd-rowcard-content">{{ row.content }}</p>
+                <div class="idp-nd-rowcard-meta">
+                  <span>{{ row.itemName }}</span>
+                  <span>衡量标准：{{ row.measure || '—' }}</span>
+                </div>
+                <p class="idp-nd-rowcard-owners">责任人：{{ ownersStr(row) }}</p>
+              </div>
+            </template>
+            <p v-else class="idp-nd-empty">未填写</p>
+          </div>
+          <!-- 列3：终稿全部行（不采用也列出，只标不采用），淡褐底=最终结果 -->
+          <div class="idp-nd-merge-col idp-nd-merge-col-final">
+            <h5 class="idp-nd-merge-col-title">合并后</h5>
+            <template v-if="mergeAlignedRows.final.length">
+              <div v-for="(row, ri) in mergeAlignedRows.final" :key="'fn' + ri"
+                   class="idp-nd-rowcard" :class="{ 'is-dropped': row.adopted === 0 }">
+                <template v-if="row.adopted !== 0">
+                  <p class="idp-nd-rowcard-content">{{ row.content }}</p>
+                  <div class="idp-nd-rowcard-meta">
+                    <span>{{ row.itemName }}</span>
+                    <span>衡量标准：{{ row.measure || '—' }}</span>
+                    <span v-if="row.dueDate">完成时间：{{ row.dueDate }}</span>
+                  </div>
+                  <p class="idp-nd-rowcard-owners">
+                    责任人：{{ ownersStr(row) }}
+                    <span class="idp-nd-rowcard-status" :class="TASK_STATUS[row.status ?? 0]?.cls">{{ TASK_STATUS[row.status ?? 0]?.name }}</span>
+                  </p>
+                </template>
+                <p v-else class="idp-nd-rowcard-dropped">不采用</p>
+              </div>
+            </template>
+            <p v-else class="idp-nd-empty">未合并</p>
+          </div>
         </div>
       </template>
 
@@ -672,6 +668,18 @@ const groupByCat = (rows: IdpDetailRow[]) => {
 
 /** 合并后的计划明细，按 A/B/C 分组（同详情页 catBlocks 口径） */
 const detailBlocks = computed(() => groupByCat(plan.value?.details ?? []))
+
+/**
+ * 合并生效节点逐行清单：第1/2列 = 本人/上级草稿的**全部行**（没提交=空数组显占位），
+ * 第3列 = 终稿**全部行**（含不采用行，adopted=0 由模板标「不采用」）。
+ * 为什么逐行不按能力项聚合：用户要求行对行——填了几行列几行，缺的显占位，
+ * 不能只显示各自选的行、更不能把不采用行藏掉。
+ */
+const mergeAlignedRows = computed(() => ({
+  my: mergeSlot(1)?.blocks.flatMap(b => b.items.flatMap(i => i.rows)) ?? [],
+  leader: mergeSlot(2)?.blocks.flatMap(b => b.items.flatMap(i => i.rows)) ?? [],
+  final: plan.value?.details ?? [],
+}))
 
 /**
  * 紧凑模式（移动端）合并生效节点：按 大类 → 能力项 把三方数据对齐成一张卡。
@@ -1219,6 +1227,19 @@ const periodCls = (s: number) => ({ 0: 'st-off', 1: 'st-blue', 2: 'st-green', 3:
 }
 .idp-nd-rowcard-status {
   margin-left: 8px;
+}
+/* 未采用行：保留卡片占位但置灰，仅显示「不采用」 */
+.idp-nd-rowcard.is-dropped {
+  background: var(--color-bg, #f5f7fa);
+  border-style: dashed;
+  border-color: var(--color-border-light, #f0f1f3);
+  opacity: 0.65;
+}
+.idp-nd-rowcard-dropped {
+  margin: 0;
+  font-size: 11px;
+  color: var(--color-text-muted, #86909c);
+  letter-spacing: 1px;
 }
 /* 紧凑模式合并生效：能力项卡 + 三段对照（本人 / 上级 / 合并后），合并后段沿用 PC 合并列的淡褐底色 */
 .idp-nd-merge-item {

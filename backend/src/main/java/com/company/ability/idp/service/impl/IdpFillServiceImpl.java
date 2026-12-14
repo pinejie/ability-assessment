@@ -488,9 +488,40 @@ public class IdpFillServiceImpl implements IdpFillService {
             det.setAchieveWay(blankToNull(src.getAchieveWay()));
             det.setReviewNode(blankToNull(src.getReviewNode()));
             det.setStatus(0);
+            det.setAdopted(1);
             det.setSort(i + 1);
             detailMapper.insert(det);
             details.add(det);
+        }
+
+        // 未采用行（2026-12-14：行保留留痕，adopted=0 仅档案展示、不进批次任务）
+        if (req.getDroppedItems() != null && !req.getDroppedItems().isEmpty()) {
+            int dropSort = req.getItems().size();
+            for (IdpFillDTO.MergeItem src : req.getDroppedItems()) {
+                if (src.getCategory() == null || src.getCategory() < 1 || src.getCategory() > 3) {
+                    throw new BusinessException(400, "培养类别非法（1 在岗历练 / 2 他人辅导 / 3 课堂学习）");
+                }
+                IdpDetail det = new IdpDetail();
+                det.setDimensionId(dimensionId);
+                det.setPlanId(planId);
+                det.setItemId(src.getItemId());
+                det.setItemName(src.getItemName());
+                det.setTargetLevelName(blankToNull(src.getTargetLevelName()));
+                det.setCategory(src.getCategory());
+                // 留痕行保留合并时携带的内容快照；前端置空提交则为空串
+                det.setContent(src.getContent());
+                det.setMeasure(src.getMeasure());
+                det.setDueDate(src.getDueDate() == null ? java.time.LocalDate.now() : src.getDueDate());
+                try {
+                    det.setOwnerIds(IdpOwnerIds.format(src.getOwnerIds()));
+                } catch (IdpOwnerIds.OwnerIdsFormatException e) {
+                    det.setOwnerIds("[]");
+                }
+                det.setStatus(0);
+                det.setAdopted(0);
+                det.setSort(++dropSort);
+                detailMapper.insert(det);
+            }
         }
 
         // T6：区间①批次 = 全量复制明细（内容快照，生成后不可变）

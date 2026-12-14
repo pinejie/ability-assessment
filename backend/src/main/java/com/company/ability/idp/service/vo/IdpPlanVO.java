@@ -145,6 +145,8 @@ public final class IdpPlanVO {
         private String achieveWay;
         private String reviewNode;
         private Integer status;
+        /** 1 已采纳 / 0 合并时未采用（仅档案留痕）；存量行默认 1 */
+        private Integer adopted;
         private Integer sort;
     }
 

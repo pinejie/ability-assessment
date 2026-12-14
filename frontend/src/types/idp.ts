@@ -116,6 +116,8 @@ export interface IdpDetailRow {
   achieveWay?: string
   reviewNode?: string
   status?: number
+  /** 1 已采纳 / 0 合并时未采用（仅档案留痕）；存量行默认 1 */
+  adopted?: number
   sort: number
 }
 

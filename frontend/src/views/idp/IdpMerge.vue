@@ -108,7 +108,7 @@
                 <el-date-picker v-model="row.finalDueDate" type="date" value-format="YYYY-MM-DD"
                                 placeholder="完成时间" style="width: 220px"
                                 :class="{ 'is-missing': !row.finalDueDate }" />
-                <div v-if="group.rows.length > 1" class="idp-merge-cell-foot">
+                <div class="idp-merge-cell-foot">
                   <el-button link type="danger" size="small" @click="dropRow(group, row)">
                     不采用（移除）
                   </el-button>

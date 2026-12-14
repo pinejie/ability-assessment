@@ -172,8 +172,20 @@ export interface IdpPlanDetail {
   planItems: IdpPlanItemRow[]
   /** 执行中才有 */
   details?: IdpDetailRow[]
+  /** 双方草稿快照（状态 ≥1 才有；进度监控「双方填写」节点展示用） */
+  drafts?: IdpDraftSnapshot[]
   logs: IdpLogRow[]
   periods: IdpPeriodRow[]
+}
+
+/** 草稿快照（一方提交的第二部分明细整份留档，合并不删行） */
+export interface IdpDraftSnapshot {
+  /** 1 本人 / 2 上级 */
+  authorRole: 1 | 2
+  authorResourceId: number
+  authorName: string
+  submitTime: string
+  items: IdpDetailRow[]
 }
 
 // ------------------------------------------------ 接口 5/7：填写
@@ -235,6 +247,8 @@ export interface IdpReviewHead {
   reviewId: number
   reviewerId: number
   reviewerName: string
+  /** 脱敏后的展示名：无权知真名时为「责任人1/责任人2」 */
+  displayName?: string
   /** 1 本人复盘 / 2 责任人评价 */
   reviewerRole: 1 | 2
   content?: string
@@ -253,10 +267,18 @@ export interface IdpPeriodReviews {
   taskDone: number
   selfReview?: IdpReviewHead
   responsibleReviews: IdpReviewHead[]
+  /** 本人可点「复盘」（区间进行中且尚未提交） */
+  canSelfReview?: boolean
+  /** 查看者可点「评价」（本人是责任人且该区间未评过） */
+  canEvaluate?: boolean
+  /** 可评时的提交载荷：本人负责的本区间任务 */
+  evaluableTasks?: IdpReviewTaskRow[]
 }
 
 export interface IdpReviewsView {
   planId: number
+  /** 查看者角色：1 本人 / 2 上级 / 3 责任人 / 4 HR 等管理角色 */
+  viewerRole?: 1 | 2 | 3 | 4
   periods: IdpPeriodReviews[]
 }
 
@@ -422,4 +444,31 @@ export interface IdpResponsibleReviewRequest {
   planId: number
   periodId: number
   items: { taskId: number; comment?: string }[]
+}
+
+// ------------------------------------------------ 个人工作台（我的发展页）
+
+/** 待办类型：与消息提醒一一对应，办完消失 */
+export type IdpTodoType = 1 | 2 | 3 | 4 | 5
+
+export interface IdpTodoRow {
+  /** 1 填第一部分 / 2 填行动计划 / 3 合并 / 4 复盘 / 5 评价 */
+  type: IdpTodoType
+  /** 类型名（填写/合并/复盘/评价），徽标用 */
+  typeName: string
+  planId: number
+  planName: string
+  resourceId?: number
+  resourceName?: string
+  summary: string
+  periodNo?: number
+  taskCount?: number
+  /** 截止日（复盘/评价类才有） */
+  dueDate?: string
+}
+
+export interface IdpMyWorkspace {
+  todos: IdpTodoRow[]
+  myPlans: IdpPlanRow[]
+  subPlans: IdpPlanRow[]
 }

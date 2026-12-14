@@ -66,6 +66,12 @@ public class IdpReviewServiceImpl implements IdpReviewService {
     static final int ROLE_SELF_REVIEW = 1;
     static final int ROLE_RESPONSIBLE = 2;
 
+    /** 查看者角色（viewerRole）：本人 / 上级 / 责任人 / HR 等管理角色 */
+    static final int V_SELF = 1;
+    static final int V_LEADER = 2;
+    static final int V_OWNER = 3;
+    static final int V_ADMIN = 4;
+
     /** uf_idp_review_period.status */
     static final int P_NOT_START = 0;
     static final int P_ACTIVE = 1;
@@ -96,16 +102,51 @@ public class IdpReviewServiceImpl implements IdpReviewService {
     public IdpReviewVO.ReviewsView reviews(Long planId) {
         LoginUser user = requireLogin();
         IdpPlan plan = requirePlan(planId);
+        int viewerRole = viewerRoleOf(plan, user);
         requireReadable(plan, user);
 
         IdpReviewVO.ReviewsView view = new IdpReviewVO.ReviewsView();
         view.setPlanId(planId);
-        view.setPeriods(buildPeriodReviews(planId));
+        view.setViewerRole(viewerRole);
+        view.setPeriods(buildPeriodReviews(plan, user, viewerRole));
         return view;
     }
 
-    /** 按区间分组装复盘记录：区间行 + 批次统计 + 本人复盘 + 责任人评价 */
-    private List<IdpReviewVO.PeriodReviews> buildPeriodReviews(Long planId) {
+    /** 查看者角色：1 本人 / 2 上级 / 3 责任人 / 4 HR/维度管理员（可能同时多角色，本人 > 上级 > 责任人 > HR） */
+    private int viewerRoleOf(IdpPlan plan, LoginUser user) {
+        long uid = user.resourceId();
+        if (uid == plan.getResourceId()) {
+            return 1;
+        }
+        if (uid == plan.getLeaderResourceId()) {
+            return 2;
+        }
+        if (isOwnerOfPlan(plan.getId(), uid)) {
+            return 3;
+        }
+        return 4;
+    }
+
+    /** 该计划的批次任务 owner_ids 是否含 uid */
+    private boolean isOwnerOfPlan(Long planId, long uid) {
+        String ownerExpr = IdpOwnerIds.stripBracketsExpr("owner_ids");
+        List<String> patterns = IdpOwnerIds.likePatterns(uid);
+        Integer cnt = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM uf_idp_task WHERE plan_id = ?"
+                        + " AND (" + ownerExpr + " LIKE ? OR " + ownerExpr + " LIKE ?"
+                        + " OR " + ownerExpr + " LIKE ?)",
+                Integer.class,
+                new Object[]{planId, patterns.get(0), patterns.get(1), patterns.get(2)});
+        return cnt != null && cnt > 0;
+    }
+
+    /**
+     * 按区间分组装复盘记录：区间行 + 批次统计 + 本人复盘 + 责任人评价。
+     * <p>姓名脱敏规则：本人看责任人 → 「责任人1/责任人2」（序号按提交顺序）；
+     * 责任人看他人评价 → 同样脱敏，只有自己的那条给真名；上级/HR → 真名。</p>
+     */
+    private List<IdpReviewVO.PeriodReviews> buildPeriodReviews(IdpPlan plan, LoginUser user, int viewerRole) {
+        Long planId = plan.getId();
         List<IdpReviewPeriod> periods = periodMapper.selectList(
                 new LambdaQueryWrapper<IdpReviewPeriod>()
                         .eq(IdpReviewPeriod::getPlanId, planId)
@@ -138,6 +179,7 @@ public class IdpReviewServiceImpl implements IdpReviewService {
             }
         }
         Map<Long, String> nameCache = new HashMap<>();
+        long uid = user.resourceId();
 
         List<IdpReviewVO.PeriodReviews> result = new ArrayList<>(periods.size());
         for (IdpReviewPeriod rp : periods) {
@@ -159,18 +201,81 @@ public class IdpReviewServiceImpl implements IdpReviewService {
 
             List<IdpReview> headsOfPeriod = byPeriod.getOrDefault(rp.getId(), List.of());
             List<IdpReviewVO.ReviewHead> responsible = new ArrayList<>();
+            boolean selfSubmitted = headsOfPeriod.stream()
+                    .anyMatch(h -> h.getReviewerRole() == ROLE_SELF_REVIEW);
+            boolean viewerEvaluated = headsOfPeriod.stream()
+                    .anyMatch(h -> h.getReviewerRole() == ROLE_RESPONSIBLE && h.getReviewerId() == uid);
+            // 责任人序号（脱敏用）：按提交顺序在本区间内编号，同一个人评多个区间编号可不同
+            int respNo = 0;
             for (IdpReview head : headsOfPeriod) {
                 IdpReviewVO.ReviewHead vo = toHeadVo(head, itemsByReview.get(head.getId()), nameCache);
                 if (head.getReviewerRole() == ROLE_SELF_REVIEW) {
                     row.setSelfReview(vo);
-                } else {
-                    responsible.add(vo);
+                    continue;
                 }
+                respNo++;
+                boolean known = viewerRole == V_LEADER || viewerRole == V_ADMIN
+                        || head.getReviewerId() == uid;
+                if (!known) {
+                    vo.setReviewerName(null);
+                    vo.setReviewerId(null);
+                }
+                vo.setDisplayName(known
+                        ? realName(head.getReviewerId(), nameCache)
+                        : "责任人" + respNo);
+                responsible.add(vo);
             }
             row.setResponsibleReviews(responsible);
+            // 按钮标志：
+            // 「复盘」只给本人（培养对象），区间进行中且本人尚未提交——与提交接口的校验完全同判
+            row.setCanSelfReview(viewerRole == V_SELF
+                    && rp.getStatus() == P_ACTIVE && !selfSubmitted);
+            // 「评价」只给责任人，且该区间本人尚未评过（区间未开始也不能评，与提交接口同判）
+            row.setCanEvaluate(viewerRole == V_OWNER
+                    && rp.getStatus() != P_NOT_START && !viewerEvaluated);
+            if (Boolean.TRUE.equals(row.getCanEvaluate())) {
+                row.setEvaluableTasks(evaluableTasks(planId, rp.getId(), uid));
+            }
             result.add(row);
         }
         return result;
+    }
+
+    /** 责任人真名（脱敏判定通过后才展示） */
+    private String realName(Long reviewerId, Map<Long, String> nameCache) {
+        return nameCache.computeIfAbsent(reviewerId, rid ->
+                jdbc.queryForObject(
+                        "SELECT lastname FROM HrmResource WHERE id = ?", String.class, rid));
+    }
+
+    /** 查看者（责任人）在本区间负责的任务（owner_ids 含本人），供评价弹窗逐条提交 */
+    private List<IdpReviewVO.ReviewTaskRow> evaluableTasks(Long planId, Long periodId, long uid) {
+        return taskMapper.selectList(new LambdaQueryWrapper<IdpTask>()
+                        .eq(IdpTask::getPlanId, planId)
+                        .eq(IdpTask::getPeriodId, periodId)
+                        .orderByAsc(IdpTask::getSort))
+                .stream()
+                .filter(t -> {
+                    try {
+                        return IdpOwnerIds.parse(t.getOwnerIds()).contains(uid);
+                    } catch (Exception e) {
+                        // 历史脏数据按无此责任人处理，与读侧宽容一致
+                        return false;
+                    }
+                })
+                .map(t -> {
+                    IdpReviewVO.ReviewTaskRow row = new IdpReviewVO.ReviewTaskRow();
+                    row.setTaskId(t.getId());
+                    row.setDetailId(t.getDetailId());
+                    row.setItemName(t.getItemName());
+                    row.setCategory(t.getCategory());
+                    row.setContent(t.getContent());
+                    row.setMeasure(t.getMeasure());
+                    row.setStatus(t.getStatus());
+                    row.setPlanDueDate(t.getPlanDueDate());
+                    row.setFinishDate(t.getFinishDate());
+                    return row;
+                }).toList();
     }
 
     private IdpReviewVO.ReviewHead toHeadVo(IdpReview head, List<IdpReviewItem> items,
@@ -181,9 +286,7 @@ public class IdpReviewServiceImpl implements IdpReviewService {
         vo.setReviewerRole(head.getReviewerRole());
         vo.setContent(head.getContent());
         vo.setSubmitTime(head.getSubmitTime());
-        vo.setReviewerName(nameCache.computeIfAbsent(head.getReviewerId(), rid ->
-                jdbc.queryForObject(
-                        "SELECT lastname FROM HrmResource WHERE id = ?", String.class, rid)));
+        vo.setReviewerName(realName(head.getReviewerId(), nameCache));
         List<IdpReviewVO.ReviewItemRow> rows = new ArrayList<>();
         if (items != null) {
             for (IdpReviewItem item : items) {

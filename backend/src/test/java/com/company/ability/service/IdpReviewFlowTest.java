@@ -503,6 +503,115 @@ class IdpReviewFlowTest {
                 + " AND action = '责任人评价'"));
     }
 
+    // ================================================================ 复盘记录脱敏与按钮（2026-12-13）
+
+    @Test
+    @DisplayName("复盘记录：本人看责任人评价脱敏为责任人1/责任人2；上级/责任人本人看真名；按钮标志正确")
+    void reviewsMaskingAndFlags() {
+        advanceToExecuting();
+        // 本人先提交区间①复盘（触发通知责任人）
+        PaTestData.loginAs(SELF, "zhangbc");
+        IdpReviewVO.ReviewFillView fill = reviewService.reviewFill(planId, null);
+        reviewService.submitSelfReview(planId, selfReviewReq(fill));
+        // 责任人评价区间①
+        PaTestData.loginAs(OWNER, "wangjia");
+        reviewService.submitResponsibleReview(responsibleReq());
+
+        // 本人：责任人评价脱敏为「责任人1」；自己的复盘给真名
+        PaTestData.loginAs(SELF, "zhangbc");
+        IdpReviewVO.ReviewsView selfView = reviewService.reviews(planId);
+        assertEquals(1, selfView.getViewerRole());
+        IdpReviewVO.PeriodReviews selfP1 = selfView.getPeriods().stream()
+                .filter(p -> p.getPeriodNo() == 1).findFirst().orElseThrow();
+        assertEquals(1, selfP1.getResponsibleReviews().size());
+        assertEquals("责任人1", selfP1.getResponsibleReviews().get(0).getDisplayName());
+        assertNull(selfP1.getResponsibleReviews().get(0).getReviewerName(), "本人视角不应拿到真名");
+        assertNull(selfP1.getResponsibleReviews().get(0).getReviewerId(), "本人视角不应拿到 reviewerId");
+        // 区间①本人已提交复盘 → canSelfReview=false；区间②进行中未提交 → true
+        assertFalse(selfP1.getCanSelfReview());
+        IdpReviewVO.PeriodReviews selfP2 = selfView.getPeriods().stream()
+                .filter(p -> p.getPeriodNo() == 2).findFirst().orElseThrow();
+        assertTrue(selfP2.getCanSelfReview());
+        assertFalse(selfP2.getCanEvaluate(), "本人不是责任人，不给评价按钮");
+        // 评价过的区间给「查看」数据源：selfReview 非空
+        assertNotNull(selfP1.getSelfReview());
+
+        // 上级：看真名；canSelfReview=false
+        PaTestData.loginAs(LEADER, "u" + LEADER);
+        IdpReviewVO.ReviewsView leaderView = reviewService.reviews(planId);
+        assertEquals(2, leaderView.getViewerRole());
+        IdpReviewVO.PeriodReviews leaderP1 = leaderView.getPeriods().stream()
+                .filter(p -> p.getPeriodNo() == 1).findFirst().orElseThrow();
+        assertEquals("王甲", leaderP1.getResponsibleReviews().get(0).getDisplayName(),
+                "上级看责任人真名");
+
+        // 责任人：自己的评价给真名；canEvaluate=false（已评过）；区间② canEvaluate=true
+        PaTestData.loginAs(OWNER, "wangjia");
+        IdpReviewVO.ReviewsView ownerView = reviewService.reviews(planId);
+        assertEquals(3, ownerView.getViewerRole());
+        IdpReviewVO.PeriodReviews ownerP1 = ownerView.getPeriods().stream()
+                .filter(p -> p.getPeriodNo() == 1).findFirst().orElseThrow();
+        assertEquals("王甲", ownerP1.getResponsibleReviews().get(0).getDisplayName(),
+                "责任人看自己的评价给真名");
+        assertFalse(ownerP1.getCanEvaluate());
+        assertFalse(ownerP1.getCanSelfReview(), "责任人不是培养对象，不给复盘按钮");
+        IdpReviewVO.PeriodReviews ownerP2 = ownerView.getPeriods().stream()
+                .filter(p -> p.getPeriodNo() == 2).findFirst().orElseThrow();
+        assertTrue(ownerP2.getCanEvaluate());
+        assertEquals(1, ownerP2.getEvaluableTasks().size(),
+                "区间②只结转 1 条未完成任务（sort=1 标完成不结转），责任人 = OWNER");
+
+        // HR：看真名，按钮都不给
+        PaTestData.loginAs(HR, "hr-admin");
+        IdpReviewVO.ReviewsView hrView = reviewService.reviews(planId);
+        assertEquals(4, hrView.getViewerRole());
+        IdpReviewVO.PeriodReviews hrP2 = hrView.getPeriods().stream()
+                .filter(p -> p.getPeriodNo() == 2).findFirst().orElseThrow();
+        assertFalse(hrP2.getCanSelfReview());
+        assertFalse(hrP2.getCanEvaluate());
+    }
+
+    @Test
+    @DisplayName("复盘记录：多位责任人按提交顺序编号责任人1/2；本人视角全部脱敏")
+    void reviewsMaskingMultipleOwners() {
+        advanceToExecuting();
+        // 造第二个责任人：给区间① sort=2 的任务加 owner
+        Long t2 = jdbc.queryForObject(
+                "SELECT id FROM uf_idp_task WHERE plan_id = ? AND period_id = ? AND sort = 2",
+                Long.class, planId, periodId(1));
+        jdbc.update("UPDATE uf_idp_task SET owner_ids = '["
+                + OWNER + "," + PaTestData.LEADER + ",]' WHERE id = ?", t2);
+        PaTestData.loginAs(SELF, "zhangbc");
+        IdpReviewVO.ReviewFillView fill = reviewService.reviewFill(planId, null);
+        reviewService.submitSelfReview(planId, selfReviewReq(fill));
+        // OWNER 先评，LEADER 后评（LEADER 现在是 t2 的责任人）
+        PaTestData.loginAs(OWNER, "wangjia");
+        reviewService.submitResponsibleReview(responsibleReq());
+        PaTestData.loginAs(LEADER, "u" + LEADER);
+        IdpReviewDTO.ResponsibleReviewRequest req = new IdpReviewDTO.ResponsibleReviewRequest();
+        req.setPlanId(planId);
+        req.setPeriodId(periodId(1));
+        IdpReviewDTO.ResponsibleReviewItem item = new IdpReviewDTO.ResponsibleReviewItem();
+        item.setTaskId(t2);
+        item.setComment("进度正常");
+        req.setItems(List.of(item));
+        reviewService.submitResponsibleReview(req);
+
+        // 本人视角：按提交顺序 = 责任人1（OWNER）、责任人2（LEADER）
+        PaTestData.loginAs(SELF, "zhangbc");
+        IdpReviewVO.ReviewsView view = reviewService.reviews(planId);
+        IdpReviewVO.PeriodReviews p1 = view.getPeriods().stream()
+                .filter(p -> p.getPeriodNo() == 1).findFirst().orElseThrow();
+        assertEquals(2, p1.getResponsibleReviews().size());
+        assertEquals("责任人1", p1.getResponsibleReviews().get(0).getDisplayName());
+        assertEquals("责任人2", p1.getResponsibleReviews().get(1).getDisplayName());
+        // 两条都拿不到真名与 reviewerId
+        for (IdpReviewVO.ReviewHead r : p1.getResponsibleReviews()) {
+            assertNull(r.getReviewerName());
+            assertNull(r.getReviewerId());
+        }
+    }
+
     // ================================================================ 夹具
 
     /** 发起一个按月计划（1/3/6 月），周期 2026 全年 */

@@ -5,6 +5,7 @@ import com.company.ability.dto.Result;
 import com.company.ability.idp.service.IdpPlanService;
 import com.company.ability.idp.service.dto.IdpPlanDTO;
 import com.company.ability.idp.service.vo.IdpPlanVO;
+import com.company.ability.idp.service.vo.IdpTodoVO;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
@@ -84,6 +85,12 @@ public class IdpPlanController {
     public Result<Void> urge(@PathVariable Long id, @RequestBody(required = false) IdpPlanDTO.UrgeRequest req) {
         planService.urge(id, req);
         return Result.success("已催办", null);
+    }
+
+    @Operation(summary = "个人工作台（我的发展页：待办 + 我的计划 + 下属的计划，按登录人算）")
+    @GetMapping("/my")
+    public Result<IdpTodoVO.MyView> myWorkspace() {
+        return Result.success(planService.myWorkspace());
     }
 
     @Operation(summary = "重新发起的预填数据（仅已作废计划，HR）")

@@ -1,0 +1,435 @@
+<template>
+  <div class="idp-my">
+    <div class="idp-my-head">
+      <div class="idp-my-head-row">
+        <PaBackLink size="pc" @click="goHome" />
+        <h1 class="idp-my-title">我的发展</h1>
+      </div>
+      <p class="idp-my-desc">
+        这里收拢所有与您有关的人才发展内容：待办、您的培养计划、下属的培养计划。
+        消息中心发过提醒的事都在待办里，处理完待办自动消失。
+      </p>
+    </div>
+
+    <el-tabs v-model="activeTab" class="idp-my-tabs">
+      <el-tab-pane name="todo">
+        <template #label>
+          <span class="tab-label">
+            待办
+            <span v-if="todos.length" class="tab-count is-todo">{{ todos.length }}</span>
+          </span>
+        </template>
+
+        <p class="tab-desc">
+          需要您办理的事项——消息中心发过提醒的都在这里：填第一部分、填行动计划、合并终稿、区间复盘、任务评价。办完对应待办即消失。
+        </p>
+
+        <div v-if="todos.length" class="todo-list">
+          <button
+            v-for="t in todos"
+            :key="t.type + '-' + t.planId + '-' + (t.periodNo ?? '')"
+            class="todo-row"
+            @click="goTodo(t)"
+          >
+            <span class="todo-badge" :class="badgeCls(t.type)">{{ t.typeName }}</span>
+            <span class="todo-main">
+              <span class="todo-t1">「{{ t.planName }}」{{ t.summary }}</span>
+              <span v-if="t.resourceName" class="todo-t2">相关人：{{ t.resourceName }}</span>
+            </span>
+            <span v-if="t.dueDate" class="todo-due" :class="{ 'is-overdue': isOverdue(t) }">
+              {{ isOverdue(t) ? '已过截止' : `截止 ${t.dueDate}` }}
+            </span>
+            <span class="todo-arrow">›</span>
+          </button>
+        </div>
+
+        <el-empty v-else-if="!loading" description="没有需要您处理的事项">
+          <p class="empty-hint">消息中心发过提醒的事都办完了。新的提醒出现时，待办会重新列出。</p>
+        </el-empty>
+      </el-tab-pane>
+
+      <el-tab-pane name="mine">
+        <template #label>
+          <span class="tab-label">
+            我的计划
+            <span v-if="myPlans.length" class="tab-count">{{ myPlans.length }}</span>
+          </span>
+        </template>
+
+        <p class="tab-desc">我是培养对象的计划，列与 HR 管理列表一致；操作按钮按我的角色出现（无 HR 专属操作）。</p>
+
+        <el-table v-if="myPlans.length" v-loading="loading" :data="myPlans" border>
+          <el-table-column prop="resourceName" label="姓名" width="90" />
+          <el-table-column label="部门/岗位" min-width="150" show-overflow-tooltip>
+            <template #default="{ row }">
+              {{ row.departmentName }}<template v-if="row.postName"> / {{ row.postName }}</template>
+            </template>
+          </el-table-column>
+          <el-table-column prop="planName" label="计划名" min-width="190" show-overflow-tooltip />
+          <el-table-column label="周期" width="160">
+            <template #default="{ row }">{{ row.periodStart }} ~ {{ row.periodEnd }}</template>
+          </el-table-column>
+          <el-table-column label="状态" width="130">
+            <template #default="{ row }">
+              <IdpLampBand :status="row.status" :end-type="row.endType" size="mini" />
+              <IdpStatusTag :status="row.status" />
+            </template>
+          </el-table-column>
+          <el-table-column label="总进度" width="140">
+            <template #default="{ row }">
+              <div class="prog">
+                <div class="prog-bar"><div class="prog-fill" :style="{ width: (row.totalProgress || 0) + '%' }" /></div>
+                <span class="prog-num">{{ row.donePeriodCount || 0 }}/{{ row.totalPeriodCount || 0 }}</span>
+              </div>
+            </template>
+          </el-table-column>
+          <el-table-column label="标记" width="100">
+            <template #default="{ row }">
+              <span v-if="row.pendingFlag" class="pending-flag">{{ row.pendingFlag }}</span>
+              <span v-else class="muted">—</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="操作" width="140" fixed="right">
+            <template #default="{ row }">
+              <el-button
+                v-if="row.status === 1"
+                link type="primary"
+                @click="router.push(`/idp/plans/${row.id}/fill`)"
+              >去填写</el-button>
+              <el-button
+                v-if="row.status === 3"
+                link type="primary"
+                @click="router.push(`/idp/reviews/${row.id}`)"
+              >去复盘</el-button>
+              <el-button link type="primary" @click="router.push(`/idp/plans/${row.id}`)">详情</el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+
+        <el-empty v-else-if="!loading" description="还没有您作为培养对象的计划">
+          <p class="empty-hint">人力资源部为您发起培养计划后，这里会显示计划内容与进度。</p>
+        </el-empty>
+      </el-tab-pane>
+
+      <el-tab-pane v-if="hasSubs" name="subs">
+        <template #label>
+          <span class="tab-label">
+            下属的计划
+            <span v-if="subPlans.length" class="tab-count">{{ subPlans.length }}</span>
+          </span>
+        </template>
+
+        <p class="tab-desc">我是直接上级的计划，列与 HR 管理列表一致；「填第一部分 / 去填写 / 去合并」按状态出现，其余只读详情。</p>
+
+        <el-table v-if="subPlans.length" v-loading="loading" :data="subPlans" border>
+          <el-table-column prop="resourceName" label="姓名" width="90" />
+          <el-table-column label="部门/岗位" min-width="150" show-overflow-tooltip>
+            <template #default="{ row }">
+              {{ row.departmentName }}<template v-if="row.postName"> / {{ row.postName }}</template>
+            </template>
+          </el-table-column>
+          <el-table-column prop="planName" label="计划名" min-width="190" show-overflow-tooltip />
+          <el-table-column label="周期" width="160">
+            <template #default="{ row }">{{ row.periodStart }} ~ {{ row.periodEnd }}</template>
+          </el-table-column>
+          <el-table-column label="状态" width="130">
+            <template #default="{ row }">
+              <IdpLampBand :status="row.status" :end-type="row.endType" size="mini" />
+              <IdpStatusTag :status="row.status" />
+            </template>
+          </el-table-column>
+          <el-table-column label="总进度" width="140">
+            <template #default="{ row }">
+              <div class="prog">
+                <div class="prog-bar"><div class="prog-fill" :style="{ width: (row.totalProgress || 0) + '%' }" /></div>
+                <span class="prog-num">{{ row.donePeriodCount || 0 }}/{{ row.totalPeriodCount || 0 }}</span>
+              </div>
+            </template>
+          </el-table-column>
+          <el-table-column label="标记" width="100">
+            <template #default="{ row }">
+              <span v-if="row.pendingFlag" class="pending-flag">{{ row.pendingFlag }}</span>
+              <span v-else class="muted">—</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="操作" width="150" fixed="right">
+            <template #default="{ row }">
+              <el-button
+                v-if="row.status === 0"
+                link type="primary"
+                @click="router.push(`/idp/plans/${row.id}/part1`)"
+              >填第一部分</el-button>
+              <el-button
+                v-if="row.status === 1"
+                link type="primary"
+                @click="router.push(`/idp/plans/${row.id}/fill`)"
+              >去填写</el-button>
+              <el-button
+                v-if="row.status === 2"
+                link type="primary"
+                @click="router.push(`/idp/plans/${row.id}/merge`)"
+              >去合并</el-button>
+              <el-button link type="primary" @click="router.push(`/idp/plans/${row.id}`)">详情</el-button>
+            </template>
+          </el-table-column>
+        </el-table>
+
+        <el-empty v-else-if="!loading" description="暂无由您担任上级的计划" />
+      </el-tab-pane>
+    </el-tabs>
+
+    <!-- 加载失败整页重试 -->
+    <div v-if="loadError" class="idp-my-error">
+      <el-result icon="error" title="加载失败" sub-title="与您有关的发展内容没能取回来">
+        <template #extra>
+          <el-button type="primary" @click="load">重新加载</el-button>
+        </template>
+      </el-result>
+    </div>
+  </div>
+</template>
+
+<script setup lang="ts">
+/**
+ * 我的发展（个人工作台，PC 版）：不挂菜单、所有人可访问。
+ *
+ * <p>三个标签：待办（消息提醒的镜像：发过提醒的事都在，办完消失）/
+ * 我的计划 / 下属的计划（下属 tab 仅在有下属计划时出现——
+ * 没有下属常驻一个空 tab 等于提醒人「你没有下属」，与「我的测评」同款处理）。</p>
+ *
+ * <p>取数一个接口（GET /idp/plans/my）一次带回三块；路由标 noDimension：
+ * 按登录人取数、跨维度汇总，顶栏维度开关无意义，也不受维度门控挡人。</p>
+ */
+import { computed, onMounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
+import { getIdpMyWorkspace } from '@/api/idp'
+import type { IdpTodoRow, IdpTodoType } from '@/types/idp'
+import type { IdpPlanRow } from '@/types/idp'
+import IdpStatusTag from '@/components/idp/IdpStatusTag.vue'
+import IdpLampBand from '@/components/idp/IdpLampBand.vue'
+import PaBackLink from '@/components/PaBackLink.vue'
+
+const router = useRouter()
+
+/** 裸页没有侧栏菜单，返回链接直接回系统首页 */
+const goHome = () => router.push('/')
+const loading = ref(true)
+const loadError = ref(false)
+const activeTab = ref('todo')
+const todos = ref<IdpTodoRow[]>([])
+const myPlans = ref<IdpPlanRow[]>([])
+const subPlans = ref<IdpPlanRow[]>([])
+
+const hasSubs = computed(() => subPlans.value.length > 0)
+
+const badgeCls = (type: IdpTodoType) =>
+  ({ 1: 'is-part1', 2: 'is-fill', 3: 'is-merge', 4: 'is-review', 5: 'is-eval' })[type] ?? 'is-fill'
+
+const isOverdue = (t: IdpTodoRow) => !!t.dueDate && t.dueDate < new Date().toISOString().slice(0, 10)
+
+const goTodo = (t: IdpTodoRow) => {
+  switch (t.type) {
+    case 1: router.push(`/idp/plans/${t.planId}/part1`); break
+    case 2: router.push(`/idp/plans/${t.planId}/fill`); break
+    case 3: router.push(`/idp/plans/${t.planId}/merge`); break
+    case 4: router.push(`/idp/reviews/${t.planId}`); break
+    case 5: router.push('/idp/responsible'); break
+  }
+}
+
+const load = async () => {
+  loading.value = true
+  loadError.value = false
+  try {
+    const view = await getIdpMyWorkspace()
+    todos.value = view.todos
+    myPlans.value = view.myPlans
+    subPlans.value = view.subPlans
+  } catch {
+    loadError.value = true
+  } finally {
+    loading.value = false
+  }
+}
+
+onMounted(load)
+</script>
+
+<style scoped>
+.idp-my {
+  max-width: 1160px;
+  margin: 0 auto;
+  padding: 20px 24px 48px;
+}
+.idp-my-head-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.idp-my-title {
+  font-size: 20px;
+  font-weight: 600;
+  margin: 0;
+}
+.idp-my-desc {
+  font-size: 13px;
+  color: var(--color-text-secondary, #4e5969);
+  margin: 6px 0 0;
+  line-height: 1.7;
+}
+.idp-my-tabs {
+  margin-top: 16px;
+}
+.tab-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.tab-count {
+  min-width: 18px;
+  height: 18px;
+  line-height: 18px;
+  border-radius: 9px;
+  background: var(--color-border, #e5e6eb);
+  color: var(--color-text-secondary, #4e5969);
+  font-size: 11px;
+  text-align: center;
+  padding: 0 5px;
+}
+.tab-count.is-todo {
+  background: #fff7e8;
+  color: #d25f00;
+}
+.tab-desc {
+  font-size: 12px;
+  color: var(--color-text-muted, #86909c);
+  margin: 0 0 14px;
+}
+
+/* 待办行 */
+.todo-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.todo-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  text-align: left;
+  background: var(--color-card, #fff);
+  border: 1px solid transparent;
+  border-radius: 10px;
+  box-shadow: 0 1px 3px rgba(29, 33, 41, 0.05);
+  padding: 13px 18px;
+  cursor: pointer;
+  font-family: inherit;
+  font-size: 14px;
+  color: var(--color-text, #1d2129);
+}
+.todo-row:hover {
+  border-color: var(--color-primary, #2563eb);
+}
+.todo-badge {
+  flex-shrink: 0;
+  font-size: 12px;
+  padding: 2px 10px;
+  border-radius: 4px;
+  white-space: nowrap;
+}
+.is-part1 {
+  color: #1d4ed8;
+  background: #e8f1ff;
+}
+.is-fill {
+  color: var(--color-primary, #2563eb);
+  background: var(--color-primary-light, #eff4ff);
+}
+.is-merge {
+  color: #d25f00;
+  background: #fff7e8;
+}
+.is-review {
+  color: #008c1e;
+  background: #e8ffea;
+}
+.is-eval {
+  color: #722ed1;
+  background: #f5eeff;
+}
+.todo-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.todo-t1 {
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.todo-t2 {
+  font-size: 12px;
+  color: var(--color-text-muted, #86909c);
+}
+.todo-due {
+  flex-shrink: 0;
+  font-size: 12px;
+  color: var(--color-text-muted, #86909c);
+}
+.todo-due.is-overdue {
+  color: var(--color-danger, #f53f3f);
+  background: #ffece8;
+  padding: 2px 8px;
+  border-radius: 4px;
+}
+.todo-arrow {
+  flex-shrink: 0;
+  color: var(--color-text-muted, #86909c);
+  font-size: 16px;
+}
+.empty-hint {
+  font-size: 12px;
+  color: var(--color-text-muted, #86909c);
+  line-height: 1.8;
+}
+
+/* 进度（表格内同款） */
+.prog {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.prog-bar {
+  width: 70px;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--color-border, #e5e6eb);
+  overflow: hidden;
+  flex-shrink: 0;
+}
+.prog-fill {
+  height: 100%;
+  background: var(--color-primary, #2563eb);
+  border-radius: 3px;
+}
+.prog-num {
+  font-size: 12px;
+  color: var(--color-text-secondary, #4e5969);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.pending-flag {
+  font-size: 12px;
+  color: #d25f00;
+}
+.muted {
+  color: var(--color-text-muted, #86909c);
+}
+.idp-my-error {
+  margin-top: 24px;
+}
+</style>

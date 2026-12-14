@@ -87,6 +87,19 @@ public final class IdpPlanVO {
         private List<LogRow> logs;
         /** 复盘区间列表（发起时已生成，执行前也可展示——灯带旁的区间表） */
         private List<PeriodRow> periods;
+        /** 双方草稿快照（状态 ≥1 时有数据；进度监控「双方填写」节点展示用） */
+        private List<DraftSnapshot> drafts;
+    }
+
+    /** 草稿快照（uf_idp_draft 整份 detail_json 反序列化；合并后行保留不删，历史可回放） */
+    @Data
+    public static class DraftSnapshot {
+        /** 1 本人 / 2 上级 */
+        private Integer authorRole;
+        private Long authorResourceId;
+        private String authorName;
+        private LocalDateTime submitTime;
+        private List<DetailRow> items;
     }
 
     @Data

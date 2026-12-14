@@ -13,22 +13,13 @@
     <div v-if="loading" class="m-idp-loading">加载中…</div>
 
     <template v-else-if="detail">
-      <!-- 区间列表（灯带旁的区间表，04 §3.4 过程跟踪） -->
-      <div class="m-idp-card">
-        <div class="m-idp-card-title-row">
-          <b>复盘区间</b>
-          <span class="m-idp-progress-num">{{ detail.donePeriodCount }}/{{ detail.totalPeriodCount }} · {{ detail.totalProgress || 0 }}%</span>
-        </div>
-        <div v-for="p in detail.periods" :key="p.id" class="m-idp-period">
-          <span class="m-idp-period-no">区间{{ p.periodNo }}</span>
-          <span class="m-idp-period-dates">{{ p.periodStart }} ~ {{ p.periodEnd }}</span>
-          <span :class="['m-idp-period-status', periodCls(p.status)]">{{ periodName(p.status) }}</span>
-          <button
-            v-if="p.status === 1"
-            class="m-idp-period-btn"
-            @click="goReview(p.id)"
-          >复盘</button>
-        </div>
+      <!-- 基本信息（与 PC 详情头部同字段，改为两列信息流） -->
+      <div class="m-idp-card m-idp-facts">
+        <div class="m-idp-fact"><span>培养对象</span><b>{{ detail.resourceName }}</b></div>
+        <div class="m-idp-fact"><span>部门岗位</span><b>{{ detail.departmentName }} / {{ detail.postName || '—' }}</b></div>
+        <div class="m-idp-fact"><span>直接上级</span><b>{{ detail.leaderName }}</b></div>
+        <div class="m-idp-fact"><span>周期</span><b>{{ detail.periodStart }} ~ {{ detail.periodEnd }}</b></div>
+        <div v-if="detail.endReason" class="m-idp-fact m-idp-fact-wide"><span>结束原因</span><b>{{ detail.endReason }}</b></div>
       </div>
 
       <!-- 上级待办（待上级填写/待合并） -->
@@ -42,59 +33,155 @@
         class="m-idp-action is-primary"
         @click="router.push(`/m/idp/plan/${planId}?merge=1`)"
       >去合并</button>
-      <!-- 双方填写中：上级自己那份也要填（移动填写页后续批次，暂走 PC 版整页） -->
+      <!-- 双方填写中：本人/上级各填各的草稿，直达移动填写页 -->
       <button
-        v-if="isLeader && detail.status === 1"
+        v-if="(isLeader || isSelf) && detail.status === 1"
         class="m-idp-action is-primary"
-        @click="router.push(`/idp/plans/${planId}/fill`)"
+        @click="router.push(`/m/idp/plan/${planId}/fill`)"
       >填写发展计划</button>
 
-      <!-- 发展计划明细（按能力项分组的明细卡） -->
-      <div v-if="detail.details?.length">
-        <h2 class="m-idp-section-title">发展计划</h2>
-        <div v-for="d in detail.details" :key="d.id" class="m-idp-card">
-          <div class="m-idp-card-head">
-            <b class="m-idp-card-title">{{ d.itemName }}</b>
-            <span :class="['m-idp-status', taskCls(d.status)]">{{ taskName(d.status) }}</span>
-          </div>
-          <p class="m-idp-card-cat">{{ catName(d.category) }}</p>
-          <p class="m-idp-card-content">{{ d.content }}</p>
-          <p class="m-idp-card-measure">衡量：{{ d.measure }}</p>
-          <div class="m-idp-card-foot">
-            <span>完成 {{ d.dueDate || '—' }}</span>
-            <span>{{ d.owners?.map(o => o.name).join('、') }}</span>
-          </div>
-        </div>
+      <!-- 三个区块：进度监控 / 发展计划 / 复盘记录（内容与 PC 详情页一致，布局重排为移动优先） -->
+      <div class="m-idp-tabs" role="tablist">
+        <button
+          v-for="t in TABS"
+          :key="t.key"
+          class="m-idp-tab"
+          :class="{ 'is-on': tab === t.key }"
+          role="tab"
+          :aria-selected="tab === t.key"
+          @click="tab = t.key"
+        >{{ t.label }}</button>
       </div>
 
-      <!-- 发展目标（执行前） -->
-      <template v-if="!detail.details?.length && detail.goals?.length">
-        <h2 class="m-idp-section-title">发展目标</h2>
-        <div class="m-idp-card">
-          <ol class="m-idp-goal-list">
-            <li v-for="g in detail.goals" :key="g.sort">{{ g.content }}</li>
-          </ol>
-          <ul class="m-idp-item-list">
-            <li v-for="pi in detail.planItems" :key="pi.id">
-              {{ pi.itemName }}（{{ pi.currentLevelName || '暂无' }} → {{ pi.targetLevelName || '—' }}）
-            </li>
-          </ul>
-        </div>
+      <!-- 进度监控：复用 PC 的 IdpProgressMonitor，宽栅格在本页降为单列 -->
+      <div v-if="tab === 'logs'" class="m-idp-card m-idp-mon">
+        <IdpProgressMonitor
+          :logs="detail.logs"
+          :status="detail.status"
+          :strategy="detail.reviewStrategy"
+          :periods="detail.periods"
+          :plan="detail"
+          :reviews="reviews?.periods ?? null"
+        />
+      </div>
+
+      <!-- 发展计划：大类 → 能力项 → 明细卡（PC 是宽表格，移动端改卡片） -->
+      <template v-if="tab === 'plan'">
+        <template v-if="detail.details?.length">
+          <div v-for="block in catBlocks" :key="block.cat" class="m-idp-cat-block">
+            <h3 class="m-idp-cat-title">{{ CAT_NAMES[block.cat] }} ({{ block.cat }})</h3>
+            <div v-for="item in block.items" :key="item.itemName" class="m-idp-group">
+              <h4 class="m-idp-group-title">{{ item.itemName }}</h4>
+              <div v-for="d in item.rows" :key="d.id" class="m-idp-card m-idp-detail-card">
+                <p class="m-idp-detail-content">{{ d.content }}</p>
+                <p v-if="d.measure" class="m-idp-detail-row"><span>衡量标准</span>{{ d.measure }}</p>
+                <div class="m-idp-detail-meta">
+                  <span>完成 {{ d.dueDate || '—' }}</span>
+                  <span>{{ d.owners?.map(o => o.name).join('、') || '—' }}</span>
+                </div>
+                <span :class="['m-idp-status', taskCls(d.status)]">{{ taskName(d.status) }}</span>
+              </div>
+            </div>
+          </div>
+        </template>
+        <template v-else-if="detail.goals?.length">
+          <!-- 合并生效前（草稿/双方填写/待合并）：展示第一部分的发展目标与能力项 -->
+          <div class="m-idp-card">
+            <h4 class="m-idp-group-title">发展目标</h4>
+            <ol class="m-idp-goal-list">
+              <li v-for="g in detail.goals" :key="g.sort">{{ g.content }}</li>
+            </ol>
+            <ul class="m-idp-item-list">
+              <li v-for="pi in detail.planItems" :key="pi.id">
+                {{ pi.itemName }}（{{ pi.currentLevelName || '暂无' }} → {{ pi.targetLevelName || '—' }}）
+              </li>
+            </ul>
+          </div>
+        </template>
+        <p v-else class="m-idp-empty">合并生效后这里展示最终计划明细</p>
       </template>
 
-      <!-- 复盘记录（详情页 M2 兼复盘引用） -->
-      <template v-if="reviews?.periods?.length">
-        <h2 class="m-idp-section-title">复盘记录</h2>
-        <div v-for="p in reviews.periods" :key="p.periodId" class="m-idp-card">
-          <div class="m-idp-card-head">
-            <b class="m-idp-card-title">区间{{ p.periodNo }}</b>
-            <span :class="['m-idp-status', periodCls(p.status)]">{{ periodName(p.status) }}</span>
+      <!-- 复盘记录：按区间分块，本人复盘 + 责任人评价；动作内联展开（不弹窗） -->
+      <template v-if="tab === 'reviews'">
+        <template v-if="reviews?.periods?.length">
+          <div v-for="p in reviews.periods" :key="p.periodId" class="m-idp-card">
+            <div class="m-idp-rev-head" @click="togglePeriod(p.periodId)">
+              <div class="m-idp-rev-title">
+                <b>区间{{ p.periodNo }}</b>
+                <span class="m-idp-rev-dates">{{ p.periodStart }} ~ {{ p.periodEnd }}</span>
+              </div>
+              <div class="m-idp-rev-sub">
+                <span :class="['m-idp-status', periodCls(p.status)]">{{ periodName(p.status) }}</span>
+                <span class="m-idp-rev-stat">任务 {{ p.taskDone }}/{{ p.taskTotal }} 完成</span>
+              </div>
+            </div>
+            <!-- 动作行：复盘 / 评价 / 查看（与 PC 同判据） -->
+            <div
+              v-if="p.canSelfReview || p.canEvaluate || p.selfReview || p.responsibleReviews?.length"
+              class="m-idp-rev-actions"
+            >
+              <button v-if="p.canSelfReview" class="m-idp-rev-btn" @click="goReview(p.periodId)">复盘</button>
+              <button v-if="p.canEvaluate" class="m-idp-rev-btn" @click="toggleEval(p.periodId)">评价</button>
+              <button
+                v-if="p.selfReview || p.responsibleReviews?.length"
+                class="m-idp-rev-btn"
+                @click="togglePeriod(p.periodId)"
+              >{{ openPeriods.has(p.periodId) ? '收起' : '查看' }}</button>
+            </div>
+
+            <!-- 展开：本人复盘 + 责任人评价 -->
+            <template v-if="openPeriods.has(p.periodId)">
+              <div v-if="p.selfReview" class="m-idp-rev-card">
+                <div class="m-idp-rev-card-head">本人复盘 · {{ p.selfReview.reviewerName }}<time>{{ fmt(p.selfReview.submitTime) }}</time></div>
+                <p v-if="p.selfReview.content" class="m-idp-rev-content">{{ p.selfReview.content }}</p>
+                <ul class="m-idp-rev-items">
+                  <li v-for="it in p.selfReview.items" :key="it.taskId">
+                    <b :class="it.result === 1 ? 'is-green' : 'is-blue'">{{ it.result === 1 ? '✓' : '○' }}</b>
+                    {{ it.comment || (it.result === 1 ? '完成' : '进行中') }}
+                  </li>
+                </ul>
+              </div>
+              <p v-else class="m-idp-rev-none">本人尚未提交复盘</p>
+              <div v-for="r in p.responsibleReviews" :key="r.reviewId" class="m-idp-rev-card is-resp">
+                <div class="m-idp-rev-card-head">责任人评价 · {{ r.displayName ?? r.reviewerName }}<time>{{ fmt(r.submitTime) }}</time></div>
+                <ul class="m-idp-rev-items">
+                  <li v-for="it in r.items" :key="it.taskId">{{ it.comment }}</li>
+                </ul>
+              </div>
+              <p v-if="!p.responsibleReviews?.length" class="m-idp-rev-none">暂无责任人评价</p>
+            </template>
+
+            <!-- 展开：评价表单（逐任务留言，整条不评=不提交，与 PC 弹窗同约定） -->
+            <template v-if="evalPeriodId === p.periodId">
+              <p class="m-idp-eval-note">本区间您负责 {{ p.evaluableTasks?.length ?? 0 }} 项任务（评价可只填部分）</p>
+              <div v-for="t in p.evaluableTasks ?? []" :key="t.taskId" class="m-idp-eval-task">
+                <div class="m-idp-eval-head">
+                  <span class="m-idp-eval-cat">{{ CAT_NAMES[catOf(t.category)] }}</span>
+                  <b>{{ t.itemName }}</b>
+                </div>
+                <p class="m-idp-eval-content">{{ t.content }}</p>
+                <textarea
+                  v-model="evalComments[t.taskId]"
+                  class="m-idp-eval-textarea"
+                  rows="2"
+                  maxlength="500"
+                  placeholder="评价反馈（可选，留空 = 该条不评）"
+                />
+              </div>
+              <button class="m-idp-action is-primary" :disabled="evaluating" @click="doEval(p)">
+                {{ evaluating ? '提交中…' : '提交评价' }}
+              </button>
+            </template>
+
+            <!-- 收起状态且无内容时的占位 -->
+            <p
+              v-if="!openPeriods.has(p.periodId) && evalPeriodId !== p.periodId
+                && (p.selfReview || p.responsibleReviews?.length) === null"
+              class="m-idp-rev-none"
+            />
           </div>
-          <p v-if="p.selfReview" class="m-idp-card-content">
-            {{ p.selfReview.content || '已提交复盘' }}
-          </p>
-          <p v-else class="m-idp-card-content">尚未提交复盘</p>
-        </div>
+        </template>
+        <p v-else class="m-idp-empty">暂无复盘记录（执行中开始出现）</p>
       </template>
     </template>
 
@@ -104,14 +191,29 @@
 
 <script setup lang="ts">
 /**
- * M2 计划详情（移动）：区间列表 + 上级待办入口 + 明细卡 + 复盘记录。
+ * M2 计划详情（移动）：与 PC 详情页同内容（进度监控 / 发展计划 / 复盘记录），布局重排为移动优先。
+ * 进度监控直接复用 PC 的 IdpProgressMonitor（宽栅格经本页 deep 覆盖降为单列）；
+ * 发展计划宽表格改明细卡；复盘记录的动作（复盘/评价/查看）内联展开，不弹窗。
  * 本人/上级/责任人共用（推送 mobile_url 都指向 /m/idp/plan/:id）。
  */
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { getIdpPlan, getIdpReviews } from '@/api/idp'
-import type { IdpPlanDetail, IdpReviewsView } from '@/types/idp'
+import { ElMessage } from 'element-plus'
+import IdpProgressMonitor from '@/components/idp/IdpProgressMonitor.vue'
+import { getIdpPlan, getIdpReviews, submitIdpResponsibleReview } from '@/api/idp'
+import type { IdpDetailRow, IdpPeriodReviews, IdpPlanDetail, IdpReviewsView } from '@/types/idp'
 import { useUserStore } from '@/stores/user'
+
+const CAT_NAMES: Record<string, string> = {
+  A: '在岗历练',
+  B: '他人辅导',
+  C: '课堂学习',
+}
+const TABS = [
+  { key: 'logs', label: '进度监控' },
+  { key: 'plan', label: '发展计划' },
+  { key: 'reviews', label: '复盘记录' },
+] as const
 
 const route = useRoute()
 const router = useRouter()
@@ -121,9 +223,14 @@ const planId = computed(() => Number(route.params.id))
 const loading = ref(true)
 const detail = ref<IdpPlanDetail | null>(null)
 const reviews = ref<IdpReviewsView | null>(null)
+const tab = ref<'logs' | 'plan' | 'reviews'>('logs')
 
 const isLeader = computed(() =>
   !!detail.value && userStore.user?.resourceId === detail.value.leaderResourceId,
+)
+
+const isSelf = computed(() =>
+  !!detail.value && userStore.user?.resourceId === detail.value.resourceId,
 )
 
 const statusName = (s: number) =>
@@ -136,8 +243,11 @@ const taskName = (s?: number) =>
   ({ 0: '进行中', 1: '已完成', 2: '已逾期', 3: '逾期完成' })[s ?? 0] ?? '—'
 const taskCls = (s?: number) =>
   ({ 0: 'st-1', 1: 'st-3', 2: 'st-2', 3: 'st-4' })[s ?? 0] ?? ''
-const catName = (c: number) =>
-  ({ 1: '在岗历练', 2: '他人辅导', 3: '课堂学习' })[c] ?? ''
+
+/** category 数字 → A/B/C 大类字母（1 在岗历练 / 2 他人辅导 / 3 课堂学习） */
+const catOf = (c?: number) => ({ 1: 'A', 2: 'B', 3: 'C' })[c ?? 1] ?? 'A'
+
+const fmt = (s?: string) => (s ? s.replace('T', ' ').slice(0, 16) : '')
 
 const load = async () => {
   loading.value = true
@@ -157,8 +267,72 @@ const load = async () => {
 
 onMounted(load)
 
+/** 明细分三层：大类（A/B/C）→ 能力项 → 内容行（与 PC 详情页 catBlocks 同构） */
+const catBlocks = computed(() => {
+  const blocks: { cat: string; items: { itemName: string; rows: IdpDetailRow[] }[] }[] = (
+    ['A', 'B', 'C'] as const
+  ).map((cat) => ({ cat, items: [] }))
+  const indexOf = new Map(blocks.map((b, i) => [b.cat, i]))
+  for (const d of detail.value?.details ?? []) {
+    const cat = catOf(Number(d.category))
+    const block = blocks[indexOf.get(cat)!]
+    const key = d.itemName || '未命名'
+    let item = block.items.find((i) => i.itemName === key)
+    if (!item) {
+      item = { itemName: key, rows: [] }
+      block.items.push(item)
+    }
+    item.rows.push(d)
+  }
+  return blocks.filter((b) => b.items.length > 0)
+})
+
+/* —— 复盘记录：展开/评价的展开态（按 periodId 记录，互不挤占查看区） —— */
+
+const openPeriods = reactive(new Set<number>())
+const evalPeriodId = ref<number | null>(null)
+const evalComments = reactive<Record<number, string>>({})
+const evaluating = ref(false)
+
+const togglePeriod = (periodId: number) => {
+  evalPeriodId.value = null
+  if (openPeriods.has(periodId)) openPeriods.delete(periodId)
+  else openPeriods.add(periodId)
+}
+
+const toggleEval = (periodId: number) => {
+  openPeriods.clear()
+  if (evalPeriodId.value === periodId) {
+    evalPeriodId.value = null
+  } else {
+    for (const k of Object.keys(evalComments)) delete evalComments[Number(k)]
+    evalPeriodId.value = periodId
+  }
+}
+
+/** 区间进行中时点「复盘」：去移动复盘填写页（页内自身会再判权限与状态） */
 const goReview = (periodId: number) =>
   router.push(`/m/idp/review/${planId.value}?periodId=${periodId}`)
+
+/** 评价提交：只提留言非空的（整条不评=不调接口，与 PC 弹窗/待我评价页同约定） */
+const doEval = async (p: IdpPeriodReviews) => {
+  const items = (p.evaluableTasks ?? [])
+    .filter((t) => (evalComments[t.taskId] ?? '').trim())
+    .map((t) => ({ taskId: t.taskId, comment: evalComments[t.taskId].trim() }))
+  if (!items.length) {
+    ElMessage.warning('至少填写一条评价反馈；整条不评请直接收起')
+    return
+  }
+  evaluating.value = true
+  try {
+    await submitIdpResponsibleReview({ planId: planId.value, periodId: p.periodId, items })
+    ElMessage.success('评价已提交')
+    evalPeriodId.value = null
+    reviews.value = await getIdpReviews(planId.value)
+  } finally {
+    evaluating.value = false
+  }
+}
 </script>
 
 <style scoped>
@@ -207,12 +381,6 @@ const goReview = (periodId: number) =>
   padding: 40px 0;
   color: var(--color-text-muted, #86909c);
 }
-.m-idp-section-title {
-  font-size: 15px;
-  font-weight: 500;
-  margin: 18px 0 8px;
-  color: var(--color-text, #1d2129);
-}
 .m-idp-card {
   background: var(--color-card, #fff);
   border-radius: 10px;
@@ -220,23 +388,132 @@ const goReview = (periodId: number) =>
   margin-bottom: 10px;
   box-shadow: 0 1px 3px rgba(29, 33, 41, 0.05);
 }
-.m-idp-card-title-row {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 10px;
-  font-size: 15px;
+
+/* 基本信息：两列信息流 */
+.m-idp-facts {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px 12px;
 }
-.m-idp-card-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: 8px;
+.m-idp-fact {
+  font-size: 12px;
+  color: var(--color-text-muted, #86909c);
+  min-width: 0;
 }
-.m-idp-card-title {
-  font-size: 15px;
+.m-idp-fact-wide {
+  grid-column: 1 / -1;
+}
+.m-idp-fact b {
+  display: block;
+  margin-top: 2px;
+  font-size: 13px;
+  font-weight: 500;
   color: var(--color-text, #1d2129);
-  line-height: 1.4;
+  word-break: break-word;
+}
+
+/* 区块切换 pill tab（同我的发展页样式） */
+.m-idp-tabs {
+  display: flex;
+  gap: 8px;
+  margin: 4px 0 10px;
+}
+.m-idp-tab {
+  flex: 1;
+  border: 1px solid var(--color-border, #e5e6eb);
+  background: var(--color-card, #fff);
+  border-radius: 999px;
+  padding: 7px 0;
+  font-size: 13px;
+  font-family: inherit;
+  color: var(--color-text-secondary, #4e5969);
+  cursor: pointer;
+}
+.m-idp-tab.is-on {
+  background: var(--color-primary, #2563eb);
+  border-color: var(--color-primary, #2563eb);
+  color: #fff;
+}
+
+/* 进度监控：PC 组件的宽栅格降为单列（仅本页作用域，不影响 PC 详情页） */
+.m-idp-mon {
+  padding: 12px 10px;
+}
+.m-idp-mon :deep(.idp-pg-label) {
+  font-size: 11px;
+}
+.m-idp-mon :deep(.idp-pg-time) {
+  font-size: 10px;
+}
+.m-idp-mon :deep(.idp-nd-fill-grid),
+.m-idp-mon :deep(.idp-nd-merge-grid) {
+  grid-template-columns: 1fr;
+}
+.m-idp-mon :deep(.el-table) {
+  font-size: 12px;
+}
+.m-idp-mon :deep(.el-table .cell) {
+  padding: 0 6px;
+}
+.m-idp-mon :deep(.idp-nd-facts) {
+  flex-direction: column;
+  gap: 4px;
+}
+
+/* 发展计划：大类 → 能力项 → 明细卡 */
+.m-idp-cat-block {
+  margin-bottom: 12px;
+}
+.m-idp-cat-title {
+  font-size: 15px;
+  font-weight: 600;
+  margin: 10px 0 8px;
+  padding-left: 8px;
+  border-left: 3px solid var(--color-primary, #2563eb);
+  color: var(--color-text, #1d2129);
+}
+.m-idp-group {
+  margin-bottom: 10px;
+}
+.m-idp-group-title {
+  font-size: 14px;
+  font-weight: 500;
+  margin: 6px 0;
+  color: var(--color-text, #1d2129);
+}
+.m-idp-detail-card {
+  position: relative;
+  padding: 12px 12px 10px;
+}
+.m-idp-detail-content {
+  margin: 0 0 6px;
+  font-size: 13px;
+  color: var(--color-text, #1d2129);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.m-idp-detail-row {
+  margin: 0 0 6px;
+  font-size: 12px;
+  color: var(--color-text-secondary, #4e5969);
+  word-break: break-word;
+}
+.m-idp-detail-row span {
+  color: var(--color-text-muted, #86909c);
+  margin-right: 6px;
+}
+.m-idp-detail-meta {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--color-text-muted, #86909c);
+  padding-right: 60px;
+}
+.m-idp-detail-card .m-idp-status {
+  position: absolute;
+  top: 12px;
+  right: 12px;
 }
 .m-idp-status {
   flex-shrink: 0;
@@ -249,66 +526,6 @@ const goReview = (periodId: number) =>
 .st-2 { color: #d25f00; background: #fff7e8; }
 .st-3 { color: #008c1e; background: #e8ffea; }
 .st-4 { color: #1d2129; background: #e5e6eb; }
-.m-idp-period {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 0;
-  border-top: 1px solid var(--color-border, #e5e6eb);
-  font-size: 13px;
-  flex-wrap: wrap;
-}
-.m-idp-period:first-of-type {
-  border-top: none;
-}
-.m-idp-period-no {
-  font-weight: 500;
-  color: var(--color-text, #1d2129);
-  flex-shrink: 0;
-}
-.m-idp-period-dates {
-  color: var(--color-text-secondary, #4e5969);
-}
-.m-idp-period-status {
-  font-size: 12px;
-}
-.m-idp-period-btn {
-  margin-left: auto;
-  min-height: 32px;
-  padding: 4px 14px;
-  border: none;
-  border-radius: 8px;
-  background: var(--color-primary, #2563eb);
-  color: #fff;
-  font-size: 13px;
-  cursor: pointer;
-}
-.m-idp-card-cat {
-  margin: 6px 0 4px;
-  font-size: 12px;
-  color: var(--color-text-muted, #86909c);
-}
-.m-idp-card-content {
-  margin: 4px 0;
-  font-size: 13px;
-  color: var(--color-text-secondary, #4e5969);
-  white-space: pre-wrap;
-  word-break: break-word;
-}
-.m-idp-card-measure {
-  margin: 4px 0;
-  font-size: 12px;
-  color: var(--color-text-muted, #86909c);
-}
-.m-idp-card-foot {
-  display: flex;
-  justify-content: space-between;
-  margin-top: 8px;
-  font-size: 12px;
-  color: var(--color-text-muted, #86909c);
-  flex-wrap: wrap;
-  gap: 4px;
-}
 .m-idp-goal-list,
 .m-idp-item-list {
   margin: 0;
@@ -321,16 +538,142 @@ const goReview = (periodId: number) =>
   list-style: none;
   padding-left: 0;
 }
+
+/* 复盘记录 */
+.m-idp-rev-head {
+  cursor: pointer;
+}
+.m-idp-rev-title {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 14px;
+}
+.m-idp-rev-dates {
+  font-size: 12px;
+  color: var(--color-text-secondary, #4e5969);
+  font-variant-numeric: tabular-nums;
+}
+.m-idp-rev-sub {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+}
+.m-idp-rev-stat {
+  font-size: 12px;
+  color: var(--color-text-muted, #86909c);
+  font-variant-numeric: tabular-nums;
+}
+.m-idp-rev-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}
+.m-idp-rev-btn {
+  min-height: 32px;
+  padding: 4px 16px;
+  border: 1px solid var(--color-border, #e5e6eb);
+  border-radius: 8px;
+  background: var(--color-card, #fff);
+  color: var(--color-primary, #2563eb);
+  font-size: 13px;
+  font-family: inherit;
+  cursor: pointer;
+}
+.m-idp-rev-card {
+  margin-top: 10px;
+  padding: 10px 12px;
+  background: var(--color-bg, #f5f7fa);
+  border-radius: 8px;
+}
+.m-idp-rev-card.is-resp {
+  background: var(--color-primary-light, #eff4ff);
+}
+.m-idp-rev-card-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--color-text, #1d2129);
+}
+.m-idp-rev-card-head time {
+  font-weight: 400;
+  color: var(--color-text-muted, #86909c);
+  font-size: 12px;
+  flex-shrink: 0;
+}
+.m-idp-rev-content {
+  margin: 6px 0;
+  font-size: 13px;
+  color: var(--color-text-secondary, #4e5969);
+  white-space: pre-wrap;
+}
+.m-idp-rev-items {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  font-size: 13px;
+  color: var(--color-text-secondary, #4e5969);
+}
+.m-idp-rev-items li {
+  margin-bottom: 2px;
+}
+.m-idp-rev-items b.is-green { color: #008c1e; }
+.m-idp-rev-items b.is-blue { color: #1d4ed8; }
+.m-idp-rev-none {
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: var(--color-text-muted, #86909c);
+}
+
+/* 评价表单（内联展开） */
+.m-idp-eval-note {
+  margin: 10px 0 0;
+  font-size: 12px;
+  color: var(--color-text-secondary, #4e5969);
+}
+.m-idp-eval-task {
+  margin-top: 10px;
+  padding: 10px 12px;
+  background: var(--color-bg, #f5f7fa);
+  border-radius: 8px;
+}
+.m-idp-eval-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+.m-idp-eval-cat {
+  font-size: 12px;
+  color: var(--color-primary, #2563eb);
+}
+.m-idp-eval-content {
+  margin: 4px 0 8px;
+  font-size: 12px;
+  color: var(--color-text-secondary, #4e5969);
+}
+.m-idp-eval-textarea {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid var(--color-border, #e5e6eb);
+  border-radius: 8px;
+  padding: 8px 10px;
+  font-size: 13px;
+  font-family: inherit;
+  color: var(--color-text, #1d2129);
+  resize: vertical;
+}
+.m-idp-eval-task + .m-idp-action {
+  margin-top: 12px;
+}
 .m-idp-empty {
   text-align: center;
   padding: 48px 16px;
   color: var(--color-text-muted, #86909c);
   font-size: 14px;
-}
-.m-idp-progress-num {
-  font-size: 12px;
-  color: var(--color-text-secondary, #4e5969);
-  font-variant-numeric: tabular-nums;
 }
 .m-idp-action {
   display: block;
@@ -345,5 +688,8 @@ const goReview = (periodId: number) =>
 .m-idp-action.is-primary {
   background: var(--color-primary, #2563eb);
   color: #fff;
+}
+.m-idp-action:disabled {
+  opacity: 0.6;
 }
 </style>

@@ -8,6 +8,7 @@ import type {
   IdpMergeRequest,
   IdpMergeView,
   IdpMyDraft,
+  IdpMyWorkspace,
   IdpPaItemsResult,
   IdpPart1Request,
   IdpPlanDetail,
@@ -163,4 +164,11 @@ export const getIdpItemLevels = (itemId: number): Promise<IdpLevelRow[]> => {
 /** 发起选人（接口 17）：部门 → 人员（泛微在岗） */
 export const listIdpCandidates = (departmentId?: number): Promise<IdpCandidateRow[]> => {
   return request.get('/idp/options/candidates', { params: { departmentId } })
+}
+
+// ------------------------------------------------ 个人工作台（我的发展页）
+
+/** 个人工作台：待办（提醒镜像，办完消失）+ 我的计划 + 下属的计划，按登录人算 */
+export const getIdpMyWorkspace = (): Promise<IdpMyWorkspace> => {
+  return request.get('/idp/plans/my')
 }

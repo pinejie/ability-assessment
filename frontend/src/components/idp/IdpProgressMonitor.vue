@@ -6,7 +6,16 @@
         v-for="(node, i) in nodes"
         :key="node.key"
         class="idp-pg-node"
-        :class="[`is-${node.state}`, { 'is-current': node.state === 'current', 'is-first': i === 0 }]"
+        :class="[
+          `is-${node.state}`,
+          {
+            'is-current': node.state === 'current',
+            'is-first': i === 0,
+            'is-active': node.key === selected?.key,
+            'is-clickable': clickable(node),
+          },
+        ]"
+        @click="selectNode(node)"
       >
         <div class="idp-pg-head">
           <span class="idp-pg-dot" aria-hidden="true">
@@ -34,27 +43,43 @@
     </ol>
     <p v-if="cancelled" class="idp-pg-cancel">该计划已作废，进度停在「{{ currentNodeLabel }}」。</p>
 
-    <!-- 执行跟踪展开：复盘区间链（挂在执行跟踪节点下方，一个点=一个区间） -->
-    <div v-if="showPeriods" class="idp-pg-periods">
-      <template v-if="densePeriods">
-        <ol class="idp-pg-period-dots">
-          <li
-            v-for="p in periodDots"
-            :key="p.periodNo"
-            class="idp-pg-period"
-            :class="`is-${p.state}`"
-            :title="p.title"
-            @click="emit('open-period', p.periodNo)"
-          >
-            <span class="idp-pg-period-dot" aria-hidden="true">{{ p.state === 'done' ? '✓' : '' }}</span>
-            <span class="idp-pg-period-label">{{ p.label }}</span>
-          </li>
-        </ol>
-        <p v-if="currentPeriod" class="idp-pg-period-now">
-          当前区间：{{ currentPeriod.label }}（{{ currentPeriod.start }} ~ {{ currentPeriod.end }}）
-        </p>
-      </template>
-      <template v-else>
+    <!-- 复盘区间虚线框：执行阶段常驻，不随节点点击切换 -->
+    <template v-if="showPeriods">
+      <div class="idp-pg-drop" :class="status === 4 ? 'is-done' : 'is-current'" aria-hidden="true" />
+      <!-- 复盘区间虚线框：整体下移，与箭头留出空隙 -->
+      <div class="idp-pg-rail-box" :class="status === 4 ? 'is-done' : 'is-current'">
+        <template v-if="densePeriods">
+          <div class="idp-pg-rail">
+          <span class="idp-pg-rail-line" aria-hidden="true" />
+          <ol class="idp-pg-rail-dots">
+            <li
+              v-for="p in periodDots"
+              :key="p.periodNo"
+              class="idp-pg-rail-item"
+              :class="`is-${p.state}`"
+              :title="p.title"
+              @click="openPeriodInline(p.periodNo)"
+            >
+              <span class="idp-pg-rail-dot" aria-hidden="true">
+                <svg v-if="p.state === 'done'" viewBox="0 0 16 16" width="8" height="8" aria-hidden="true">
+                  <path
+                    d="M3 8.5 6.5 12 13 4.5"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2.6"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                </svg>
+              </span>
+              <span class="idp-pg-rail-label">{{ p.label }}</span>
+              <span v-if="p.state === 'overdue'" class="idp-pg-rail-flag">逾期</span>
+              <span v-if="p.state === 'current'" class="idp-pg-rail-date">{{ p.start.slice(5) }} ~ {{ p.end.slice(5) }}</span>
+            </li>
+          </ol>
+          </div>
+        </template>
+        <template v-else>
         <!-- 区间数 > 12（按周最多 52）：细色带 + 只标当前 -->
         <div class="idp-pg-period-band" aria-hidden="true">
           <span
@@ -64,41 +89,267 @@
             :class="`is-${p.state}`"
           />
         </div>
-        <p v-if="currentPeriod" class="idp-pg-period-now">
-          当前区间：{{ currentPeriod.label }}（{{ currentPeriod.start }} ~ {{ currentPeriod.end }}），已完成
+        <p v-if="currentPeriod" class="idp-pg-rail-note">
+          当前区间：{{ currentPeriod.label }}（{{ currentPeriod.start }} ~ {{ currentPeriod.end }}）· 已完成
           {{ doneCount }}/{{ periodDots.length }}
         </p>
-        <p v-else class="idp-pg-period-now">共 {{ periodDots.length }} 个区间，已完成 {{ doneCount }}</p>
+        <p v-else class="idp-pg-rail-note">共 {{ periodDots.length }} 个区间，已完成 {{ doneCount }}</p>
+        </template>
+      </div>
+    </template>
+    <!-- 点节点看详情：tab1 阶段记录 / tab2 具体内容（默认阶段记录） -->
+    <div class="idp-node-detail">
+      <div class="idp-nd-tabs">
+        <button type="button" class="idp-nd-tab is-content" :class="{ 'is-active': ndTab === 'content' }" @click="ndTab = 'content'">具体内容</button>
+        <button type="button" class="idp-nd-tab is-log" :class="{ 'is-active': ndTab === 'logs' }" @click="ndTab = 'logs'">阶段记录</button>
+      </div>
+      <!-- tab1：该阶段的动态记录留痕 -->
+      <template v-if="ndTab === 'logs'">
+        <template v-for="log in selectedLogs" :key="log.id">
+          <div class="idp-nd-item">
+            <div class="idp-nd-head">
+              <b class="idp-nd-action">{{ log.action }}</b>
+              <span class="idp-nd-actor">{{ log.actorName || '系统' }}</span>
+              <time class="idp-nd-time">{{ fmtTime(log.createTime) }}</time>
+            </div>
+            <p v-if="log.detail" class="idp-nd-detail">{{ log.detail }}</p>
+          </div>
+        </template>
+        <p v-if="!selectedLogs.length" class="idp-nd-empty">该阶段暂无记录</p>
+      </template>
+      <!-- tab2：该阶段的具体内容 -->
+      <template v-else>
+      <!-- 双方填写：固定本人/上级两列（没提交的一方给占位卡，布局不随提交人数变化） -->
+      <template v-if="stageKey === 'fill'">
+        <div class="idp-nd-fill-grid">
+          <template v-for="slot in fillSlots" :key="slot.role">
+            <div v-if="slot.draft" class="idp-nd-card">
+              <h4 class="idp-nd-card-title">
+                {{ slot.role === 1 ? '本人' : '上级' }}「{{ slot.draft.authorName }}」提交的草稿
+                <span class="idp-nd-draft-time">提交于 {{ fmtTime(slot.draft.submitTime) }}</span>
+              </h4>
+              <template v-if="slot.draft.blocks.length">
+                <div v-for="block in slot.draft.blocks" :key="block.cat" class="idp-nd-cat">
+                  <h5 class="idp-nd-cat-title">{{ CAT_NAMES[block.cat] }} ({{ block.cat }})</h5>
+                  <div v-for="item in block.items" :key="item.itemName" class="idp-nd-group">
+                    <h6 class="idp-nd-group-title">{{ item.itemName }}</h6>
+                    <el-table :data="item.rows" size="small">
+                      <el-table-column prop="content" label="具体内容" min-width="180" show-overflow-tooltip />
+                      <el-table-column prop="measure" label="衡量标准" min-width="130" show-overflow-tooltip />
+                      <el-table-column prop="dueDate" label="完成时间" width="90" />
+                      <el-table-column label="责任人" min-width="100">
+                        <template #default="{ row }">
+                          {{ row.owners?.map((o: IdpOwnerRef) => o.name).join('、') || '—' }}
+                        </template>
+                      </el-table-column>
+                    </el-table>
+                  </div>
+                </div>
+              </template>
+              <p v-else class="idp-nd-empty">这份草稿暂无明细内容</p>
+            </div>
+            <div v-else class="idp-nd-card idp-nd-card-pending">
+              <h4 class="idp-nd-card-title">{{ slot.role === 1 ? '本人' : '上级' }}尚未提交</h4>
+              <p class="idp-nd-empty">还没提交第二部分草稿</p>
+            </div>
+          </template>
+        </div>
+      </template>
+
+      <!-- 绩效填报：第一部分内容（绩效目标 + 能力项） -->
+      <template v-if="stageKey === 'part1'">
+        <div class="idp-nd-card">
+          <h4 class="idp-nd-card-title">第一部分 · 绩效目标与优先发展能力项</h4>
+          <template v-if="hasPart1">
+            <div class="idp-nd-section">
+              <span class="idp-nd-section-label">绩效目标</span>
+              <ol class="idp-nd-goals">
+                <li v-for="(g, i) in plan?.goals" :key="i">{{ g.content }}</li>
+              </ol>
+            </div>
+            <div class="idp-nd-section">
+              <span class="idp-nd-section-label">优先发展能力项</span>
+              <div v-for="it in plan?.planItems" :key="it.id" class="idp-nd-ability">
+                <div class="idp-nd-ability-line">
+                  <b>{{ it.itemName }}</b>
+                  <span>当前 {{ it.currentLevelName || '暂无' }} → 目标 {{ it.targetLevelName || '—' }}</span>
+                </div>
+                <div v-if="it.barriers || it.supportNeeded || it.achieveWay || it.reviewNode" class="idp-nd-ability-ext">
+                  <span v-if="it.barriers">障碍/挑战：{{ it.barriers }}</span>
+                  <span v-if="it.supportNeeded">需要的支持：{{ it.supportNeeded }}</span>
+                  <span v-if="it.achieveWay">衡量达成方式：{{ it.achieveWay }}</span>
+                  <span v-if="it.reviewNode">回顾节点：{{ it.reviewNode }}</span>
+                </div>
+              </div>
+            </div>
+          </template>
+          <p v-else class="idp-nd-empty">第一部分尚未填写</p>
+        </div>
+      </template>
+
+      <!-- 发起：基本信息 -->
+      <template v-if="stageKey === 'start'">
+        <div class="idp-nd-card">
+          <h4 class="idp-nd-card-title">发起信息</h4>
+          <div class="idp-nd-facts">
+            <span>周期类型：{{ periodTypeName }}</span>
+            <span>周期：{{ plan?.periodStart }} ~ {{ plan?.periodEnd }}</span>
+            <span>复盘策略：{{ strategyName }}</span>
+            <span>区间数：{{ plan?.totalPeriodCount ?? '—' }}</span>
+          </div>
+          <p v-if="initRemark" class="idp-nd-remark">发起说明：{{ initRemark }}</p>
+        </div>
+      </template>
+
+      <!-- 合并生效：固定三列（本人草稿 / 上级草稿 / 合并后计划），没草稿显示占位，布局不随人数变化 -->
+      <template v-if="stageKey === 'merge'">
+        <div class="idp-nd-merge-grid">
+          <!-- 列1：本人的草稿（没提交显示占位） -->
+          <div class="idp-nd-merge-col">
+            <h5 class="idp-nd-merge-col-title">
+              <template v-if="mergeSlot(1)">{{ mergeSlot(1)!.authorRole === 1 ? '本人' : '上级' }}「{{ mergeSlot(1)!.authorName }}」提交的草稿</template>
+              <template v-else>本人</template>
+            </h5>
+            <template v-if="mergeSlot(1)?.blocks.length">
+              <div v-for="block in mergeSlot(1)!.blocks" :key="block.cat" class="idp-nd-cat">
+                <h6 class="idp-nd-cat-title">{{ CAT_NAMES[block.cat] }} ({{ block.cat }})</h6>
+                <div v-for="item in block.items" :key="item.itemName" class="idp-nd-group">
+                  <p class="idp-nd-group-title">{{ item.itemName }}</p>
+                  <el-table :data="item.rows" size="small">
+                    <el-table-column prop="content" label="具体内容" min-width="130" show-overflow-tooltip />
+                    <el-table-column prop="measure" label="衡量标准" min-width="90" show-overflow-tooltip />
+                    <el-table-column label="责任人" min-width="70">
+                      <template #default="{ row }">
+                        {{ row.owners?.map((o: IdpOwnerRef) => o.name).join('、') || '—' }}
+                      </template>
+                    </el-table-column>
+                  </el-table>
+                </div>
+              </div>
+            </template>
+            <p v-else class="idp-nd-empty">本人尚未提交草稿</p>
+          </div>
+          <!-- 列2：上级的草稿（没提交显示占位） -->
+          <div class="idp-nd-merge-col">
+            <h5 class="idp-nd-merge-col-title">
+              <template v-if="mergeSlot(2)">{{ mergeSlot(2)!.authorRole === 1 ? '本人' : '上级' }}「{{ mergeSlot(2)!.authorName }}」提交的草稿</template>
+              <template v-else>上级</template>
+            </h5>
+            <template v-if="mergeSlot(2)?.blocks.length">
+              <div v-for="block in mergeSlot(2)!.blocks" :key="block.cat" class="idp-nd-cat">
+                <h6 class="idp-nd-cat-title">{{ CAT_NAMES[block.cat] }} ({{ block.cat }})</h6>
+                <div v-for="item in block.items" :key="item.itemName" class="idp-nd-group">
+                  <p class="idp-nd-group-title">{{ item.itemName }}</p>
+                  <el-table :data="item.rows" size="small">
+                    <el-table-column prop="content" label="具体内容" min-width="130" show-overflow-tooltip />
+                    <el-table-column prop="measure" label="衡量标准" min-width="90" show-overflow-tooltip />
+                    <el-table-column label="责任人" min-width="70">
+                      <template #default="{ row }">
+                        {{ row.owners?.map((o: IdpOwnerRef) => o.name).join('、') || '—' }}
+                      </template>
+                    </el-table-column>
+                  </el-table>
+                </div>
+              </div>
+            </template>
+            <p v-else class="idp-nd-empty">上级尚未提交草稿</p>
+          </div>
+          <!-- 列3：合并后的计划明细，淡蓝底色突出"最终结果" -->
+          <div class="idp-nd-merge-col idp-nd-merge-col-final">
+            <h5 class="idp-nd-merge-col-title">合并后计划</h5>
+            <template v-if="detailBlocks.length">
+              <div v-for="block in detailBlocks" :key="block.cat" class="idp-nd-cat">
+                <h6 class="idp-nd-cat-title">{{ CAT_NAMES[block.cat] }} ({{ block.cat }})</h6>
+                <div v-for="item in block.items" :key="item.itemName" class="idp-nd-group">
+                  <p class="idp-nd-group-title">{{ item.itemName }}</p>
+                  <el-table :data="item.rows" size="small">
+                    <el-table-column prop="content" label="具体内容" min-width="130" show-overflow-tooltip />
+                    <el-table-column prop="measure" label="衡量标准" min-width="90" show-overflow-tooltip />
+                    <el-table-column prop="dueDate" label="完成时间" width="78" />
+                    <el-table-column label="责任人" min-width="70">
+                      <template #default="{ row }">
+                        {{ row.owners?.map((o: IdpOwnerRef) => o.name).join('、') || '—' }}
+                      </template>
+                    </el-table-column>
+                    <el-table-column label="状态" width="66">
+                      <template #default="{ row }">
+                        <span :class="TASK_STATUS[row.status ?? 0]?.cls">{{ TASK_STATUS[row.status ?? 0]?.name }}</span>
+                      </template>
+                    </el-table-column>
+                  </el-table>
+                </div>
+              </div>
+            </template>
+            <p v-else class="idp-nd-empty">合并后这里展示计划明细</p>
+          </div>
+        </div>
+      </template>
+
+      <!-- 执行跟踪：按复盘区间（二级节点）展示具体内容，点区间小点同样落到这里 -->
+      <template v-if="stageKey === 'track'">
+        <template v-if="selectedReview">
+          <div class="idp-nd-card">
+            <h4 class="idp-nd-card-title">
+              {{ selectedReview.periodNo === 0 ? '区间' : `区间${selectedReview.periodNo}` }}
+              <span class="idp-nd-draft-time">{{ selectedReview.periodStart }} ~ {{ selectedReview.periodEnd }}</span>
+              <span :class="periodCls(selectedReview.status)" class="idp-nd-track-state">{{ periodName(selectedReview.status) }}</span>
+              <span class="idp-nd-draft-time">任务 {{ selectedReview.taskDone }}/{{ selectedReview.taskTotal }} 完成</span>
+            </h4>
+            <div v-if="selectedReview.selfReview" class="idp-nd-track-review">
+              <div class="idp-nd-track-review-head">
+                本人复盘 · {{ selectedReview.selfReview.reviewerName }}
+                <time>{{ fmtTime(selectedReview.selfReview.submitTime) }}</time>
+              </div>
+              <p v-if="selectedReview.selfReview.content" class="idp-nd-track-content">{{ selectedReview.selfReview.content }}</p>
+              <ul class="idp-nd-track-items">
+                <li v-for="it in selectedReview.selfReview.items" :key="it.taskId">
+                  <b :class="it.result === 1 ? 'is-green' : 'is-blue'">{{ it.result === 1 ? '✓' : '○' }}</b>
+                  {{ it.comment || (it.result === 1 ? '完成' : '进行中') }}
+                </li>
+              </ul>
+            </div>
+            <div v-for="r in selectedReview.responsibleReviews" :key="r.reviewId" class="idp-nd-track-review is-resp">
+              <div class="idp-nd-track-review-head">
+                责任人评价 · {{ r.displayName ?? r.reviewerName }}
+                <time>{{ fmtTime(r.submitTime) }}</time>
+              </div>
+              <ul class="idp-nd-track-items">
+                <li v-for="it in r.items" :key="it.taskId">{{ it.comment }}</li>
+              </ul>
+            </div>
+            <p v-if="!selectedReview.selfReview && !selectedReview.responsibleReviews?.length" class="idp-nd-empty">
+              本区间暂无复盘记录
+            </p>
+          </div>
+        </template>
+        <p v-else-if="!periodDots.length" class="idp-nd-empty">该计划没有复盘区间</p>
+      </template>
+
+      <!-- 计划结束：结束信息 -->
+      <template v-if="stageKey === 'end'">
+        <div class="idp-nd-card">
+          <h4 class="idp-nd-card-title">结束信息</h4>
+          <div class="idp-nd-facts">
+            <span>结束方式：{{ endTypeName }}</span>
+            <span v-if="plan?.endReason">结束原因：{{ plan.endReason }}</span>
+            <span v-if="plan?.finishTime">结束时间：{{ fmtTime(plan.finishTime) }}</span>
+          </div>
+        </div>
+      </template>
       </template>
     </div>
-
-    <!-- 完整流水记录（原时间线内容保留） -->
-    <h4 class="idp-progress-sub">全部动态</h4>
-    <ol class="idp-timeline">
-      <li v-for="log in logs" :key="log.id" class="idp-tl-item">
-        <span class="idp-tl-dot" aria-hidden="true" />
-        <div class="idp-tl-body">
-          <div class="idp-tl-head">
-            <b class="idp-tl-action">{{ log.action }}</b>
-            <span class="idp-tl-actor">{{ log.actorName || '系统' }}</span>
-            <time class="idp-tl-time">{{ fmtTime(log.createTime) }}</time>
-          </div>
-          <p v-if="log.detail" class="idp-tl-detail">{{ log.detail }}</p>
-        </div>
-      </li>
-      <li v-if="!logs?.length" class="idp-tl-empty">暂无记录</li>
-    </ol>
   </div>
 </template>
 
 <script setup lang="ts">
 /**
- * 进度监控（F7 改版）：图形进度条 + 完整动态流水。
+ * 进度监控（F7 改版）：图形进度条 + 点节点看详情。
  * 进度条 5 节点按计划状态推算当前位置；各节点时间取 uf_idp_log 中该阶段首次发生记录。
+ * 点击已到达节点展示该阶段动态记录，未到达节点不可点；复盘区间虚线框在执行阶段常驻。
  * 作废计划：进度条仍完整展示（走到哪一步停在哪），红点置尾。
  */
-import { computed } from 'vue'
-import type { IdpLogRow, IdpPeriodRow } from '@/types/idp'
+import { computed, ref, watch } from 'vue'
+import type { IdpDetailRow, IdpLogRow, IdpOwnerRef, IdpPeriodReviews, IdpPeriodRow, IdpPlanDetail } from '@/types/idp'
 
 const props = defineProps<{
   logs: IdpLogRow[] | null | undefined
@@ -107,9 +358,11 @@ const props = defineProps<{
   strategy?: number
   /** 区间列表（详情接口下发，含状态/任务统计） */
   periods?: IdpPeriodRow[] | null
+  /** 计划详情（节点内容展示用：基本信息/第一部分/明细/结束信息） */
+  plan?: IdpPlanDetail | null
+  /** 复盘数据（接口 14，状态 ≥3 才拉）：执行跟踪节点按区间展示内容 */
+  reviews?: IdpPeriodReviews[] | null
 }>()
-
-const emit = defineEmits<{ (e: 'open-period', periodNo: number): void }>()
 
 type NodeState = 'done' | 'current' | 'todo' | 'cancelled'
 interface Node {
@@ -122,7 +375,8 @@ interface Node {
 /** 日志动作 → 节点归属（取该动作首次出现时间） */
 const ACTION_AT: Record<string, string[]> = {
   start: ['发起'],
-  fill: ['提交第一部分', '提交草稿', '待合并', '撤回草稿'],
+  part1: ['提交第一部分'],
+  fill: ['提交草稿', '待合并', '撤回草稿'],
   merge: ['合并', '驳回'],
   track: ['催办', '区间复盘', '责任人评价'],
   end: ['计划结束', '手动提前结束'],
@@ -131,10 +385,10 @@ const ACTION_AT: Record<string, string[]> = {
 /** 状态（IdpPlanServiceImpl）：0 草稿 1 双方填写 2 待合并 3 执行中 4 已结束 5 已作废 */
 const CURRENT_IDX: Record<number, number> = {
   0: 1,
-  1: 1,
-  2: 2,
-  3: 3,
-  4: 4,
+  1: 2,
+  2: 3,
+  3: 4,
+  4: 5,
 }
 
 const cancelled = computed(() => props.status === 5)
@@ -151,10 +405,11 @@ const firstAt = (keys: string[]) => {
 }
 
 const nodes = computed<Node[]>(() => {
-  const labels = ['发起', '双方填写', '合并生效', '执行跟踪', '计划结束']
+  const labels = ['发起', '绩效填报', '双方填写', '合并生效', '执行跟踪', '计划结束']
+  const stageKeys = ['start', 'part1', 'fill', 'merge', 'track', 'end']
   const currentIdx = CURRENT_IDX[props.status] ?? 1
   return labels.map((label, i) => {
-    const keys = ACTION_AT[['start', 'fill', 'merge', 'track', 'end'][i]] ?? []
+    const keys = ACTION_AT[stageKeys[i]] ?? []
     let state: NodeState
     if (cancelled.value) {
       // 作废：已发生时间的节点标 done，之后全部 cancelled（红）
@@ -172,6 +427,124 @@ const currentNodeLabel = computed(() => {
   const last = [...nodes.value].reverse().find((n) => n.state === 'done')
   return last?.label ?? '发起'
 })
+
+/* —— 点节点看详情 —— */
+
+/** 节点是否已到达（可点击）：done/current 都算；作废计划里已发生时间的节点也算 */
+const clickable = (node: Node) =>
+  cancelled.value ? node.state === 'done' : node.state === 'done' || node.state === 'current'
+
+/** 默认选中当前节点；切换计划后重置 */
+const selectedKey = ref('')
+/** 详情区两个 tab：content 具体内容（默认）/ logs 阶段记录 */
+const ndTab = ref<'logs' | 'content'>('content')
+watch(
+  () => props.logs,
+  () => {
+    selectedKey.value = ''
+    ndTab.value = 'content'
+  },
+)
+const selected = computed(
+  () => nodes.value.find((n) => n.key === selectedKey.value) ?? nodes.value.find((n) => n.state === 'current') ?? nodes.value[0],
+)
+const selectNode = (node: Node) => {
+  if (!clickable(node)) return
+  selectedKey.value = node.key
+  ndTab.value = 'content'
+}
+/** 当前选中节点（非执行跟踪）的动态记录 */
+const LABEL_KEY: Record<string, string> = {
+  发起: 'start',
+  绩效填报: 'part1',
+  双方填写: 'fill',
+  合并生效: 'merge',
+  执行跟踪: 'track',
+  计划结束: 'end',
+}
+const selectedLogs = computed(() => {
+  if (!selected.value) return []
+  const keys = ACTION_AT[LABEL_KEY[selected.value.key]] ?? []
+  return (props.logs ?? []).filter((log) => keys.includes(log.action))
+})
+
+/** 当前选中节点对应的阶段 key（start/fill/merge/track/end） */
+const stageKey = computed(() => LABEL_KEY[selected.value?.key ?? ''] ?? '')
+
+/* —— 节点内容展示（数据全部来自详情接口，不改后端） —— */
+
+const PERIOD_TYPE_NAMES: Record<number, string> = { 1: '年度', 2: '季度', 3: '自定义' }
+const STRATEGY_NAMES: Record<number, string> = { 1: '按月', 2: '按周', 3: '自定义区间' }
+const END_TYPE_NAMES: Record<number, string> = { 1: '周期到', 2: '提前完成', 3: '手动结束', 4: '离职终止' }
+
+const CAT_NAMES: Record<string, string> = { A: '在岗历练', B: '他人辅导', C: '课堂学习' }
+/** 明细行状态（与详情页一致）：0 进行中 / 1 已完成 / 2 已逾期 / 3 逾期完成 */
+const TASK_STATUS: Record<number, { name: string; cls: string }> = {
+  0: { name: '进行中', cls: 'is-blue' },
+  1: { name: '已完成', cls: 'is-green' },
+  2: { name: '已逾期', cls: 'is-orange' },
+  3: { name: '逾期完成', cls: 'is-ink' },
+}
+
+const plan = computed(() => props.plan ?? null)
+const periodTypeName = computed(() => PERIOD_TYPE_NAMES[Number(plan.value?.periodType)] ?? '—')
+const strategyName = computed(() => STRATEGY_NAMES[Number(plan.value?.reviewStrategy)] ?? '—')
+const endTypeName = computed(() => END_TYPE_NAMES[Number(plan.value?.endType)] ?? '—')
+
+/** 发起说明：detail.remark 是「发起」日志整条留痕，尾部「说明=xxx」才是说明本身 */
+const initRemark = computed(() => {
+  const s = plan.value?.remark
+  if (!s) return ''
+  const idx = s.indexOf('说明=')
+  return idx < 0 ? '' : s.slice(idx + '说明='.length)
+})
+
+const hasPart1 = computed(() => !!(plan.value?.goals?.length || plan.value?.planItems?.length))
+
+/** 双方草稿（双方填写节点）：每人一张卡，明细按 A/B/C 分组（同合并明细口径） */
+const draftCards = computed(() =>
+  (plan.value?.drafts ?? []).map((d) => ({
+    authorRole: d.authorRole,
+    authorName: d.authorName,
+    submitTime: d.submitTime,
+    blocks: groupByCat(d.items),
+  })),
+)
+
+/**
+ * 双方填写节点的固定槽位：本人/上级各占一列，没提交的给占位卡。
+ * 为什么固定两列：布局不能随提交人数变化，否则一人提交时另一列消失、对照感没了。
+ */
+const fillSlots = computed(() =>
+  [1, 2].map((role) => ({ role, draft: draftCards.value.find((d) => d.authorRole === role) ?? null })),
+)
+
+/** 合并生效节点按角色取草稿槽位：列位固定为 本人=1、上级=2，不随提交顺序变化 */
+const mergeSlot = (role: 1 | 2) => draftCards.value.find((d) => d.authorRole === role)
+
+/** 明细行按培养类别 → 能力项分组（与 detailBlocks 同构） */
+const groupByCat = (rows: IdpDetailRow[]) => {
+  const CAT_OF: Record<number, string> = { 1: 'A', 2: 'B', 3: 'C' }
+  const blocks: { cat: string; items: { itemName: string; rows: IdpDetailRow[] }[] }[] = (
+    ['A', 'B', 'C'] as const
+  ).map((cat) => ({ cat, items: [] }))
+  const indexOf = new Map(blocks.map((b, i) => [b.cat, i]))
+  for (const d of rows) {
+    const cat = CAT_OF[Number(d.category)] ?? 'A'
+    const block = blocks[indexOf.get(cat)!]
+    const key = d.itemName || '未命名'
+    let item = block.items.find((i) => i.itemName === key)
+    if (!item) {
+      item = { itemName: key, rows: [] }
+      block.items.push(item)
+    }
+    item.rows.push(d)
+  }
+  return blocks.filter((b) => b.items.length > 0)
+}
+
+/** 合并后的计划明细，按 A/B/C 分组（同详情页 catBlocks 口径） */
+const detailBlocks = computed(() => groupByCat(plan.value?.details ?? []))
 
 /* —— 复盘区间链（执行跟踪节点展开） —— */
 
@@ -217,6 +590,36 @@ const periodDots = computed<PeriodDot[]>(() =>
 
 const currentPeriod = computed(() => periodDots.value.find((p) => p.state === 'current'))
 const doneCount = computed(() => periodDots.value.filter((p) => p.state === 'done').length)
+
+/* —— 执行跟踪节点：按复盘区间（二级节点）展示内容 —— */
+
+/** 选中查看的区间号；null = 当前进行中的区间（track 节点默认，切回 track 时重置） */
+const selectedPeriodNo = ref<number | null>(null)
+watch(stageKey, (k) => {
+  if (k === 'track') selectedPeriodNo.value = null
+})
+
+/** 点二级区间小点：不跳复盘记录 tab，就地选中 track 节点并显示该区间内容；未开始的区间不可点 */
+const openPeriodInline = (periodNo: number) => {
+  const dot = periodDots.value.find((p) => p.periodNo === periodNo)
+  if (!dot || dot.state === 'todo') return
+  const track = nodes.value.find((n) => n.key === '执行跟踪')
+  if (track && clickable(track)) {
+    selectedKey.value = track.key
+    ndTab.value = 'content'
+  }
+  selectedPeriodNo.value = periodNo
+}
+
+/** 当前展示的区间复盘（来自 reviews prop，plan.periods 是区间时间轨的数据源） */
+const selectedReview = computed<IdpPeriodReviews | null>(() => {
+  const no = selectedPeriodNo.value ?? currentPeriod.value?.periodNo
+  if (no == null) return null
+  return props.reviews?.find((r) => r.periodNo === no) ?? null
+})
+
+const periodName = (s: number) => ({ 0: '未开始', 1: '进行中', 2: '已提交', 3: '已逾期' })[s] ?? '—'
+const periodCls = (s: number) => ({ 0: 'st-off', 1: 'st-blue', 2: 'st-green', 3: 'st-orange' })[s] ?? ''
 </script>
 
 <style scoped>
@@ -235,6 +638,20 @@ const doneCount = computed(() => periodDots.value.filter((p) => p.state === 'don
   min-width: 0;
   position: relative;
   text-align: center;
+}
+/* 已到达节点可点击，未到达置灰 */
+.idp-pg-node.is-clickable {
+  cursor: pointer;
+}
+.idp-pg-node.is-clickable:hover .idp-pg-label {
+  color: var(--color-primary, #2563eb);
+}
+.idp-pg-node.is-active .idp-pg-dot {
+  box-shadow: 0 0 0 4px var(--color-primary-light, #eff4ff);
+}
+.idp-pg-node.is-active .idp-pg-label {
+  color: var(--color-primary, #2563eb);
+  font-weight: 600;
 }
 .idp-pg-head {
   position: relative;
@@ -317,64 +734,159 @@ const doneCount = computed(() => periodDots.value.filter((p) => p.state === 'don
   font-size: 13px;
   color: var(--color-danger, #f53f3f);
 }
-/* —— 复盘区间链 —— */
-.idp-pg-periods {
-  margin: 2px 24px 12px;
-  padding: 10px 12px 8px;
-  background: var(--color-fill-1, #f7f8fa);
-  border-radius: 6px;
+/* —— 复盘区间时间轨：从执行跟踪节点垂下，一条横轨串起全部区间点 —— */
+/* 连接线：主图执行跟踪节点（5 节点居中于 70%）→ 时间轨（竖直短线） */
+.idp-pg-drop {
+  width: 2px;
+  height: 20px;
+  margin-left: 70%;
+  position: relative;
 }
-.idp-pg-period-dots {
+/* 末端向下小箭头，颜色跟随竖线 */
+/* 竖线与虚线框统一红色 */
+.idp-pg-drop::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  bottom: -5px;
+  transform: translateX(-50%);
+  border-left: 5px solid transparent;
+  border-right: 5px solid transparent;
+  border-top: 6px solid currentColor;
+  color: var(--color-danger, #f53f3f);
+}
+.idp-pg-drop.is-current {
+  background: var(--color-danger, #f53f3f);
+}
+.idp-pg-drop.is-done {
+  background: var(--color-danger, #f53f3f);
+}
+.idp-pg-drop.is-done::after {
+  color: var(--color-danger, #f53f3f);
+}
+/* 复盘区间虚线框：接住箭头，框住整条时间轨 */
+.idp-pg-rail-box {
+  margin-top: 14px;
+  padding: 12px 14px 10px;
+  border: 1px dashed var(--color-danger, #f53f3f);
+  border-radius: 8px;
+  background: rgba(245, 63, 63, 0.02);
+}
+.idp-pg-rail-box.is-done {
+  border-color: var(--color-danger, #f53f3f);
+  background: rgba(245, 63, 63, 0.02);
+}
+/* 时间轨：横线贯穿整行，圆点均匀落在线上 */
+.idp-pg-rail {
+  position: relative;
+  padding: 0 0 6px;
+  margin: 0;
+}
+.idp-pg-rail-line {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 8px;
+  height: 2px;
+  background: var(--color-border-light, #f0f1f3);
+}
+.idp-pg-rail-dots {
   list-style: none;
   display: flex;
-  flex-wrap: wrap;
-  gap: 10px 14px;
   margin: 0;
   padding: 0;
+  position: relative;
 }
-.idp-pg-period {
+.idp-pg-rail-item {
+  flex: 1;
+  min-width: 0;
   display: flex;
+  flex-direction: column;
   align-items: center;
-  gap: 4px;
   cursor: pointer;
+  position: relative;
+  padding: 0 2px 2px;
 }
-.idp-pg-period-dot {
+.idp-pg-rail-dot {
+  position: relative;
+  z-index: 1;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 16px;
-  height: 16px;
+  width: 17px;
+  height: 17px;
   border-radius: 50%;
-  font-size: 9px;
   color: #fff;
-  background: var(--color-border, #e5e6eb);
+  background: #fff;
+  border: 2px solid var(--color-border, #e5e6eb);
   box-sizing: border-box;
+  transition: transform 0.15s;
 }
-.idp-pg-period.is-done .idp-pg-period-dot {
+.idp-pg-rail-item:hover .idp-pg-rail-dot {
+  transform: scale(1.15);
+}
+/* 未开始的区间不可点 */
+.idp-pg-rail-item.is-todo {
+  cursor: not-allowed;
+}
+.idp-pg-rail-item.is-todo .idp-pg-rail-dot,
+.idp-pg-rail-item.is-todo .idp-pg-rail-label {
+  opacity: 0.45;
+}
+.idp-pg-rail-item.is-todo:hover .idp-pg-rail-dot {
+  transform: none;
+}
+.idp-pg-rail-item.is-done .idp-pg-rail-dot {
   background: var(--color-success, #00b42a);
+  border-color: var(--color-success, #00b42a);
 }
-.idp-pg-period.is-current .idp-pg-period-dot {
+.idp-pg-rail-item.is-current .idp-pg-rail-dot {
+  width: 19px;
+  height: 19px;
   background: var(--color-primary, #2563eb);
-  box-shadow: 0 0 0 3px var(--color-primary-light, #eff4ff);
+  border-color: var(--color-primary, #2563eb);
+  box-shadow: 0 0 0 4px var(--color-primary-light, #eff4ff);
 }
-.idp-pg-period.is-overdue .idp-pg-period-dot {
+.idp-pg-rail-item.is-overdue .idp-pg-rail-dot {
   background: var(--color-danger, #f53f3f);
+  border-color: var(--color-danger, #f53f3f);
 }
-.idp-pg-period-label {
+.idp-pg-rail-label {
+  margin-top: 5px;
   font-size: 12px;
   color: var(--color-text-secondary, #4e5969);
+  white-space: nowrap;
 }
-.idp-pg-period.is-current .idp-pg-period-label {
+.idp-pg-rail-item.is-current .idp-pg-rail-label {
   color: var(--color-primary, #2563eb);
   font-weight: 500;
 }
-.idp-pg-period.is-overdue .idp-pg-period-label {
+.idp-pg-rail-item.is-overdue .idp-pg-rail-label {
   color: var(--color-danger, #f53f3f);
 }
-.idp-pg-period-now {
-  margin: 8px 0 0;
+.idp-pg-rail-date {
+  margin-top: 2px;
+  font-size: 10px;
+  line-height: 1.2;
+  color: var(--color-primary, #2563eb);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.idp-pg-rail-flag {
+  margin-top: 2px;
+  font-size: 10px;
+  line-height: 1;
+  padding: 2px 4px;
+  border-radius: 3px;
+  color: var(--color-danger, #f53f3f);
+  background: var(--color-danger-light, #ffece8);
+  white-space: nowrap;
+}
+.idp-pg-rail-note {
+  margin: 2px 0 8px;
   font-size: 12px;
-  color: var(--color-text-secondary, #4e5969);
+  color: var(--color-text-muted, #86909c);
+  font-variant-numeric: tabular-nums;
 }
 /* 区间数 > 12：细色带 */
 .idp-pg-period-band {
@@ -396,74 +908,372 @@ const doneCount = computed(() => periodDots.value.filter((p) => p.state === 'don
 .idp-pg-band-seg.is-overdue {
   background: var(--color-danger, #f53f3f);
 }
-/* —— 流水记录（沿用原时间线样式） —— */
-.idp-progress-sub {
-  font-size: 14px;
-  font-weight: 500;
-  margin: 10px 0 10px;
-  color: var(--color-text, #1d2129);
+/* —— 节点详情区（替代原时间线） —— */
+.idp-node-detail {
+  margin-top: 10px;
+  border-top: 1px solid var(--color-border-light, #f0f1f3);
+  padding-top: 12px;
 }
-.idp-timeline {
-  list-style: none;
-  margin: 0;
-  padding: 0;
+/* 详情区两个 tab：连体分段式，渐变底 + 浅色竖线分隔，无圆角 */
+.idp-nd-tabs {
+  display: inline-flex;
+  margin-bottom: 12px;
+  background: linear-gradient(135deg, #dbe7ff 0%, #eef2fb 50%, #f7f9fd 100%);
+  border: 1px solid var(--color-border, #e5e6eb);
+  overflow: hidden;
 }
-.idp-tl-item {
-  position: relative;
-  padding: 0 0 16px 22px;
+.idp-nd-tab {
+  appearance: none;
+  border: none;
+  border-radius: 0;
+  padding: 7px 22px;
+  font-size: 13px;
+  line-height: 1.4;
+  cursor: pointer;
+  background: transparent;
+  color: var(--color-text-secondary, #4e5969);
+  transition: background 0.18s ease, color 0.18s ease, box-shadow 0.18s ease;
 }
-.idp-tl-item::before {
-  content: '';
-  position: absolute;
-  left: 5px;
-  top: 12px;
-  bottom: 0;
-  width: 1px;
-  background: var(--color-border, #e5e6eb);
+/* 中间浅色竖线：左 tab 的右缘 */
+.idp-nd-tab.is-content {
+  border-right: 1px solid #d9e2f2;
 }
-.idp-tl-item:last-child::before {
-  display: none;
+.idp-nd-tab.is-log:hover {
+  background: rgba(37, 99, 235, 0.08);
+  color: var(--color-primary, #2563eb);
 }
-.idp-tl-dot {
-  position: absolute;
-  left: 0;
-  top: 6px;
-  width: 11px;
-  height: 11px;
-  border-radius: 50%;
-  background: var(--color-primary, #2563eb);
-  box-shadow: 0 0 0 3px var(--color-primary-light, #eff4ff);
+.idp-nd-tab.is-content:hover {
+  background: rgba(37, 99, 235, 0.08);
+  color: var(--color-primary, #2563eb);
 }
-.idp-tl-head {
+.idp-nd-tab.is-log.is-active,
+.idp-nd-tab.is-content.is-active {
+  background: linear-gradient(135deg, #6d9dff 0%, #2563eb 55%, #1d4fd0 100%);
+  color: #fff;
+}
+.idp-nd-tab.is-log.is-active:hover {
+  background: linear-gradient(135deg, #1e56d6 0%, #2f6be8 100%);
+}
+.idp-nd-tab.is-content.is-active:hover {
+  background: linear-gradient(135deg, #1e56d6 0%, #2f6be8 100%);
+}
+.idp-nd-tab:focus-visible {
+  outline: 2px solid var(--color-primary, #2563eb);
+  outline-offset: -2px;
+}
+.idp-nd-item {
+  padding: 0 0 14px;
+}
+.idp-nd-head {
   display: flex;
   align-items: baseline;
   gap: 10px;
   flex-wrap: wrap;
 }
-.idp-tl-action {
+.idp-nd-action {
   font-size: 14px;
   font-weight: 500;
   color: var(--color-text, #1d2129);
 }
-.idp-tl-actor {
+.idp-nd-actor {
   font-size: 12px;
   color: var(--color-text-secondary, #4e5969);
 }
-.idp-tl-time {
+.idp-nd-time {
   font-size: 12px;
   color: var(--color-text-muted, #86909c);
   font-variant-numeric: tabular-nums;
 }
-.idp-tl-detail {
+.idp-nd-detail {
   margin: 4px 0 0;
   font-size: 13px;
   color: var(--color-text-secondary, #4e5969);
   white-space: pre-wrap;
   word-break: break-word;
 }
-.idp-tl-empty {
+.idp-nd-empty {
   font-size: 13px;
   color: var(--color-text-muted, #86909c);
-  padding: 8px 0;
+  padding: 4px 0;
+  margin: 0;
+}
+/* —— 节点内容卡片（样式对齐填报页的卡片结构） —— */
+/* 双方填写：固定两列（本人/上级），没提交的显示占位卡，布局不随人数变化 */
+.idp-nd-fill-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 12px;
+  align-items: start;
+}
+.idp-nd-fill-grid .idp-nd-card {
+  margin-bottom: 0;
+}
+/* 占位卡：虚线边框弱化，和已提交的实卡区分（选择器带前缀压过 .idp-nd-card 的 border 简写） */
+.idp-nd-fill-grid .idp-nd-card-pending {
+  border-style: dashed;
+}
+/* 合并生效：左两列=两个填报人的草稿，第三列=合并后计划（淡蓝底色突出最终结果） */
+.idp-nd-merge-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
+  align-items: start;
+  margin-bottom: 12px;
+}
+.idp-nd-merge-col {
+  background: #fff;
+  border: 1px solid var(--color-border-light, #f0f1f3);
+  border-radius: 8px;
+  padding: 12px 14px;
+}
+/* 合并生效节点：没提交草稿的列给虚线边框占位（选择器带前缀压过上面的 border 简写） */
+.idp-nd-merge-col:not(.idp-nd-merge-col-final):has(.idp-nd-empty) {
+  border-style: dashed;
+}
+/* 第三列（合并结果）浅褐渐变底色 + 磨砂点纹理，与草稿列区分 */
+.idp-nd-merge-col-final {
+  background:
+    radial-gradient(circle at 1px 1px, rgba(146, 118, 74, 0.10) 1px, transparent 1.3px) 0 0 / 9px 9px,
+    linear-gradient(180deg, #f7f1e4 0%, #f2e9d9 55%, #f8f3ea 100%);
+  border-color: #e2d5bd;
+}
+.idp-nd-merge-col-final .idp-nd-merge-col-title {
+  border-left-color: #a0793f;
+}
+.idp-nd-merge-col-title {
+  margin: 0 0 10px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-text, #1d2129);
+  padding-left: 8px;
+  border-left: 3px solid var(--color-primary, #2563eb);
+  line-height: 1.3;
+}
+.idp-nd-merge-col .idp-nd-cat-title {
+  font-size: 12px;
+  margin: 6px 0 6px;
+}
+.idp-nd-merge-col .idp-nd-group-title {
+  font-size: 12px;
+}
+.idp-nd-card {
+  background: var(--color-card, #fff);
+  border: 1px solid var(--color-border-light, #f0f1f3);
+  border-radius: 8px;
+  padding: 14px 16px 12px;
+  margin-bottom: 12px;
+}
+.idp-nd-card-title {
+  margin: 0 0 10px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-text, #1d2129);
+  padding-left: 8px;
+  border-left: 3px solid var(--color-primary, #2563eb);
+  line-height: 1.3;
+}
+.idp-nd-draft-time {
+  margin-left: 8px;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--color-text-muted, #86909c);
+}
+/* —— 执行跟踪：区间复盘内容 —— */
+.idp-nd-track-state {
+  margin-left: 8px;
+  font-size: 12px;
+  font-weight: 400;
+}
+/* 区间状态色（与详情页复盘块一致） */
+.st-off {
+  color: var(--color-text-muted, #86909c);
+}
+.st-blue {
+  color: #1d4ed8;
+}
+.st-green {
+  color: #008c1e;
+}
+.st-orange {
+  color: #d25f00;
+}
+.idp-nd-track-review {
+  padding: 8px 0 12px;
+}
+.idp-nd-track-review + .idp-nd-track-review {
+  border-top: 1px solid var(--color-border-light, #f0f1f3);
+}
+.idp-nd-track-review-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-text, #1d2129);
+}
+.idp-nd-track-review-head time {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--color-text-muted, #86909c);
+}
+.idp-nd-track-review.is-resp {
+  background: #f7f9fd;
+  border-radius: 8px;
+  padding: 8px 12px 10px;
+  margin-top: 8px;
+}
+.idp-nd-track-content {
+  margin: 6px 0;
+  font-size: 13px;
+  color: var(--color-text-secondary, #4e5969);
+  line-height: 1.7;
+}
+.idp-nd-track-items {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
+  color: var(--color-text-secondary, #4e5969);
+}
+.idp-nd-track-items b {
+  font-weight: 600;
+  margin-right: 6px;
+}
+.idp-nd-track-items b.is-green {
+  color: #2f8a52;
+}
+.idp-nd-track-items b.is-blue {
+  color: var(--color-primary, #2563eb);
+}
+.idp-nd-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 24px;
+  font-size: 13px;
+  color: var(--color-text-secondary, #4e5969);
+  font-variant-numeric: tabular-nums;
+}
+.idp-nd-remark {
+  margin: 8px 0 0;
+  font-size: 13px;
+  color: var(--color-text-secondary, #4e5969);
+}
+.idp-nd-section {
+  margin-bottom: 12px;
+}
+.idp-nd-section:last-child {
+  margin-bottom: 0;
+}
+.idp-nd-section-label {
+  display: inline-block;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--color-text-muted, #86909c);
+  background: var(--color-fill-1, #f7f8fa);
+  border-radius: 3px;
+  padding: 2px 8px;
+  margin-bottom: 6px;
+}
+.idp-nd-goals {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  counter-reset: goal;
+}
+.idp-nd-goals li {
+  counter-increment: goal;
+  font-size: 13px;
+  color: var(--color-text, #1d2129);
+  padding: 5px 0 5px 26px;
+  position: relative;
+  word-break: break-word;
+}
+.idp-nd-goals li::before {
+  content: counter(goal);
+  position: absolute;
+  left: 4px;
+  top: 6px;
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  background: var(--color-primary-light, #eff4ff);
+  color: var(--color-primary, #2563eb);
+  font-size: 11px;
+  line-height: 17px;
+  text-align: center;
+}
+.idp-nd-ability {
+  padding: 8px 10px;
+  border: 1px solid var(--color-border-light, #f0f1f3);
+  border-radius: 6px;
+  margin-bottom: 8px;
+}
+.idp-nd-ability:last-child {
+  margin-bottom: 0;
+}
+.idp-nd-ability-line {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.idp-nd-ability-line b {
+  font-size: 13px;
+  color: var(--color-text, #1d2129);
+}
+.idp-nd-ability-line span {
+  font-size: 12px;
+  color: var(--color-text-secondary, #4e5969);
+  font-variant-numeric: tabular-nums;
+}
+.idp-nd-ability-ext {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  margin-top: 5px;
+}
+.idp-nd-ability-ext span {
+  font-size: 12px;
+  color: var(--color-text-muted, #86909c);
+}
+.idp-nd-cat {
+  margin-bottom: 14px;
+}
+.idp-nd-cat:last-child {
+  margin-bottom: 0;
+}
+.idp-nd-cat-title {
+  margin: 0 0 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-text, #1d2129);
+}
+.idp-nd-group {
+  margin-bottom: 10px;
+}
+.idp-nd-group:last-child {
+  margin-bottom: 0;
+}
+.idp-nd-group-title {
+  margin: 0 0 6px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--color-text-secondary, #4e5969);
+}
+/* 明细行状态色（与详情页一致） */
+.idp-nd-card :deep(.is-blue) {
+  color: var(--color-primary, #2563eb);
+}
+.idp-nd-card :deep(.is-green) {
+  color: var(--color-success, #00b42a);
+}
+.idp-nd-card :deep(.is-orange) {
+  color: var(--color-warning, #ff7d00);
+}
+.idp-nd-card :deep(.is-ink) {
+  color: var(--color-text, #1d2129);
 }
 </style>

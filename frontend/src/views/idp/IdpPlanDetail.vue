@@ -29,7 +29,8 @@
             :status="detail.status"
             :strategy="detail.reviewStrategy"
             :periods="detail.periods"
-            @open-period="openPeriod"
+            :plan="detail"
+            :reviews="reviews?.periods ?? null"
           />
         </el-tab-pane>
 
@@ -68,6 +69,23 @@
                 <span class="idp-review-dates">{{ p.periodStart }} ~ {{ p.periodEnd }}</span>
                 <span :class="periodStatusCls(p.status)">{{ periodStatusName(p.status) }}</span>
                 <span class="idp-review-stat">任务 {{ p.taskDone }}/{{ p.taskTotal }} 完成</span>
+                <span class="idp-review-actions">
+                  <el-button
+                    v-if="p.canSelfReview"
+                    link type="primary"
+                    @click="goReviewFill"
+                  >复盘</el-button>
+                  <el-button
+                    v-if="p.canEvaluate"
+                    link type="primary"
+                    @click="openEval(p)"
+                  >评价</el-button>
+                  <el-button
+                    v-if="p.selfReview || p.responsibleReviews?.length"
+                    link type="primary"
+                    @click="openView(p)"
+                  >查看</el-button>
+                </span>
               </div>
               <div v-if="p.selfReview" class="idp-review-card">
                 <div class="idp-review-card-head">
@@ -84,7 +102,7 @@
               </div>
               <div v-for="r in p.responsibleReviews" :key="r.reviewId" class="idp-review-card is-resp">
                 <div class="idp-review-card-head">
-                  责任人评价 · {{ r.reviewerName }}
+                  责任人评价 · {{ r.displayName ?? r.reviewerName }}
                   <time>{{ fmt(r.submitTime) }}</time>
                 </div>
                 <ul class="idp-review-items">
@@ -121,6 +139,60 @@
         <el-button type="warning" :loading="acting" @click="doFinish">确认结束</el-button>
       </template>
     </el-dialog>
+
+    <!-- 责任人评价弹窗（复盘记录 tab「评价」按钮；逐任务留言，整条不评=不提交） -->
+    <el-dialog v-model="evalVisible" title="任务评价" width="560px">
+      <p class="idp-dialog-note">
+        {{ evalTarget?.periodStart }} ~ {{ evalTarget?.periodEnd }}
+        · 本区间您负责 {{ evalTarget?.evaluableTasks?.length ?? 0 }} 项任务（评价可只填部分）
+      </p>
+      <div v-for="t in evalTarget?.evaluableTasks ?? []" :key="t.taskId" class="idp-eval-task">
+        <div class="idp-eval-task-head">
+          <span class="idp-eval-cat">{{ CAT_NAMES[catOf(t.category)] }}</span>
+          <b>{{ t.itemName }}</b>
+        </div>
+        <div class="idp-eval-task-content">{{ t.content }}</div>
+        <el-input
+          v-model="evalComments[t.taskId]" type="textarea" :rows="2" maxlength="500"
+          :placeholder="`评价反馈（可选，如「进展正常」；留空 = 该条不评）`"
+        />
+      </div>
+      <template #footer>
+        <el-button @click="evalVisible = false">取消</el-button>
+        <el-button type="primary" :loading="evaluating" @click="doEval">提交评价</el-button>
+      </template>
+    </el-dialog>
+
+    <!-- 区间复盘查看弹窗（「查看」按钮：本人复盘 + 责任人评价，姓名按角色脱敏） -->
+    <el-dialog v-model="viewVisible" :title="`区间${viewTarget?.periodNo} 复盘详情`" width="620px">
+      <template v-if="viewTarget">
+        <p class="idp-dialog-note">{{ viewTarget.periodStart }} ~ {{ viewTarget.periodEnd }} · 任务 {{ viewTarget.taskDone }}/{{ viewTarget.taskTotal }} 完成</p>
+        <div v-if="viewTarget.selfReview" class="idp-view-card">
+          <div class="idp-view-card-head">
+            本人复盘 · {{ viewTarget.selfReview.reviewerName }}
+            <time>{{ fmt(viewTarget.selfReview.submitTime) }}</time>
+          </div>
+          <p v-if="viewTarget.selfReview.content" class="idp-review-content">{{ viewTarget.selfReview.content }}</p>
+          <ul class="idp-review-items">
+            <li v-for="it in viewTarget.selfReview.items" :key="it.taskId">
+              <b>{{ it.result === 1 ? '✓' : '○' }}</b>
+              {{ it.comment || (it.result === 1 ? '完成' : '进行中') }}
+            </li>
+          </ul>
+        </div>
+        <p v-else class="idp-empty">本人尚未提交复盘</p>
+        <div v-for="r in viewTarget.responsibleReviews" :key="r.reviewId" class="idp-view-card is-resp">
+          <div class="idp-view-card-head">
+            责任人评价 · {{ r.displayName ?? r.reviewerName }}
+            <time>{{ fmt(r.submitTime) }}</time>
+          </div>
+          <ul class="idp-review-items">
+            <li v-for="it in r.items" :key="it.taskId">{{ it.comment }}</li>
+          </ul>
+        </div>
+        <p v-if="!viewTarget.responsibleReviews?.length" class="idp-empty">暂无责任人评价</p>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -128,15 +200,15 @@
 /**
  * P2 计划详情（F7）：头部（灯带+基本信息）+ 四 Tab（目标/计划/复盘/进度监控）+ HR 操作。
  */
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import PaBackLink from '@/components/PaBackLink.vue'
 import IdpLampBand from '@/components/idp/IdpLampBand.vue'
 import IdpStatusTag from '@/components/idp/IdpStatusTag.vue'
 import IdpProgressMonitor from '@/components/idp/IdpProgressMonitor.vue'
-import { deleteIdpPlan, finishIdpPlan, getIdpPlan, getIdpReviews } from '@/api/idp'
-import type { IdpDetailRow, IdpOwnerRef, IdpPlanDetail, IdpReviewsView } from '@/types/idp'
+import { deleteIdpPlan, finishIdpPlan, getIdpPlan, getIdpReviews, submitIdpResponsibleReview } from '@/api/idp'
+import type { IdpDetailRow, IdpOwnerRef, IdpPeriodReviews, IdpPlanDetail, IdpReviewsView } from '@/types/idp'
 import { useUserStore } from '@/stores/user'
 
 const CAT_NAMES: Record<string, string> = {
@@ -166,6 +238,52 @@ const tab = ref('logs')
 const finishVisible = ref(false)
 const reason = ref('')
 const acting = ref(false)
+
+/** 评价/查看弹窗（复盘记录 tab 的区间行按钮） */
+const evalVisible = ref(false)
+const evalTarget = ref<IdpPeriodReviews | null>(null)
+const evalComments = ref<Record<number, string>>({})
+const evaluating = ref(false)
+const viewVisible = ref(false)
+const viewTarget = ref<IdpPeriodReviews | null>(null)
+
+/** 评价弹窗逐条提交：只提留言非空的（整条不评=不调接口，与「待我评价」页同约定） */
+const doEval = async () => {
+  if (!evalTarget.value) return
+  const items = (evalTarget.value.evaluableTasks ?? [])
+    .filter((t) => (evalComments.value[t.taskId] ?? '').trim())
+    .map((t) => ({ taskId: t.taskId, comment: evalComments.value[t.taskId].trim() }))
+  if (!items.length) {
+    ElMessage.warning('至少填写一条评价反馈；整条不评请直接关闭')
+    return
+  }
+  evaluating.value = true
+  try {
+    await submitIdpResponsibleReview({ planId: planId.value, periodId: evalTarget.value.periodId, items })
+    ElMessage.success('评价已提交')
+    evalVisible.value = false
+    reviews.value = await getIdpReviews(planId.value)
+  } finally {
+    evaluating.value = false
+  }
+}
+
+const openEval = (p: IdpPeriodReviews) => {
+  evalTarget.value = p
+  evalComments.value = {}
+  evalVisible.value = true
+}
+
+const openView = (p: IdpPeriodReviews) => {
+  viewTarget.value = p
+  viewVisible.value = true
+}
+
+/** 区间进行中时点「复盘」：去填写页（页内自身会再判权限与状态） */
+const goReviewFill = () => router.push(`/idp/reviews/${planId.value}`)
+
+/** category 数字 → A/B/C 大类字母（1 在岗历练 / 2 他人辅导 / 3 课堂学习） */
+const catOf = (c?: number) => ({ 1: 'A', 2: 'B', 3: 'C' })[c ?? 1] ?? 'A'
 
 const load = async () => {
   loading.value = true
@@ -219,13 +337,7 @@ const periodStatusCls = (s: number) =>
 
 const fmt = (s?: string) => (s ? s.replace('T', ' ').slice(0, 16) : '')
 
-/** 进度监控里点区间小点 → 切到复盘记录 tab 并滚动到该区间 */
-const openPeriod = (periodNo: number) => {
-  tab.value = 'reviews'
-  nextTick(() => {
-    document.querySelector(`.idp-review-block-${periodNo}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-  })
-}
+
 
 const doFinish = async () => {
   if (!reason.value.trim()) {
@@ -342,6 +454,50 @@ const confirmDelete = () => {
   margin-left: auto;
   font-size: 12px;
   color: var(--color-text-muted, #86909c);
+}
+.idp-review-actions {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+.idp-review-actions .el-button + .el-button {
+  margin-left: 2px;
+}
+
+/* 评价弹窗任务块 */
+.idp-eval-task {
+  margin-bottom: 12px;
+}
+.idp-eval-task-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.idp-eval-cat {
+  font-size: 12px;
+  color: var(--color-primary, #2563eb);
+}
+.idp-eval-task-content {
+  font-size: 13px;
+  color: var(--color-text-secondary, #4e5969);
+  margin: 4px 0 6px;
+}
+
+/* 查看弹窗卡片 */
+.idp-view-card {
+  margin-bottom: 10px;
+  padding: 10px 12px;
+  background: var(--color-bg, #f5f7fa);
+  border-radius: 6px;
+}
+.idp-view-card.is-resp {
+  background: var(--color-primary-light, #eff4ff);
+}
+.idp-view-card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 13px;
+  color: var(--color-text, #1d2129);
 }
 .idp-review-card {
   margin-top: 10px;

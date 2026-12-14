@@ -9,17 +9,21 @@ import com.company.ability.idp.entity.IdpLog;
 import com.company.ability.idp.entity.IdpPlan;
 import com.company.ability.idp.entity.IdpPlanItem;
 import com.company.ability.idp.entity.IdpReviewPeriod;
+import com.company.ability.idp.mapper.IdpDraftMapper;
 import com.company.ability.idp.mapper.IdpGoalMapper;
 import com.company.ability.idp.mapper.IdpLogMapper;
 import com.company.ability.idp.mapper.IdpPlanItemMapper;
 import com.company.ability.idp.mapper.IdpPlanMapper;
 import com.company.ability.idp.mapper.IdpReviewPeriodMapper;
 import com.company.ability.idp.service.IdpPlanService;
+import com.company.ability.idp.service.dto.IdpFillDTO;
 import com.company.ability.idp.service.dto.IdpPlanDTO;
 import com.company.ability.idp.service.vo.IdpPlanVO;
+import com.company.ability.idp.service.vo.IdpTodoVO;
 import com.company.ability.security.LoginUser;
 import com.company.ability.security.UserContext;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -33,8 +37,10 @@ import java.time.LocalDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
@@ -75,6 +81,8 @@ public class IdpPlanServiceImpl implements IdpPlanService {
     private final IdpPlanItemMapper planItemMapper;
     private final IdpReviewPeriodMapper periodMapper;
     private final IdpLogMapper logMapper;
+    private final IdpDraftMapper draftMapper;
+    private final ObjectMapper objectMapper;
     private final IdpPeriodGenerator periodGenerator;
     private final JdbcTemplate jdbc;
     private final com.company.ability.service.AssessDimensionService dimensionService;
@@ -248,7 +256,7 @@ public class IdpPlanServiceImpl implements IdpPlanService {
             pushService.writeSingle(leaderId, null, "IDP 计划待填写",
                     content, null,
                     new com.company.ability.service.AssessPushService.FillPaths(
-                            "/idp/plans/" + plan.getId() + "/part1", "/m/idp/plan/" + plan.getId()),
+                            "/idp/plans/" + plan.getId() + "/part1", "/m/idp/plan/" + plan.getId() + "/part1"),
                     com.company.ability.service.AssessPushService.Hint.CLICK_AND_ENTRY);
         } catch (Exception e) {
             // 推送失败不回滚发起（Q14 §8.6.4 同款口径）
@@ -471,6 +479,11 @@ public class IdpPlanServiceImpl implements IdpPlanService {
             d.setDetails(loadDetails(planId));
         }
 
+        // 双方草稿快照：状态 ≥1（双方填写中起）才有；合并不删行，历史可回放
+        if (plan.getStatus() >= ST_BOTH_FILLING && plan.getStatus() != ST_CANCELLED) {
+            d.setDrafts(loadDrafts(planId, plan));
+        }
+
         d.setLogs(logMapper.selectList(new LambdaQueryWrapper<IdpLog>()
                         .eq(IdpLog::getPlanId, planId).orderByDesc(IdpLog::getCreateTime).orderByDesc(IdpLog::getId))
                 .stream().map(l -> {
@@ -592,6 +605,82 @@ public class IdpPlanServiceImpl implements IdpPlanService {
 
     private com.company.ability.idp.mapper.IdpDetailMapper detailMapper() {
         return idpDetailMapper;
+    }
+
+    /**
+     * 双方草稿快照（进度监控「双方填写」节点用）：uf_idp_draft 按 author_role 各取
+     * 最新一份（合并/驳回不删行，历史可回放；UNIQUE(plan_id, author_role) 重复提交
+     * 是覆盖更新，最多两行）。明细行转 VO 复用 loadDetails 的责任人姓名解析。
+     */
+    private List<IdpPlanVO.DraftSnapshot> loadDrafts(Long planId, IdpPlan plan) {
+        List<com.company.ability.idp.entity.IdpDraft> drafts = draftMapper.selectList(
+                new LambdaQueryWrapper<com.company.ability.idp.entity.IdpDraft>()
+                        .eq(com.company.ability.idp.entity.IdpDraft::getPlanId, planId)
+                        .orderByAsc(com.company.ability.idp.entity.IdpDraft::getAuthorRole));
+        if (drafts.isEmpty()) {
+            return List.of();
+        }
+        Map<Long, String> names = namesOf(drafts.stream()
+                .map(com.company.ability.idp.entity.IdpDraft::getAuthorResourceId).toList());
+        List<IdpPlanVO.DraftSnapshot> rows = new ArrayList<>(drafts.size());
+        for (com.company.ability.idp.entity.IdpDraft draft : drafts) {
+            IdpPlanVO.DraftSnapshot row = new IdpPlanVO.DraftSnapshot();
+            row.setAuthorRole(draft.getAuthorRole());
+            row.setAuthorResourceId(draft.getAuthorResourceId());
+            row.setAuthorName(names.getOrDefault(draft.getAuthorResourceId(), ""));
+            row.setSubmitTime(draft.getSubmitTime());
+            row.setItems(draftItemRows(draft.getDetailJson()));
+            rows.add(row);
+        }
+        return rows;
+    }
+
+    /** detail_json ⇄ 明细行（草稿快照 JSON 里带 ownerIds 字符串，读侧解析成姓名引用） */
+    private List<IdpPlanVO.DetailRow> draftItemRows(String json) {
+        List<IdpFillDTO.DraftItem> items;
+        try {
+            items = objectMapper.readValue(json,
+                    objectMapper.getTypeFactory().constructCollectionType(List.class, IdpFillDTO.DraftItem.class));
+        } catch (Exception e) {
+            log.error("草稿快照反序列化失败，按空处理：{}", e.getMessage());
+            return List.of();
+        }
+        Map<Long, String> nameCache = new HashMap<>();
+        List<IdpPlanVO.DetailRow> rows = new ArrayList<>(items.size());
+        for (IdpFillDTO.DraftItem item : items) {
+            IdpPlanVO.DetailRow row = new IdpPlanVO.DetailRow();
+            row.setItemId(item.getItemId());
+            row.setItemName(item.getItemName());
+            row.setTargetLevelName(item.getTargetLevelName());
+            row.setCategory(item.getCategory());
+            row.setContent(item.getContent());
+            row.setMeasure(item.getMeasure());
+            row.setDueDate(item.getDueDate());
+            row.setBarriers(item.getBarriers());
+            row.setSupportNeeded(item.getSupportNeeded());
+            row.setAchieveWay(item.getAchieveWay());
+            row.setReviewNode(item.getReviewNode());
+            String ownerIds;
+            try {
+                ownerIds = IdpOwnerIds.format(item.getOwnerIds());
+            } catch (IdpOwnerIds.OwnerIdsFormatException e) {
+                // 历史快照脏数据按原样透出，不再拦（读侧宽容）
+                ownerIds = "[]";
+            }
+            row.setOwnerIds(ownerIds);
+            List<IdpPlanVO.OwnerRef> owners = new ArrayList<>();
+            for (Long rid : IdpOwnerIds.parse(ownerIds)) {
+                String name = nameCache.computeIfAbsent(rid, id ->
+                        namesOf(List.of(id)).get(id));
+                IdpPlanVO.OwnerRef ref = new IdpPlanVO.OwnerRef();
+                ref.setResourceId(rid);
+                ref.setName(name);
+                owners.add(ref);
+            }
+            row.setOwners(owners);
+            rows.add(row);
+        }
+        return rows;
     }
 
     // ================================================================ 接口 9/10
@@ -868,14 +957,237 @@ public class IdpPlanServiceImpl implements IdpPlanService {
         try {
             String leaderPath = status == ST_DRAFT_HR
                     ? "/idp/plans/" + planId + "/part1" : "/idp/plans/" + planId;
+            String leaderMobilePath = status == ST_DRAFT_HR
+                    ? "/m/idp/plan/" + planId + "/part1" : "/m/idp/plan/" + planId;
             pushService.writeSingle(plan.getLeaderResourceId(), null, "IDP 计划催办",
                     content, null,
                     new com.company.ability.service.AssessPushService.FillPaths(
-                            leaderPath, "/m/idp/plan/" + planId),
+                            leaderPath, leaderMobilePath),
                     com.company.ability.service.AssessPushService.Hint.CLICK_AND_ENTRY);
         } catch (Exception e) {
             log.error("IDP 催办推送上级失败 planId={}", planId, e);
         }
+    }
+
+    // ================================================================ 个人工作台（我的发展页）
+
+    @Override
+    public IdpTodoVO.MyView myWorkspace() {
+        LoginUser user = requireLogin();
+        long uid = user.resourceId();
+        LocalDate today = LocalDate.now();
+
+        IdpTodoVO.MyView view = new IdpTodoVO.MyView();
+        view.setTodos(buildTodos(uid, today));
+        view.setMyPlans(listForWorkspace("mine", user));
+        view.setSubPlans(listForWorkspace("subordinate", user));
+        return view;
+    }
+
+    /**
+     * 待办 = 消息提醒的镜像。判据与发提醒的状态机一致：
+     * <ul>
+     *   <li>填第一部分：我当上级且计划状态 0（发起推送发给我）</li>
+     *   <li>填行动计划：状态 1 且本轮（最近一次驳回后）我的草稿还没提交过
+     *       （0→1 推送本人 / 驳回推送双方）——判据与 bothSubmittedThisRound 同源</li>
+     *   <li>合并终稿：我当上级且状态 2（双方提交推送我）</li>
+     *   <li>区间复盘：我是培养对象、执行中、当前区间未提交（0→3 推送/区间提醒/逾期催办发我）</li>
+     *   <li>任务评价：owner_ids 含我、区间开放且未评（区间开放推送责任人）</li>
+     * </ul>
+     * 每类一条一行；同一个计划不会同时给我两类（状态互斥），评价与复盘天然分属不同身份。
+     */
+    private List<IdpTodoVO.TodoRow> buildTodos(long uid, LocalDate today) {
+        List<IdpTodoVO.TodoRow> todos = new ArrayList<>();
+
+        // ① 我当上级：状态 0（待填第一部分）/ 1（我的草稿没交）/ 2（待合并）
+        List<Map<String, Object>> leaderPlans = jdbc.queryForList(
+                "SELECT id, plan_name, status, create_time, merged_time"
+                        + " FROM uf_idp_plan WHERE leader_resource_id = ?"
+                        + " AND status IN (0, 1, 2) ORDER BY create_time DESC", uid);
+        for (Map<String, Object> row : leaderPlans) {
+            long planId = ((Number) row.get("id")).longValue();
+            int status = ((Number) row.get("status")).intValue();
+            String planName = String.valueOf(row.get("plan_name"));
+            if (status == ST_DRAFT_HR) {
+                todos.add(todoRow(IdpTodoVO.T_FILL_PART1, "填写", planId, planName,
+                        "已发起，请填写第一部分（绩效目标与能力项）", null, null, null));
+            } else if (status == ST_BOTH_FILLING && !draftSubmittedThisRound(planId, uid)) {
+                todos.add(todoRow(IdpTodoVO.T_FILL_DRAFT, "填写", planId, planName,
+                        "请填写您的行动方案（双方填写中）", null, null, null));
+            } else if (status == ST_MERGING) {
+                todos.add(todoRow(IdpTodoVO.T_MERGE, "合并", planId, planName,
+                        "双方已提交，请合并生成终稿", null, null,
+                        asLocalDate(row.get("merged_time"))));
+            }
+        }
+
+        // ② 我是培养对象：状态 1（我的草稿没交）/ 3（当前区间复盘未提交）
+        List<Map<String, Object>> selfPlans = jdbc.queryForList(
+                "SELECT id, plan_name, status, current_period_id, update_time"
+                        + " FROM uf_idp_plan WHERE resource_id = ?"
+                        + " AND status IN (1, 3) ORDER BY create_time DESC", uid);
+        for (Map<String, Object> row : selfPlans) {
+            long planId = ((Number) row.get("id")).longValue();
+            int status = ((Number) row.get("status")).intValue();
+            String planName = String.valueOf(row.get("plan_name"));
+            if (status == ST_BOTH_FILLING && !draftSubmittedThisRound(planId, uid)) {
+                todos.add(todoRow(IdpTodoVO.T_FILL_DRAFT, "填写", planId, planName,
+                        "请填写您的发展计划（双方填写中）", null, null, null));
+            } else if (status == ST_EXECUTING) {
+                // 当前区间（current_period_id 优先，兜底 status=1）未提交 → 复盘待办
+                Object currentPeriodId = row.get("current_period_id");
+                List<Map<String, Object>> periods = jdbc.queryForList(
+                        "SELECT r.id, r.period_no, r.review_deadline"
+                                + " FROM uf_idp_review_period r"
+                                + " WHERE r.plan_id = ? AND r.status = 1"
+                                + (currentPeriodId != null
+                                ? " AND r.id = " + ((Number) currentPeriodId).longValue() : "")
+                                + " ORDER BY r.period_no", planId);
+                for (Map<String, Object> p : periods) {
+                    LocalDate deadline = asLocalDate(p.get("review_deadline"));
+                    boolean overdue = deadline != null && deadline.isBefore(today);
+                    todos.add(todoRow(IdpTodoVO.T_REVIEW, "复盘", planId, planName,
+                            "区间 " + p.get("period_no") + " 的复盘待填写"
+                                    + (overdue ? "（已过截止日，请尽快补填）" : ""),
+                            ((Number) p.get("period_no")).intValue(), null, deadline));
+                }
+            }
+        }
+
+        // ③ 我是责任人：区间开放（1 进行中 / 2 已提交 / 3 已逾期）且未评（与 responsibleTasks 同口径）
+        List<String> ownerLike = IdpOwnerIds.likePatterns(uid);
+        String ownerExpr = IdpOwnerIds.stripBracketsExpr("t.owner_ids");
+        record EvalCtx(long planId, String planName, long periodId, int periodNo,
+                       LocalDate deadline, int taskCount) {
+        }
+        List<EvalCtx> evals = jdbc.query(
+                "SELECT p.id AS plan_id, p.plan_name, r.id AS period_id, r.period_no,"
+                        + " r.review_deadline, COUNT(*) AS task_count"
+                        + " FROM uf_idp_task t"
+                        + " JOIN uf_idp_plan p ON p.id = t.plan_id"
+                        + " JOIN uf_idp_review_period r ON r.id = t.period_id"
+                        + " WHERE (" + ownerExpr + " LIKE ? OR " + ownerExpr + " LIKE ?"
+                        + " OR " + ownerExpr + " LIKE ?)"
+                        + " AND p.status IN (3, 4) AND r.status IN (1, 2, 3)"
+                        + " GROUP BY p.id, p.plan_name, r.id, r.period_no, r.review_deadline"
+                        + " ORDER BY r.review_deadline",
+                (rs, i) -> new EvalCtx(rs.getLong("plan_id"), rs.getString("plan_name"),
+                        rs.getLong("period_id"), rs.getInt("period_no"),
+                        rs.getObject("review_deadline", LocalDate.class), rs.getInt("task_count")),
+                ownerLike.toArray());
+        if (!evals.isEmpty()) {
+            // 已评判定：区间 (planId:periodId) 我提交过 reviewer_role=2 的评价头
+            List<Long> planIds = evals.stream().map(EvalCtx::planId).distinct().toList();
+            List<Object> args = new ArrayList<>(List.of(IdpReviewServiceImpl.ROLE_RESPONSIBLE, uid));
+            args.addAll(planIds);
+            Set<String> evaluated = new HashSet<>();
+            jdbc.query("SELECT plan_id, period_id FROM uf_idp_review"
+                            + " WHERE reviewer_role = ? AND reviewer_id = ? AND plan_id IN ("
+                            + joinPlaceholders(planIds.size()) + ")",
+                    (org.springframework.jdbc.core.RowCallbackHandler) rs ->
+                            evaluated.add(rs.getLong("plan_id") + ":" + rs.getLong("period_id")),
+                    args.toArray());
+            for (EvalCtx ctx : evals) {
+                if (evaluated.contains(ctx.planId() + ":" + ctx.periodId())) {
+                    continue;
+                }
+                LocalDate deadline = ctx.deadline();
+                boolean overdue = deadline != null && deadline.isBefore(today);
+                todos.add(todoRow(IdpTodoVO.T_EVALUATE, "评价", ctx.planId(), ctx.planName(),
+                        "区间 " + ctx.periodNo() + " 您负责的 " + ctx.taskCount()
+                                + " 项任务待评价" + (overdue ? "（已过截止日）" : ""),
+                        ctx.periodNo(), ctx.taskCount(), deadline));
+            }
+        }
+
+        // 排序：合并 > 填第一部分 > 填行动计划 > 评价 > 复盘；同类型按截止/时间近的在前
+        todos.sort(java.util.Comparator
+                .comparingInt((IdpTodoVO.TodoRow t) -> orderOf(t.getType()))
+                .thenComparing(IdpTodoVO.TodoRow::getDueDate,
+                        java.util.Comparator.nullsLast(java.util.Comparator.naturalOrder())));
+        return todos;
+    }
+
+    private static int orderOf(int type) {
+        return switch (type) {
+            case IdpTodoVO.T_MERGE -> 0;
+            case IdpTodoVO.T_FILL_PART1 -> 1;
+            case IdpTodoVO.T_FILL_DRAFT -> 2;
+            case IdpTodoVO.T_EVALUATE -> 3;
+            case IdpTodoVO.T_REVIEW -> 4;
+            default -> 9;
+        };
+    }
+
+    /**
+     * 本轮（最近一次驳回之后，无驳回则全程）该人是否提交过草稿——
+     * 与 IdpFillServiceImpl.bothSubmittedThisRound 同一判据（log 计数，不看快照行）。
+     */
+    private boolean draftSubmittedThisRound(long planId, long uid) {
+        Integer count = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM uf_idp_log WHERE plan_id = ? AND action = '提交草稿'"
+                        + " AND id > COALESCE((SELECT MAX(id) FROM uf_idp_log"
+                        + " WHERE plan_id = ? AND action = '驳回'), 0)"
+                        + " AND actor_id = ?",
+                Integer.class, planId, planId, uid);
+        return count != null && count > 0;
+    }
+
+    private IdpTodoVO.TodoRow todoRow(int type, String typeName, Long planId, String planName,
+                                      String summary, Integer periodNo, Integer taskCount,
+                                      LocalDate dueDate) {
+        IdpTodoVO.TodoRow row = new IdpTodoVO.TodoRow();
+        row.setType(type);
+        row.setTypeName(typeName);
+        row.setPlanId(planId);
+        row.setPlanName(planName);
+        row.setSummary(summary);
+        row.setPeriodNo(periodNo);
+        row.setTaskCount(taskCount);
+        row.setDueDate(dueDate);
+        return row;
+    }
+
+    /** 工作台列表复用接口 2 的行装配（pageSize 顶满一次取回） */
+    private List<IdpPlanVO.Row> listForWorkspace(String scope, LoginUser user) {
+        IdpPlanDTO.ListQuery query = new IdpPlanDTO.ListQuery();
+        query.setScope(scope);
+        query.setPageNum(1);
+        query.setPageSize(100);
+        PageResult<IdpPlanVO.Row> page = list(query);
+        List<IdpPlanVO.Row> rows = page.getList();
+        // 每行补关系：培养对象=登录人 → "本人计划"；上级=登录人 → 不用补（tab 语义已说明）
+        Map<Long, String> names = namesOf(rows.stream()
+                .flatMap(r -> java.util.stream.Stream.of(r.getResourceId(), r.getLeaderResourceId()))
+                .filter(java.util.Objects::nonNull).distinct().toList());
+        for (IdpPlanVO.Row r : rows) {
+            r.setResourceName(names.get(r.getResourceId()));
+            r.setLeaderName(names.get(r.getLeaderResourceId()));
+        }
+        return rows;
+    }
+
+    private static String joinPlaceholders(int n) {
+        return String.join(",", java.util.Collections.nCopies(n, "?"));
+    }
+
+    private static LocalDate asLocalDate(Object v) {
+        if (v == null) {
+            return null;
+        }
+        if (v instanceof LocalDate d) {
+            return d;
+        }
+        if (v instanceof java.sql.Date d) {
+            return d.toLocalDate();
+        }
+        if (v instanceof LocalDateTime dt) {
+            return dt.toLocalDate();
+        }
+        if (v instanceof java.sql.Timestamp ts) {
+            return ts.toLocalDateTime().toLocalDate();
+        }
+        return null;
     }
 
     // ================================================================ 公共

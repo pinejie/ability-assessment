@@ -219,6 +219,14 @@ const routes: RouteRecordRaw[] = [
     component: () => import('@/views/idp/IdpResponsible.vue'),
     meta: { title: '待我评价', noDimension: true },
   },
+  {
+    // 我的发展（个人工作台，2026-12-18）：不挂菜单，待办/我的计划/下属的计划
+    // 按登录人取数，跨维度；2026-12-13 起改裸页（不带主框架菜单），带返回首页链接
+    path: '/idp/my',
+    name: 'IdpMyDevelopment',
+    component: () => import('@/views/idp/IdpMyDevelopment.vue'),
+    meta: { title: '我的发展', bare: true },
+  },
 
   // 移动端 7 页（H5，全部 bare 整页自绘；落点 = 推送 mobile_url）
   {
@@ -247,6 +255,13 @@ const routes: RouteRecordRaw[] = [
     meta: { title: '填写第一部分', bare: true },
   },
   {
+    // 双方填行动计划（移动版，2026-12-17 补齐）：与 PC 版 IdpFill 同口径
+    path: '/m/idp/plan/:id/fill',
+    name: 'IdpFillMobile',
+    component: () => import('@/views/idp/IdpFillMobile.vue'),
+    meta: { title: '填写发展计划', bare: true },
+  },
+  {
     path: '/m/idp/review/:id',
     name: 'IdpReviewMobile',
     component: () => import('@/views/idp/IdpReviewMobile.vue'),
@@ -269,6 +284,13 @@ const routes: RouteRecordRaw[] = [
     name: 'IdpSupervisorMobile',
     component: () => import('@/views/idp/IdpSupervisorMobile.vue'),
     meta: { title: '下属计划', bare: true },
+  },
+  {
+    // 我的发展（移动版，2026-12-18）：与 PC /idp/my 同一接口、同一三块内容
+    path: '/m/idp/my',
+    name: 'IdpMyDevelopmentMobile',
+    component: () => import('@/views/idp/IdpMyDevelopmentMobile.vue'),
+    meta: { title: '我的发展', bare: true },
   },
 ]
 
@@ -321,6 +343,10 @@ router.beforeEach((to) => {
     }
     if (to.name === 'IdpResponsible') {
       return { name: 'IdpResponsibleMobile', query: to.query, replace: true }
+    }
+    if (to.name === 'IdpMyDevelopment') {
+      // 2026-12-18 我的发展已有移动版，直接同名映射
+      return { name: 'IdpMyDevelopmentMobile', query: to.query, replace: true }
     }
   }
   if (to.meta.public || (getToken() && !isAuthExpired())) {

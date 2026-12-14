@@ -55,7 +55,7 @@
   }
 
   /* ============ 页面本体 ============ */
-  .page { max-width: 1100px; width: 100%; margin: 0 auto; padding: 24px 28px 48px; }
+  .page { max-width: 1160px; width: 100%; margin: 0 auto; padding: 24px 28px 48px; }
 
   .page-head h1 { font-size: 20px; font-weight: 600; }
   .page-head .desc { font-size: 13px; color: var(--color-text-secondary); margin-top: 6px; line-height: 1.7; }
@@ -63,7 +63,7 @@
   /* 状态切换器（原型工具，非页面内容） */
   .proto-bar {
     margin: 16px 0 4px; display: flex; align-items: center; gap: 8px;
-    font-size: 12px; color: var(--color-text-muted);
+    font-size: 12px; color: var(--color-text-muted); flex-wrap: wrap;
   }
   .proto-bar button {
     padding: 4px 12px; border: 1px solid var(--color-border); background: #fff;
@@ -71,23 +71,8 @@
   }
   .proto-bar button.on { background: var(--color-primary); border-color: var(--color-primary); color: #fff; }
 
-  /* 待办速览条 */
-  .todo-strip { display: flex; gap: 12px; margin-top: 18px; }
-  .todo-card {
-    flex: 1; background: var(--color-card); border-radius: 10px;
-    box-shadow: 0 1px 3px rgba(29,33,41,.05); padding: 16px 18px;
-    display: flex; align-items: center; gap: 14px; cursor: pointer;
-    border: 1px solid transparent; transition: border-color .15s;
-  }
-  .todo-card:hover { border-color: var(--color-primary); }
-  .todo-card .n { font-size: 26px; font-weight: 600; color: var(--color-primary); min-width: 36px; }
-  .todo-card .n.warn { color: var(--color-warning); }
-  .todo-card .t { font-size: 13px; color: var(--color-text); }
-  .todo-card .t small { display: block; color: var(--color-text-muted); font-size: 12px; margin-top: 2px; }
-  .todo-card .arrow { margin-left: auto; color: var(--color-text-muted); }
-
   /* Tabs */
-  .tabs { margin-top: 22px; border-bottom: 1px solid var(--color-border); display: flex; gap: 28px; }
+  .tabs { margin-top: 18px; border-bottom: 1px solid var(--color-border); display: flex; gap: 28px; }
   .tab {
     padding: 10px 2px; font-size: 14px; color: var(--color-text-secondary);
     cursor: pointer; border-bottom: 2px solid transparent; margin-bottom: -1px;
@@ -103,30 +88,54 @@
 
   .tab-desc { font-size: 12px; color: var(--color-text-muted); margin: 14px 0; }
 
-  /* 计划卡片列表 */
-  .plan-list { display: flex; flex-direction: column; gap: 10px; }
-  .plan-card {
+  /* ============ 待办 tab：待办行 ============ */
+  /* 每条待办 = 一条消息提醒的镜像；事情办完自动消失 */
+  .todo-list { display: flex; flex-direction: column; gap: 8px; }
+  .todo-row {
     background: var(--color-card); border-radius: 10px; box-shadow: 0 1px 3px rgba(29,33,41,.05);
-    padding: 16px 18px; display: flex; align-items: center; gap: 18px;
+    padding: 13px 18px; display: flex; align-items: center; gap: 14px;
+    cursor: pointer; border: 1px solid transparent; transition: border-color .15s;
   }
-  .plan-card .who { width: 120px; flex-shrink: 0; }
-  .plan-card .who b { font-size: 15px; }
-  .plan-card .who small { display: block; color: var(--color-text-muted); font-size: 12px; margin-top: 3px; }
-  .plan-card .info { flex: 1; min-width: 0; }
-  .plan-card .info .nm { font-size: 14px; font-weight: 500; }
-  .plan-card .info .meta { font-size: 12px; color: var(--color-text-muted); margin-top: 4px; }
-  .plan-card .prog { width: 170px; flex-shrink: 0; }
-  .prog .bar { height: 6px; border-radius: 3px; background: var(--color-border); overflow: hidden; }
-  .prog .fill { height: 100%; background: var(--color-primary); border-radius: 3px; }
-  .prog .num { font-size: 12px; color: var(--color-text-secondary); margin-top: 4px; font-variant-numeric: tabular-nums; }
-  .plan-card .act { flex-shrink: 0; display: flex; gap: 10px; align-items: center; }
+  .todo-row:hover { border-color: var(--color-primary); }
+  /* 类型徽标 */
+  .badge {
+    flex-shrink: 0; font-size: 12px; padding: 2px 10px; border-radius: 4px; white-space: nowrap;
+  }
+  .badge-fill { color: var(--color-primary); background: var(--color-primary-light); }
+  .badge-merge { color: #D25F00; background: #FFF7E8; }
+  .badge-part1 { color: var(--color-primary-dark); background: #E8F1FF; }
+  .badge-review { color: #008C1E; background: #E8FFEA; }
+  .badge-eval { color: #722ED1; background: #F5EEFF; }
+  .badge-again { color: var(--color-danger); background: #FFECE8; }
+  .todo-main { flex: 1; min-width: 0; }
+  .todo-main .t1 { font-size: 14px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .todo-main .t2 { font-size: 12px; color: var(--color-text-muted); margin-top: 3px; }
+  .todo-time { flex-shrink: 0; font-size: 12px; color: var(--color-text-muted); }
+  .todo-arrow { flex-shrink: 0; color: var(--color-text-muted); font-size: 16px; }
+  /* 逾期标记 */
+  .todo-overdue {
+    flex-shrink: 0; font-size: 12px; color: var(--color-danger); background: #FFECE8;
+    padding: 2px 8px; border-radius: 4px; white-space: nowrap;
+  }
+
+  /* ============ 计划 tab：HR 同款表格 ============ */
+  .tbl { width: 100%; border-collapse: collapse; background: var(--color-card); border-radius: 10px; overflow: hidden; box-shadow: 0 1px 3px rgba(29,33,41,.05); }
+  .tbl th, .tbl td { padding: 11px 14px; text-align: left; font-size: 13px; border-bottom: 1px solid var(--color-border); }
+  .tbl th { background: #FAFBFC; color: var(--color-text-secondary); font-weight: 500; font-size: 12px; white-space: nowrap; }
+  .tbl tr:last-child td { border-bottom: none; }
+  .tbl .num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .tbl .muted { color: var(--color-text-muted); }
+  .tbl .pending { color: var(--color-warning); font-size: 12px; }
+  .tbl .actions { white-space: nowrap; }
+  .tbl .btn-link + .btn-link { margin-left: 6px; }
 
   /* 灯带（IdpLampBand 同款，5 灯位） */
-  .lamp { display: inline-flex; align-items: center; gap: 4px; }
+  .lamp { display: inline-flex; align-items: center; gap: 4px; margin-right: 6px; vertical-align: middle; }
   .lamp i { width: 7px; height: 7px; border-radius: 50%; border: 1px solid var(--color-border); background: transparent; }
   .lamp i.lit { background: var(--color-primary); border-color: var(--color-primary); }
   .lamp i.cur { animation: breathe 2s ease-in-out infinite; }
   @keyframes breathe { 0%,100% { opacity: 1; } 50% { opacity: .45; } }
+  .lamp i.void { background: var(--color-danger); border-color: var(--color-danger); opacity: .55; }
 
   /* 状态标签（IdpStatusTag 同款） */
   .tag { display: inline-block; padding: 1px 10px; border-radius: 999px; font-size: 12px; line-height: 20px; white-space: nowrap; }
@@ -137,29 +146,19 @@
   .tag.ink { color: #1D2129; background: #E5E6EB; }
   .tag.red { color: #C9252C; background: #FFECE8; }
 
-  /* 按钮 */
+  /* 按钮（列表操作同款：文字按钮，一行放得下） */
+  .btn-link { background: none; border: none; color: var(--color-primary); font-size: 13px; cursor: pointer; padding: 4px 4px; }
+  .btn-link:hover { text-decoration: underline; }
+  .btn-link.warn { color: var(--color-warning); }
   .btn { padding: 7px 16px; border-radius: 6px; font-size: 13px; cursor: pointer; border: 1px solid transparent; }
   .btn-p { background: var(--color-primary); color: #fff; }
-  .btn-p:hover { background: var(--color-primary-dark); }
   .btn-o { background: #fff; color: var(--color-text-secondary); border-color: var(--color-border); }
-  .btn-o:hover { color: var(--color-primary); border-color: var(--color-primary); }
-  .btn-link { background: none; border: none; color: var(--color-primary); font-size: 13px; cursor: pointer; padding: 4px 6px; }
-  .btn-link:hover { text-decoration: underline; }
 
-  /* 待办优先：需要我动手的卡片，左侧加一道主题色竖线 + 动作徽标 */
-  .plan-card.mine-todo { border-left: 3px solid var(--color-primary); }
-  .todo-flag {
-    font-size: 12px; color: var(--color-warning); background: #FFF7E8;
-    padding: 2px 8px; border-radius: 4px; white-space: nowrap;
-  }
-
-  /* 待我评价 tab：任务表 */
-  .tbl { width: 100%; border-collapse: collapse; background: var(--color-card); border-radius: 10px; overflow: hidden; box-shadow: 0 1px 3px rgba(29,33,41,.05); }
-  .tbl th, .tbl td { padding: 11px 14px; text-align: left; font-size: 13px; border-bottom: 1px solid var(--color-border); }
-  .tbl th { background: #FAFBFC; color: var(--color-text-secondary); font-weight: 500; font-size: 12px; }
-  .tbl tr:last-child td { border-bottom: none; }
-  .tbl .num { font-variant-numeric: tabular-nums; }
-  .tbl .overdue { color: var(--color-warning); }
+  /* 进度条（表格内同款） */
+  .prog { display: flex; align-items: center; gap: 8px; }
+  .prog .bar { width: 90px; height: 6px; border-radius: 3px; background: var(--color-border); overflow: hidden; flex-shrink: 0; }
+  .prog .fill { height: 100%; background: var(--color-primary); border-radius: 3px; }
+  .prog .num { font-size: 12px; color: var(--color-text-secondary); font-variant-numeric: tabular-nums; }
 
   /* 空状态 */
   .empty { text-align: center; padding: 56px 20px; }
@@ -197,13 +196,12 @@
     <a href="#">看板</a>
     <div class="grp">人才发展</div>
     <a href="#" class="active">人才发展（HR）</a>
-    <a href="#">待我评价</a>
   </nav>
 
   <div class="main">
     <div class="topbar">
       <span>消息</span>
-      <span>王建国 · 人力资源部</span>
+      <span>王建国 · 市场部经理</span>
       <div class="avatar">王</div>
     </div>
 
@@ -211,8 +209,8 @@
       <div class="page-head">
         <h1>我的发展</h1>
         <p class="desc">
-          这里收拢所有与您有关的人才发展内容：您自己的培养计划、需要您填写或合并的计划、下属的计划，
-          以及待您评价的任务。消息中心的发展类提醒，都可以从这里进入。
+          这里收拢所有与您有关的人才发展内容：待办、您的培养计划、下属的培养计划。
+          消息中心发过提醒的事都在待办里，处理完待办自动消失。
         </p>
       </div>
 
@@ -223,221 +221,205 @@
         <button data-st="loading" onclick="setST('loading')">加载</button>
         <button data-st="empty" onclick="setST('empty')">空</button>
         <button data-st="error" onclick="setST('error')">错误</button>
-        <span style="margin-left:12px">（正常态 = 有下属的用户视角；空态 = 无任何计划的普通员工）</span>
+        <span style="margin-left:12px">（正常态 = 有下属的上级视角；空态 = 无任何计划的普通员工）</span>
       </div>
 
       <!-- ===== 正常态 ===== -->
       <div id="st-normal">
-        <!-- 待办速览：只放「要我动手的」，没有就不显示整条 -->
-        <div class="todo-strip">
-          <div class="todo-card" onclick="showTab('mine')">
-            <div class="n">2</div>
-            <div class="t">需要我填写的计划<small>上级已发起，等双方填行动计划</small></div>
-            <div class="arrow">›</div>
-          </div>
-          <div class="todo-card" onclick="showTab('mine')">
-            <div class="n warn">1</div>
-            <div class="t">待我合并的计划<small>下属已提交，等我裁决生成终稿</small></div>
-            <div class="arrow">›</div>
-          </div>
-          <div class="todo-card" onclick="showTab('resp')">
-            <div class="n">3</div>
-            <div class="t">待我评价的任务<small>下属任务进展的责任人评价</small></div>
-            <div class="arrow">›</div>
-          </div>
-        </div>
-
-        <!-- Tabs -->
+        <!-- Tabs：待办 / 我的计划 / 下属的计划 -->
         <div class="tabs">
-          <div class="tab on" id="tab-mine" onclick="showTab('mine')">
-            我的计划 <span class="cnt todo">3</span>
+          <div class="tab on" id="tab-todo" onclick="showTab('todo')">
+            待办 <span class="cnt todo">6</span>
+          </div>
+          <div class="tab" id="tab-mine" onclick="showTab('mine')">
+            我的计划 <span class="cnt">3</span>
           </div>
           <div class="tab" id="tab-subs" onclick="showTab('subs')">
             下属的计划 <span class="cnt">4</span>
           </div>
-          <div class="tab" id="tab-resp" onclick="showTab('resp')">
-            待我评价 <span class="cnt todo">3</span>
-          </div>
         </div>
 
-        <!-- Tab 1 我的计划 -->
-        <div id="pane-mine">
-          <p class="tab-desc">我是培养对象的计划。按钮跟状态走：能动手时出现对应按钮，看不了的只有详情。</p>
-          <div class="plan-list">
-            <!-- 状态 1：双方填写中，我是本人 → 可填 -->
-            <div class="plan-card mine-todo">
-              <div class="who"><b>张三</b><small>市场部 / 市场专员</small></div>
-              <div class="info">
-                <div class="nm">张三 2026 年度发展计划</div>
-                <div class="meta">2026-01-01 ~ 2026-12-31 · 按月复盘 · 12 个区间</div>
-              </div>
-              <div class="prog">
-                <div class="bar"><div class="fill" style="width:25%"></div></div>
-                <div class="num">3/12 · 25%</div>
-              </div>
-              <div class="act">
-                <span class="lamp"><i class="lit"></i><i class="lit cur"></i><i></i><i></i><i></i></span>
-                <span class="tag blue">双方填写中</span>
-                <button class="btn btn-p">去填写</button>
-              </div>
-            </div>
-            <!-- 状态 3：执行中，我是本人 → 去复盘 -->
-            <div class="plan-card">
-              <div class="who"><b>张三</b><small>市场部 / 市场专员</small></div>
-              <div class="info">
-                <div class="nm">张三 渠道管理专项培养</div>
-                <div class="meta">2026-07-01 ~ 2026-09-30 · 按月复盘 · 3 个区间 · 本区间截止 2027-01-25</div>
-              </div>
-              <div class="prog">
-                <div class="bar"><div class="fill" style="width:66%"></div></div>
-                <div class="num">2/3 · 66%</div>
-              </div>
-              <div class="act">
-                <span class="lamp"><i class="lit"></i><i class="lit"></i><i class="lit"></i><i class="lit cur"></i><i></i></span>
-                <span class="tag green">执行中</span>
-                <button class="btn btn-p">去复盘</button>
-                <button class="btn btn-o">详情</button>
-              </div>
-            </div>
-            <!-- 状态 2：待合并，我是本人 → 不能动，只有详情 -->
-            <div class="plan-card">
-              <div class="who"><b>张三</b><small>市场部 / 市场专员</small></div>
-              <div class="info">
-                <div class="nm">张三 新媒体运营培养</div>
-                <div class="meta">2026-04-01 ~ 2026-06-30 · 按周复盘 · 13 个区间 · 已提交，等上级合并</div>
-              </div>
-              <div class="prog">
-                <div class="bar"><div class="fill" style="width:100%"></div></div>
-                <div class="num">13/13 · 100%</div>
-              </div>
-              <div class="act">
-                <span class="lamp"><i class="lit"></i><i class="lit"></i><i class="lit cur"></i><i></i><i></i></span>
-                <span class="tag orange">待合并</span>
-                <button class="btn btn-o">详情</button>
-              </div>
-            </div>
-            <!-- 状态 0：等上级填第一部分，我只有详情 -->
-            <div class="plan-card">
-              <div class="who"><b>张三</b><small>市场部 / 市场专员</small></div>
-              <div class="info">
-                <div class="nm">张三 客户成功方向培养</div>
-                <div class="meta">2027-01-01 ~ 2027-12-31 · 按月复盘 · 等上级填写绩效目标与能力项</div>
-              </div>
-              <div class="prog">
-                <div class="bar"><div class="fill" style="width:0%"></div></div>
-                <div class="num">0/12 · 0%</div>
-              </div>
-              <div class="act">
-                <span class="lamp"><i class="lit cur"></i><i></i><i></i><i></i><i></i></span>
-                <span class="tag gray">待上级填写</span>
-                <button class="btn btn-o">详情</button>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <!-- Tab 2 下属的计划 -->
-        <div id="pane-subs" class="hide">
-          <p class="tab-desc">我是直接上级的计划。待我动手的排前面（填第一部分 / 去填写 / 去合并），其余只读。</p>
-          <div class="plan-list">
-            <!-- 状态 0：待我填第一部分 -->
-            <div class="plan-card mine-todo">
-              <div class="who"><b>李四</b><small>市场部 / 新媒体运营</small></div>
-              <div class="info">
-                <div class="nm">李四 2027 年度发展计划</div>
-                <div class="meta">2027-01-01 ~ 2027-12-31 · 按月复盘 · 等我填写第一部分</div>
-              </div>
-              <div class="prog">
-                <div class="bar"><div class="fill" style="width:0%"></div></div>
-                <div class="num">0/12 · 0%</div>
-              </div>
-              <div class="act">
-                <span class="todo-flag">待我填写</span>
-                <span class="tag gray">待上级填写</span>
-                <button class="btn btn-p">填第一部分</button>
-              </div>
-            </div>
-            <!-- 状态 2：待我合并 -->
-            <div class="plan-card mine-todo">
-              <div class="who"><b>王五</b><small>市场部 / 渠道经理</small></div>
-              <div class="info">
-                <div class="nm">王五 大客户开拓培养</div>
-                <div class="meta">2026-10-01 ~ 2027-03-31 · 按月复盘 · 双方已提交，等我合并</div>
-              </div>
-              <div class="prog">
-                <div class="bar"><div class="fill" style="width:100%"></div></div>
-                <div class="num">6/6 · 100%</div>
-              </div>
-              <div class="act">
-                <span class="todo-flag">待我合并</span>
-                <span class="tag orange">待合并</span>
-                <button class="btn btn-p">去合并</button>
-              </div>
-            </div>
-            <!-- 状态 1：双方填写中，我也要填 -->
-            <div class="plan-card mine-todo">
-              <div class="who"><b>赵六</b><small>市场部 / 品牌专员</small></div>
-              <div class="info">
-                <div class="nm">赵六 品牌进阶培养计划</div>
-                <div class="meta">2026-01-01 ~ 2026-12-31 · 按月复盘 · 我的行动方案还没提交</div>
-              </div>
-              <div class="prog">
-                <div class="bar"><div class="fill" style="width:33%"></div></div>
-                <div class="num">4/12 · 33%</div>
-              </div>
-              <div class="act">
-                <span class="todo-flag">待我填写</span>
-                <span class="tag blue">双方填写中</span>
-                <button class="btn btn-p">去填写</button>
-              </div>
-            </div>
-            <!-- 状态 3：执行中，只读+详情 -->
-            <div class="plan-card">
-              <div class="who"><b>孙七</b><small>市场部 / 活动策划</small></div>
-              <div class="info">
-                <div class="nm">孙七 活动统筹能力培养</div>
-                <div class="meta">2026-01-01 ~ 2026-12-31 · 按月复盘 · 执行中</div>
-              </div>
-              <div class="prog">
-                <div class="bar"><div class="fill" style="width:58%"></div></div>
-                <div class="num">7/12 · 58%</div>
-              </div>
-              <div class="act">
-                <span class="tag green">执行中</span>
-                <button class="btn btn-o">详情</button>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <!-- Tab 3 待我评价 -->
-        <div id="pane-resp" class="hide">
+        <!-- Tab 1 待办 -->
+        <div id="pane-todo">
           <p class="tab-desc">
-            我作为责任人的任务评价：下属计划的区间复盘里，负责任务的进展由我给出评价。这里只列没评的，
-            全量列表在「待我评价」页面。
+            需要您办理的事项——消息中心发过提醒的都在这里：填第一部分、填行动计划、合并终稿、区间复盘、任务评价、退回重填。
+            办完对应待办即消失。
           </p>
+          <div class="todo-list">
+            <!-- 待合并（最紧急） -->
+            <div class="todo-row" onclick="alert('原型：跳合并页')">
+              <span class="badge badge-merge">合并</span>
+              <div class="todo-main">
+                <div class="t1">「王五 大客户开拓培养」双方已提交，请合并生成终稿</div>
+                <div class="t2">下属 王五 · 6 个区间全部提交</div>
+              </div>
+              <span class="todo-overdue">3 天前</span>
+              <span class="todo-arrow">›</span>
+            </div>
+            <!-- 待填第一部分 -->
+            <div class="todo-row" onclick="alert('原型：跳填第一部分页')">
+              <span class="badge badge-part1">填写</span>
+              <div class="todo-main">
+                <div class="t1">「李四 2027 年度发展计划」已发起，请填写第一部分（绩效目标与能力项）</div>
+                <div class="t2">下属 李四 · 2027-01-01 ~ 2027-12-31</div>
+              </div>
+              <span class="todo-time">昨天 14:20</span>
+              <span class="todo-arrow">›</span>
+            </div>
+            <!-- 待填行动计划（上级） -->
+            <div class="todo-row" onclick="alert('原型：跳行动计划填写页')">
+              <span class="badge badge-fill">填写</span>
+              <div class="todo-main">
+                <div class="t1">「赵六 品牌进阶培养计划」请填写您的行动方案（双方填写中）</div>
+                <div class="t2">下属 赵六 · 我的方案还没提交</div>
+              </div>
+              <span class="todo-time">2 天前</span>
+              <span class="todo-arrow">›</span>
+            </div>
+            <!-- 待填行动计划（本人） -->
+            <div class="todo-row" onclick="alert('原型：跳行动计划填写页')">
+              <span class="badge badge-fill">填写</span>
+              <div class="todo-main">
+                <div class="t1">「张三 2026 年度发展计划」请填写您的行动方案（双方填写中）</div>
+                <div class="t2">本人计划 · 上级已提交</div>
+              </div>
+              <span class="todo-time">昨天 09:05</span>
+              <span class="todo-arrow">›</span>
+            </div>
+            <!-- 待评价任务 -->
+            <div class="todo-row" onclick="alert('原型：跳待我评价页')">
+              <span class="badge badge-eval">评价</span>
+              <div class="todo-main">
+                <div class="t1">「王五 大客户开拓培养」区间 6 复盘已开放，请关注您负责任务的进展</div>
+                <div class="t2">责任人 · 3 项任务待评价</div>
+              </div>
+              <span class="todo-overdue">快到期</span>
+              <span class="todo-arrow">›</span>
+            </div>
+            <!-- 区间复盘提醒 -->
+            <div class="todo-row" onclick="alert('原型：跳复盘填写页')">
+              <span class="badge badge-review">复盘</span>
+              <div class="todo-main">
+                <div class="t1">「张三 渠道管理专项培养」区间 3 的复盘请在 2027-01-25 前完成填写</div>
+                <div class="t2">本人计划 · 按月复盘</div>
+              </div>
+              <span class="todo-time">5 天前</span>
+              <span class="todo-arrow">›</span>
+            </div>
+          </div>
+
+          <!-- 待办空态（都办完时显示） -->
+          <div class="empty hide" id="todo-empty-demo" style="display:none">
+            <div class="ico">✅</div>
+            <div class="t1">没有需要您处理的事项</div>
+            <div class="t2">消息中心发过提醒的事都办完了。新的提醒出现时，待办会重新列出。</div>
+          </div>
+        </div>
+
+        <!-- Tab 2 我的计划（HR 列表同款表格） -->
+        <div id="pane-mine" class="hide">
+          <p class="tab-desc">我是培养对象的计划，列与 HR 管理列表一致；操作按钮按我的角色出现（无 HR 专属操作）。</p>
           <table class="tbl">
             <thead>
-              <tr><th style="width:70px">姓名</th><th>计划</th><th style="width:110px">区间</th><th>任务</th><th style="width:90px">计划完成</th><th style="width:80px">实际完成</th><th style="width:80px">操作</th></tr>
+              <tr>
+                <th style="width:80px">姓名</th>
+                <th style="min-width:150px">部门/岗位</th>
+                <th style="min-width:190px">计划名</th>
+                <th style="width:150px">周期</th>
+                <th style="width:130px">状态</th>
+                <th style="width:150px">总进度</th>
+                <th style="width:100px">标记</th>
+                <th style="width:150px">操作</th>
+              </tr>
             </thead>
             <tbody>
+              <!-- 状态 1：我是本人 → 去填写 -->
               <tr>
-                <td>李四</td><td>李四 2027 年度发展计划</td><td class="num">区间 1</td>
-                <td>完成新媒体账号矩阵搭建</td><td class="num">2027-01-31</td><td class="overdue">未完成</td>
-                <td><button class="btn-link">去评价</button></td>
+                <td>张三</td><td>市场部 / 市场专员</td><td>张三 2026 年度发展计划</td>
+                <td class="num">2026-01-01 ~ 2026-12-31</td>
+                <td><span class="lamp"><i class="lit"></i><i class="lit cur"></i><i></i><i></i><i></i></span><span class="tag blue">双方填写中</span></td>
+                <td><div class="prog"><div class="bar"><div class="fill" style="width:25%"></div></div><span class="num">3/12</span></div></td>
+                <td class="muted">—</td>
+                <td class="actions"><button class="btn-link">去填写</button><button class="btn-link">详情</button></td>
               </tr>
+              <!-- 状态 3：执行中 → 去复盘 -->
               <tr>
-                <td>王五</td><td>王五 大客户开拓培养</td><td class="num">区间 6</td>
-                <td>独立跟进 2 家重点客户签约</td><td class="num">2026-12-31</td><td class="num">2026-12-28</td>
-                <td><button class="btn-link">去评价</button></td>
+                <td>张三</td><td>市场部 / 市场专员</td><td>张三 渠道管理专项培养</td>
+                <td class="num">2026-07-01 ~ 2026-09-30</td>
+                <td><span class="lamp"><i class="lit"></i><i class="lit"></i><i class="lit"></i><i class="lit cur"></i><i></i></span><span class="tag green">执行中</span></td>
+                <td><div class="prog"><div class="bar"><div class="fill" style="width:66%"></div></div><span class="num">2/3</span></div></td>
+                <td class="pending">调岗待处理</td>
+                <td class="actions"><button class="btn-link">去复盘</button><button class="btn-link">详情</button></td>
               </tr>
+              <!-- 状态 0：等上级，只有详情 -->
               <tr>
-                <td>赵六</td><td>赵六 品牌进阶培养计划</td><td class="num">区间 4</td>
-                <td>输出 2 篇品牌传播文案并上线</td><td class="num">2026-12-15</td><td class="num">2026-12-20</td>
-                <td><button class="btn-link">去评价</button></td>
+                <td>张三</td><td>市场部 / 市场专员</td><td>张三 客户成功方向培养</td>
+                <td class="num">2027-01-01 ~ 2027-12-31</td>
+                <td><span class="lamp"><i class="lit cur"></i><i></i><i></i><i></i><i></i></span><span class="tag gray">待上级填写</span></td>
+                <td><div class="prog"><div class="bar"><div class="fill" style="width:0%"></div></div><span class="num">0/12</span></div></td>
+                <td class="muted">—</td>
+                <td class="actions"><button class="btn-link">详情</button></td>
               </tr>
             </tbody>
           </table>
+        </div>
+
+        <!-- Tab 3 下属的计划（HR 列表同款表格） -->
+        <div id="pane-subs" class="hide">
+          <p class="tab-desc">我是直接上级的计划，列与 HR 管理列表一致；「填第一部分 / 去填写 / 去合并」按状态出现，其余只读详情。</p>
+          <table class="tbl">
+            <thead>
+              <tr>
+                <th style="width:80px">姓名</th>
+                <th style="min-width:150px">部门/岗位</th>
+                <th style="min-width:190px">计划名</th>
+                <th style="width:150px">周期</th>
+                <th style="width:130px">状态</th>
+                <th style="width:150px">总进度</th>
+                <th style="width:100px">标记</th>
+                <th style="width:150px">操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              <!-- 状态 0：待我填第一部分 -->
+              <tr>
+                <td>李四</td><td>市场部 / 新媒体运营</td><td>李四 2027 年度发展计划</td>
+                <td class="num">2027-01-01 ~ 2027-12-31</td>
+                <td><span class="lamp"><i class="lit cur"></i><i></i><i></i><i></i><i></i></span><span class="tag gray">待上级填写</span></td>
+                <td><div class="prog"><div class="bar"><div class="fill" style="width:0%"></div></div><span class="num">0/12</span></div></td>
+                <td class="muted">—</td>
+                <td class="actions"><button class="btn-link">填第一部分</button><button class="btn-link">详情</button></td>
+              </tr>
+              <!-- 状态 2：待我合并 -->
+              <tr>
+                <td>王五</td><td>市场部 / 渠道经理</td><td>王五 大客户开拓培养</td>
+                <td class="num">2026-10-01 ~ 2027-03-31</td>
+                <td><span class="lamp"><i class="lit"></i><i class="lit"></i><i class="lit cur"></i><i></i><i></i></span><span class="tag orange">待合并</span></td>
+                <td><div class="prog"><div class="bar"><div class="fill" style="width:100%"></div></div><span class="num">6/6</span></div></td>
+                <td class="muted">—</td>
+                <td class="actions"><button class="btn-link">去合并</button><button class="btn-link">详情</button></td>
+              </tr>
+              <!-- 状态 1：我也要填 -->
+              <tr>
+                <td>赵六</td><td>市场部 / 品牌专员</td><td>赵六 品牌进阶培养计划</td>
+                <td class="num">2026-01-01 ~ 2026-12-31</td>
+                <td><span class="lamp"><i class="lit"></i><i class="lit cur"></i><i></i><i></i><i></i></span><span class="tag blue">双方填写中</span></td>
+                <td><div class="prog"><div class="bar"><div class="fill" style="width:33%"></div></div><span class="num">4/12</span></div></td>
+                <td class="muted">—</td>
+                <td class="actions"><button class="btn-link">去填写</button><button class="btn-link">详情</button></td>
+              </tr>
+              <!-- 状态 3：执行中只读 -->
+              <tr>
+                <td>孙七</td><td>市场部 / 活动策划</td><td>孙七 活动统筹能力培养</td>
+                <td class="num">2026-01-01 ~ 2026-12-31</td>
+                <td><span class="lamp"><i class="lit"></i><i class="lit"></i><i class="lit"></i><i class="lit cur"></i><i></i></span><span class="tag green">执行中</span></td>
+                <td><div class="prog"><div class="bar"><div class="fill" style="width:58%"></div></div><span class="num">7/12</span></div></td>
+                <td class="muted">—</td>
+                <td class="actions"><button class="btn-link">详情</button></td>
+              </tr>
+            </tbody>
+          </table>
+          <!-- 下属 tab 的空态（无下属时不显示整个 tab，见说明） -->
         </div>
       </div>
 
@@ -449,13 +431,12 @@
 
       <!-- ===== 空态（无计划的普通员工） ===== -->
       <div id="st-empty" class="hide">
-        <div class="todo-strip" style="display:none"></div>
         <div class="empty">
           <div class="ico">🌱</div>
-          <div class="t1">还没有与您有关的发展计划</div>
+          <div class="t1">还没有与您有关的发展内容</div>
           <div class="t2">
             人力资源部为您发起培养计划后，这里会显示计划内容与进度，<br>
-            相关提醒也会出现在消息中心。您也可以把本页加入书签，随时回来看。
+            相关提醒也会出现在「待办」里。您也可以把本页加入书签，随时回来看。
           </div>
         </div>
       </div>
@@ -472,7 +453,7 @@
 
 <script>
   function showTab(name) {
-    ['mine','subs','resp'].forEach(n => {
+    ['todo','mine','subs'].forEach(n => {
       document.getElementById('tab-'+n).classList.toggle('on', n===name);
       document.getElementById('pane-'+n).classList.toggle('hide', n!==name);
     });

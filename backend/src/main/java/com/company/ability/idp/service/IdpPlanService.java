@@ -3,6 +3,7 @@ package com.company.ability.idp.service;
 import com.company.ability.dto.PageResult;
 import com.company.ability.idp.service.dto.IdpPlanDTO;
 import com.company.ability.idp.service.vo.IdpPlanVO;
+import com.company.ability.idp.service.vo.IdpTodoVO;
 
 /**
  * IDP 计划主链路（接口 1/2/3/9/10）。
@@ -39,4 +40,13 @@ public interface IdpPlanService {
 
     /** 催办（F9）：HR 对未结束计划推本人+上级各一条，log 留痕；幂等 1h 一次。 */
     void urge(Long planId, IdpPlanDTO.UrgeRequest req);
+
+    /**
+     * 个人工作台（我的发展页）：待办 + 我的计划 + 下属的计划，一次带回。
+     *
+     * <p>待办 = 消息提醒的镜像：发过提醒的事都在（填第一部分/填行动计划/合并/复盘/评价），
+     * 判据与发提醒的状态机一致，事情办完待办自然消失。按登录人身份算，无入参，
+     * 与 {@code myTasks} 同口径防枚举。</p>
+     */
+    IdpTodoVO.MyView myWorkspace();
 }

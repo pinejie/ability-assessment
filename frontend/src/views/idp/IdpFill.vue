@@ -31,51 +31,64 @@
         </template>
       </el-result>
 
-      <!-- 编辑态：A/B/C 大类 → 能力项 → 学习内容 三层组织 -->
+      <!-- 编辑态：能力项为主轴 → 明细行（培养类别按需选用，70-20-10 仅作搭配参考） -->
       <template v-else>
-        <div v-for="cat in ([1, 2, 3] as const)" :key="cat" class="idp-fill-cat-block">
-          <h2 class="idp-fill-cat-title">{{ CAT_NAMES[cat] }}</h2>
-          <div v-for="pi in draft.planItems" :key="pi.id" class="idp-fill-group">
-            <h3 class="idp-fill-group-title">
-              {{ pi.itemName }}
-              <span v-if="pi.categoryName" class="idp-fill-group-cat">{{ pi.categoryName }}</span>
-            </h3>
-            <div class="idp-fill-cat-head">
-              <b class="idp-fill-cat-subtitle">学习内容</b>
-              <el-button link type="primary" size="small" @click="addRow(pi, cat)">
-                + 添加明细
+        <p class="idp-fill-7020-tip">
+          按 70-20-10 培养法则：<b>在岗历练是主体</b>，他人辅导、课堂学习按需搭配。
+          每个能力项下想清楚这个短板用什么方式补，选对应类别添加明细即可——不要求三类都填。
+        </p>
+        <div v-for="pi in draft.planItems" :key="pi.id" class="idp-fill-group">
+          <h3 class="idp-fill-group-title">
+            {{ pi.itemName }}
+            <span v-if="pi.categoryName" class="idp-fill-group-cat">{{ pi.categoryName }}</span>
+            <el-dropdown trigger="click" class="idp-fill-add-cat" @command="(cat: string | number) => addRow(pi, Number(cat) as 1 | 2 | 3)">
+              <el-button link type="primary" size="small">
+                + 添加明细（选培养类别）
               </el-button>
+              <template #dropdown>
+                <el-dropdown-menu>
+                  <el-dropdown-item v-for="(name, c) in CAT_NAMES" :key="c" :command="Number(c)">
+                    {{ name }}
+                  </el-dropdown-item>
+                </el-dropdown-menu>
+              </template>
+            </el-dropdown>
+          </h3>
+          <div
+            v-for="row in rowsFor(pi.itemId)"
+            :key="row.key"
+            class="idp-fill-row"
+          >
+            <el-tag size="small" :type="CAT_TAG_TYPE[row.category]" class="idp-fill-row-cat">
+              {{ CAT_NAMES[row.category] }}
+            </el-tag>
+            <el-input v-model="row.content" type="textarea" :rows="2" maxlength="500"
+                      :class="{ 'is-missing': isMissing(row, 'content') }"
+                      placeholder="该类别下要做的培养动作，一条填一件事" />
+            <el-input v-model="row.measure" type="textarea" :rows="2" maxlength="200"
+                      :class="{ 'is-missing': isMissing(row, 'measure') }"
+                      placeholder="衡量标准（必填）" />
+            <div class="idp-fill-row-grid">
+              <IdpOwnerSearch v-model="row.owners" placeholder="责任人（必填，姓名/拼音搜索）"
+                              :class="{ 'is-missing': isMissing(row, 'owners') }" />
+              <el-date-picker v-model="row.dueDate" type="date" value-format="YYYY-MM-DD"
+                              :class="{ 'is-missing': isMissing(row, 'dueDate') }"
+                              placeholder="完成时间" style="width: 150px" />
             </div>
-            <div
-              v-for="row in rowsFor(pi.itemId, cat)"
-              :key="row.key"
-              class="idp-fill-row"
-            >
-              <el-input v-model="row.content" type="textarea" :rows="2" maxlength="500"
-                        :class="{ 'is-missing': isMissing(row, 'content') }"
-                        placeholder="该能力项要做的学习任务，一条填一件事" />
-              <el-input v-model="row.measure" type="textarea" :rows="2" maxlength="200"
-                        :class="{ 'is-missing': isMissing(row, 'measure') }"
-                        placeholder="衡量标准（必填）" />
-              <div class="idp-fill-row-grid">
-                <IdpOwnerSearch v-model="row.owners" placeholder="责任人（必填，姓名/拼音搜索）"
-                                :class="{ 'is-missing': isMissing(row, 'owners') }" />
-                <el-date-picker v-model="row.dueDate" type="date" value-format="YYYY-MM-DD"
-                                :class="{ 'is-missing': isMissing(row, 'dueDate') }"
-                                placeholder="完成时间" style="width: 150px" />
-              </div>
-              <!-- 推行注释：grid 内搜索框固定宽靠左，tag 自然排在中间，完成时间靠最右 -->
-              <div class="idp-fill-row-foot">
-                <el-button link type="danger" @click="removeRow(row)">删除本条</el-button>
-              </div>
+            <!-- 推行注释：grid 内搜索框固定宽靠左，tag 自然排在中间，完成时间靠最右 -->
+            <div class="idp-fill-row-foot">
+              <el-button link type="danger" @click="removeRow(row)">删除本条</el-button>
             </div>
           </div>
+          <p v-if="!rowsFor(pi.itemId).length" class="idp-fill-group-empty">
+            还没有明细——用右上「添加明细」选类别开始
+          </p>
         </div>
 
         <div class="idp-fill-actions">
           <el-button type="primary" :loading="submitting" @click="submit">提交发展计划</el-button>
           <span class="idp-fill-note">
-            每份计划明细须覆盖 A/B/C 三类至少各 1 条；双方提交后自动进入合并。
+            培养类别按需选用；双方提交后自动进入合并。
           </span>
         </div>
       </template>
@@ -86,17 +99,19 @@
 <script setup lang="ts">
 /**
  * P4 发展计划填写（F3，接口 5/6 + R8 撤回）：本人/上级同页按身份渲染。
- * 明细按能力项 × A/B/C 三线组织；行结构对齐后端 DraftItem（接口 6）。
+ * 能力项为主轴，培养类别（A/B/C）按需选用——70-20-10 仅作搭配参考（2026-12-13）；
+ * 行结构对齐后端 DraftItem（接口 6）。
  */
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import PaBackLink from '@/components/PaBackLink.vue'
 import IdpOwnerSearch, { type IdpOwnerPicked } from '@/components/idp/IdpOwnerSearch.vue'
 import { getIdpMyDraft, submitIdpDraft, withdrawIdpDraft } from '@/api/idp'
 import type { IdpMyDraft } from '@/types/idp'
 
 const CAT_NAMES: Record<number, string> = { 1: '在岗历练 (A)', 2: '他人辅导 (B)', 3: '课堂学习 (C)' }
+const CAT_TAG_TYPE: Record<number, 'primary' | 'success' | 'warning'> = { 1: 'primary', 2: 'success', 3: 'warning' }
 
 interface EditRow {
   key: number
@@ -131,8 +146,8 @@ let keySeq = 1
 const roleLabel = computed(() => (draft.value?.authorRole === 1 ? '本人视角' : '上级视角'))
 const planName = computed(() => `计划 #${planId.value}`)
 
-const rowsFor = (itemId: number, cat: number) =>
-  rows.value.filter(r => r.itemId === itemId && r.category === cat)
+const rowsFor = (itemId: number) =>
+  rows.value.filter(r => r.itemId === itemId)
 
 /** 校验高亮：该行在缺格名单里且对应字段当前仍为空（填上即灭） */
 const isMissing = (row: EditRow, field: 'content' | 'measure' | 'dueDate' | 'owners') => {
@@ -212,18 +227,8 @@ const submit = async () => {
     ElMessage.warning('请至少添加一条明细')
     return
   }
-  // 校验 1：每个能力项在每个大类下都必须有明细（2026-12-11 业务方要求）——
-  // 页面给每个能力项 × A/B/C 都开了「添加明细」入口，哪个组合空着就点名拦下
-  for (const c of [1, 2, 3]) {
-    const emptyItems = draft.value!.planItems
-      .filter(pi => !rows.value.some(r => r.itemId === pi.itemId && r.category === c))
-      .map(pi => pi.itemName)
-    if (emptyItems.length) {
-      ElMessage.warning(`${CAT_NAMES[c]} 还有 ${emptyItems.length} 个能力项未添加学习内容：${emptyItems.join('、')}`)
-      return
-    }
-  }
-  // 校验 2：内容/衡量/完成时间/责任人四项全必填；缺格字段逐个点名，行内标红
+  // 校验：内容/衡量/完成时间/责任人四项全必填；缺格字段逐个点名，行内标红
+  // （2026-12-13 起培养类别按需选用，不再要求能力项 × 三类全覆盖、也不强制三类各一条）
   const missingLabels = { content: '学习内容', measure: '衡量标准', dueDate: '完成时间', owners: '责任人' }
   const missing: string[] = []
   for (const r of rows.value) {
@@ -245,11 +250,17 @@ const submit = async () => {
     return
   }
   missingFields.value.clear()
-  // 校验 3（兜底，能力项全覆盖时自然满足）：A/B/C 三类各至少 1 条
+  // 软提示：全部明细集中在单一类别时提醒搭配（不拦提交）
   const cats = new Set(rows.value.map(r => r.category))
-  for (const c of [1, 2, 3]) {
-    if (!cats.has(c as 1 | 2 | 3)) {
-      ElMessage.warning('明细须覆盖 A/B/C 三类至少各 1 条（防止计划偏科）')
+  if (cats.size === 1) {
+    const only = CAT_NAMES[[...cats][0]]
+    try {
+      await ElMessageBox.confirm(
+        `当前明细全部是「${only}」类。按 70-20-10 法则，在岗历练是主体，建议搭配他人辅导或课堂学习。`,
+        '培养方式单一',
+        { confirmButtonText: '继续提交', cancelButtonText: '返回调整', type: 'warning' },
+      )
+    } catch {
       return
     }
   }
@@ -312,10 +323,33 @@ const fmt = (s?: string) => (s ? s.replace('T', ' ').slice(0, 16) : '')
   padding: 14px 16px;
   margin-bottom: 14px;
 }
+.idp-fill-7020-tip {
+  background: var(--color-primary-light, #eff4ff);
+  border-radius: 8px;
+  padding: 10px 14px;
+  font-size: 13px;
+  color: var(--color-text-secondary, #4e5969);
+  line-height: 1.7;
+  margin: 0 0 14px;
+}
+.idp-fill-add-cat {
+  margin-left: auto;
+  font-weight: 400;
+}
+.idp-fill-row-cat {
+  margin-bottom: 8px;
+}
+.idp-fill-group-empty {
+  font-size: 12px;
+  color: var(--color-text-muted, #86909c);
+  margin: 4px 0 0;
+}
 .idp-fill-group-title {
   font-size: 15px;
   font-weight: 500;
   margin: 0 0 10px;
+  display: flex;
+  align-items: center;
 }
 .idp-fill-cat-block {
   margin-bottom: 14px;

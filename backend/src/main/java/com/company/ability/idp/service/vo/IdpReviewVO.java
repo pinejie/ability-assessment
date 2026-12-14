@@ -18,6 +18,8 @@ public final class IdpReviewVO {
     @Data
     public static class ReviewsView {
         private Long planId;
+        /** 查看者在本计划的角色：1 本人 / 2 上级 / 3 责任人 / 4 HR 等管理角色（决定姓名脱敏与按钮可见性） */
+        private Integer viewerRole;
         private List<PeriodReviews> periods;
     }
 
@@ -39,6 +41,12 @@ public final class IdpReviewVO {
         private ReviewHead selfReview;
         /** 责任人评价列表（未评为空列表） */
         private List<ReviewHead> responsibleReviews;
+        /** 本人可对该区间点「复盘」（我是培养对象、区间进行中且尚未提交复盘） */
+        private Boolean canSelfReview;
+        /** 查看者可对该区间点「评价」（我是责任人且该区间尚未评过；列表行另带 taskId 供提交） */
+        private Boolean canEvaluate;
+        /** 查看者可对该区间点「评价」时的提交载荷：本人负责的本区间任务 */
+        private List<ReviewTaskRow> evaluableTasks;
     }
 
     /** 一条复盘/评价头 + 逐任务行 */
@@ -47,6 +55,8 @@ public final class IdpReviewVO {
         private Long reviewId;
         private Long reviewerId;
         private String reviewerName;
+        /** 脱敏后的展示名：查看者无权知道真名时为「责任人1/责任人2」（本人=真名，仅填给本人展示） */
+        private String displayName;
         /** 1 本人复盘 / 2 责任人评价 */
         private Integer reviewerRole;
         private String content;

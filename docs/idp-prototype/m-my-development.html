@@ -20,11 +20,9 @@
   * { box-sizing: border-box; margin: 0; padding: 0; }
   body {
     font-family: "PingFang SC", "Microsoft YaHei", -apple-system, sans-serif;
-    background: var(--color-bg);
+    background: #DCDFE6;
     color: var(--color-text);
     font-size: 14px;
-    /* 手机壳外背景 */
-    background: #DCDFE6;
     display: flex; justify-content: center; padding: 24px 12px;
   }
   .phone {
@@ -52,21 +50,8 @@
   header h1 { font-size: 20px; font-weight: 600; }
   header .sub { margin: 4px 0 0; font-size: 13px; color: var(--color-text-secondary); }
 
-  /* 待办速览（横滑小卡） */
-  .todo-strip { display: flex; gap: 8px; margin: 14px 0 4px; overflow-x: auto; padding-bottom: 4px; }
-  .todo-card {
-    flex-shrink: 0; background: var(--color-card); border-radius: 10px;
-    padding: 10px 14px; min-width: 132px; box-shadow: 0 1px 3px rgba(29,33,41,.05);
-  }
-  .todo-card .n { font-size: 22px; font-weight: 600; color: var(--color-primary); }
-  .todo-card .n.warn { color: var(--color-warning); }
-  .todo-card .t { font-size: 12px; color: var(--color-text); margin-top: 2px; }
-  .todo-card .t small { display: block; font-size: 10px; color: var(--color-text-muted); margin-top: 2px; }
-
   /* Tabs */
-  .mtabs {
-    display: flex; gap: 18px; margin-top: 14px; border-bottom: 1px solid var(--color-border);
-  }
+  .mtabs { display: flex; gap: 18px; margin-top: 14px; border-bottom: 1px solid var(--color-border); }
   .mtab {
     padding: 9px 2px; font-size: 14px; color: var(--color-text-secondary);
     cursor: pointer; border-bottom: 2px solid transparent; margin-bottom: -1px;
@@ -80,18 +65,36 @@
   }
   .mtab .cnt.todo { background: #FFF7E8; color: var(--color-warning); }
 
-  /* 计划卡片（H5 计划页同款排版） */
+  /* ===== 待办卡（每条 = 一条提醒的镜像，办完消失） ===== */
+  .todo-card {
+    display: block; width: 100%; text-align: left;
+    background: var(--color-card); border-radius: 10px; padding: 13px 14px;
+    margin-top: 10px; box-shadow: 0 1px 3px rgba(29,33,41,.05);
+    cursor: pointer; border: none; font-family: inherit;
+  }
+  .todo-card .row1 { display: flex; align-items: center; gap: 8px; }
+  .badge {
+    flex-shrink: 0; font-size: 11px; padding: 2px 8px; border-radius: 4px; white-space: nowrap;
+  }
+  .badge-fill { color: var(--color-primary); background: var(--color-primary-light, #EFF4FF); }
+  .badge-merge { color: #D25F00; background: #FFF7E8; }
+  .badge-part1 { color: var(--color-primary-dark, #1D4ED8); background: #E8F1FF; }
+  .badge-review { color: #008C1E; background: #E8FFEA; }
+  .badge-eval { color: #722ED1; background: #F5EEFF; }
+  .todo-card .t1 { font-size: 14px; color: var(--color-text); line-height: 1.5; margin-top: 8px; }
+  .todo-card .t2 { font-size: 12px; color: var(--color-text-muted); margin-top: 4px; display: flex; justify-content: space-between; gap: 8px; }
+  .todo-card .t2 .time { flex-shrink: 0; }
+  .todo-card .t2 .overdue { color: var(--color-danger); }
+
+  /* ===== 计划卡（H5 计划页同款，信息项对齐 HR 列表） ===== */
   .plan-card {
     background: var(--color-card); border-radius: 10px; padding: 14px;
     margin-top: 10px; box-shadow: 0 1px 3px rgba(29,33,41,.05);
   }
-  .plan-card.todo { border-left: 3px solid var(--color-primary); }
   .plan-card .head { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
   .plan-card .head b { font-size: 15px; color: var(--color-text); line-height: 1.4; }
   .plan-card .head small { display: block; font-size: 11px; color: var(--color-text-muted); margin-top: 3px; }
-  .status {
-    flex-shrink: 0; font-size: 12px; border-radius: 999px; padding: 1px 8px;
-  }
+  .status { flex-shrink: 0; font-size: 12px; border-radius: 999px; padding: 1px 8px; }
   .st-0 { color: #4E5969; background: #F2F3F5; }
   .st-1 { color: #1D4ED8; background: #EFF4FF; }
   .st-2 { color: #D25F00; background: #FFF7E8; }
@@ -101,45 +104,24 @@
   .lamp { display: inline-flex; align-items: center; gap: 4px; margin: 8px 0; }
   .lamp i { width: 7px; height: 7px; border-radius: 50%; border: 1px solid var(--color-border); background: transparent; }
   .lamp i.lit { background: var(--color-primary); border-color: var(--color-primary); }
+  .lamp i.cur { animation: breathe 2s ease-in-out infinite; }
+  @keyframes breathe { 0%,100% { opacity: 1; } 50% { opacity: .45; } }
   .prog { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
   .prog .bar { flex: 1; height: 6px; border-radius: 3px; background: var(--color-border); overflow: hidden; }
   .prog .fill { height: 100%; background: var(--color-primary); border-radius: 3px; }
   .prog .num { font-size: 12px; color: var(--color-text-secondary); font-variant-numeric: tabular-nums; white-space: nowrap; }
   .foot { display: flex; justify-content: space-between; font-size: 12px; color: var(--color-text-muted); flex-wrap: wrap; gap: 4px; }
   .foot .due { color: var(--color-warning); }
-  .todo-flag { font-size: 11px; color: var(--color-warning); background: #FFF7E8; padding: 2px 8px; border-radius: 4px; }
+  .pending { font-size: 12px; color: var(--color-warning); }
 
   /* 卡片动作按钮 */
   .card-actions { display: flex; gap: 8px; margin-top: 10px; }
   .abtn {
     flex: 1; padding: 9px 0; border-radius: 8px; font-size: 14px; text-align: center; cursor: pointer;
-    border: 1px solid transparent;
+    border: 1px solid transparent; font-family: inherit;
   }
   .abtn-p { background: var(--color-primary); color: #fff; }
   .abtn-o { background: #fff; color: var(--color-text-secondary); border-color: var(--color-border); }
-
-  /* 待我评价入口（H5 计划页同款） */
-  .entry {
-    display: flex; align-items: center; justify-content: space-between;
-    width: 100%; margin-top: 14px; padding: 14px 16px;
-    border: none; border-radius: 10px; background: var(--color-card);
-    box-shadow: 0 1px 3px rgba(29,33,41,.05); font-size: 15px;
-    color: var(--color-text); cursor: pointer;
-  }
-  .entry-count {
-    min-width: 22px; height: 22px; line-height: 22px; text-align: center;
-    border-radius: 11px; background: var(--color-danger); color: #fff;
-    font-size: 12px; padding: 0 6px;
-  }
-
-  /* 待我评价 tab 内的任务卡 */
-  .task-card {
-    background: var(--color-card); border-radius: 10px; padding: 13px 14px;
-    margin-top: 10px; box-shadow: 0 1px 3px rgba(29,33,41,.05);
-  }
-  .task-card .t1 { font-size: 14px; color: var(--color-text); }
-  .task-card .t2 { font-size: 12px; color: var(--color-text-muted); margin-top: 5px; line-height: 1.6; }
-  .task-card .t2 .overdue { color: var(--color-warning); }
 
   /* 空/加载/错误 */
   .empty { text-align: center; padding: 64px 16px; color: var(--color-text-muted); font-size: 14px; line-height: 1.8; }
@@ -153,7 +135,7 @@
   @keyframes rot { to { transform: rotate(360deg); } }
   .error { text-align: center; padding: 80px 16px; }
   .error .t1 { color: var(--color-danger); font-size: 14px; }
-  .ebtn { margin-top: 16px; padding: 9px 26px; border: none; border-radius: 8px; background: var(--color-primary); color: #fff; font-size: 14px; }
+  .ebtn { margin-top: 16px; padding: 9px 26px; border: none; border-radius: 8px; background: var(--color-primary); color: #fff; font-size: 14px; font-family: inherit; }
 
   .hide { display: none !important; }
 </style>
@@ -174,78 +156,110 @@
   <div id="st-normal">
     <header>
       <h1>我的发展</h1>
-      <p class="sub">自己的计划 · 下属的计划 · 待我评价</p>
+      <p class="sub">待办 · 我的计划 · 下属的计划</p>
     </header>
-
-    <!-- 待办速览：横滑 -->
-    <div class="todo-strip">
-      <div class="todo-card" onclick="showTab('mine')">
-        <div class="n">2</div>
-        <div class="t">待我填写</div><small>双击进入我的计划</small>
-      </div>
-      <div class="todo-card" onclick="showTab('subs')">
-        <div class="n warn">1</div>
-        <div class="t">待我合并</div><small>在下属的计划里</small>
-      </div>
-      <div class="todo-card" onclick="showTab('resp')">
-        <div class="n">3</div>
-        <div class="t">待我评价</div><small>任务进展评价</small>
-      </div>
-    </div>
 
     <!-- Tabs -->
     <div class="mtabs">
-      <div class="mtab on" id="tab-mine" onclick="showTab('mine')">我的计划 <span class="cnt todo">3</span></div>
+      <div class="mtab on" id="tab-todo" onclick="showTab('todo')">待办 <span class="cnt todo">6</span></div>
+      <div class="mtab" id="tab-mine" onclick="showTab('mine')">我的计划 <span class="cnt">3</span></div>
       <div class="mtab" id="tab-subs" onclick="showTab('subs')">下属的计划 <span class="cnt">4</span></div>
-      <div class="mtab" id="tab-resp" onclick="showTab('resp')">待我评价 <span class="cnt todo">3</span></div>
     </div>
 
-    <!-- Tab 1 我的计划 -->
-    <div id="pane-mine">
-      <!-- 状态 1：可填 -->
-      <div class="plan-card todo">
+    <!-- Tab 1 待办 -->
+    <div id="pane-todo">
+      <!-- 每条 = 一条消息提醒的镜像；办完消失 -->
+      <button class="todo-card" onclick="alert('原型：跳合并页')">
+        <div class="row1"><span class="badge badge-merge">合并</span></div>
+        <div class="t1">「王五 大客户开拓培养」双方已提交，请合并生成终稿</div>
+        <div class="t2"><span>下属 王五</span><span class="overdue">3 天前</span></div>
+      </button>
+
+      <button class="todo-card" onclick="alert('原型：跳填第一部分页')">
+        <div class="row1"><span class="badge badge-part1">填写</span></div>
+        <div class="t1">「李四 2027 年度发展计划」已发起，请填写第一部分</div>
+        <div class="t2"><span>下属 李四</span><span class="time">昨天 14:20</span></div>
+      </button>
+
+      <button class="todo-card" onclick="alert('原型：跳行动计划填写页')">
+        <div class="row1"><span class="badge badge-fill">填写</span></div>
+        <div class="t1">「赵六 品牌进阶培养计划」请填写您的行动方案</div>
+        <div class="t2"><span>下属 赵六 · 我的还没交</span><span class="time">2 天前</span></div>
+      </button>
+
+      <button class="todo-card" onclick="alert('原型：跳行动计划填写页')">
+        <div class="row1"><span class="badge badge-fill">填写</span></div>
+        <div class="t1">「张三 2026 年度发展计划」请填写您的行动方案</div>
+        <div class="t2"><span>本人计划</span><span class="time">昨天 09:05</span></div>
+      </button>
+
+      <button class="todo-card" onclick="alert('原型：跳待我评价页')">
+        <div class="row1"><span class="badge badge-eval">评价</span></div>
+        <div class="t1">「王五 大客户开拓培养」区间 6 复盘已开放，请关注您负责任务的进展</div>
+        <div class="t2"><span>责任人 · 3 项待评价</span><span class="overdue">快到期</span></div>
+      </button>
+
+      <button class="todo-card" onclick="alert('原型：跳复盘填写页')">
+        <div class="row1"><span class="badge badge-review">复盘</span></div>
+        <div class="t1">「张三 渠道管理专项培养」区间 3 的复盘请在 2027-01-25 前完成填写</div>
+        <div class="t2"><span>本人计划 · 按月复盘</span><span class="time">5 天前</span></div>
+      </button>
+    </div>
+
+    <!-- Tab 2 我的计划（信息项对齐 HR 列表） -->
+    <div id="pane-mine" class="hide">
+      <!-- 姓名/部门岗位/计划名/周期/状态/进度/标记/操作 = HR 列表同款 -->
+      <div class="plan-card">
         <div class="head">
-          <div><b>张三 2026 年度发展计划</b><small>2026-01-01 ~ 2026-12-31 · 12 个区间</small></div>
+          <div><b>张三 2026 年度发展计划</b><small>张三 · 市场部 / 市场专员</small></div>
           <span class="status st-1">双方填写中</span>
         </div>
-        <div class="lamp"><i class="lit"></i><i class="lit"></i><i></i><i></i><i></i></div>
+        <div class="lamp"><i class="lit"></i><i class="lit cur"></i><i></i><i></i><i></i></div>
         <div class="prog">
           <div class="bar"><div class="fill" style="width:25%"></div></div>
           <span class="num">3/12 · 25%</span>
         </div>
-        <div class="foot"><span>上级：王建国</span></div>
+        <div class="foot">
+          <span>2026-01-01 ~ 2026-12-31</span>
+        </div>
         <div class="card-actions">
           <button class="abtn abtn-p">去填写</button>
           <button class="abtn abtn-o">详情</button>
         </div>
       </div>
-      <!-- 状态 3：去复盘 -->
+
       <div class="plan-card">
         <div class="head">
-          <div><b>张三 渠道管理专项培养</b><small>2026-07-01 ~ 2026-09-30 · 3 个区间</small></div>
+          <div><b>张三 渠道管理专项培养</b><small>张三 · 市场部 / 市场专员</small></div>
           <span class="status st-3">执行中</span>
         </div>
-        <div class="lamp"><i class="lit"></i><i class="lit"></i><i class="lit"></i><i class="lit"></i><i></i></div>
+        <div class="lamp"><i class="lit"></i><i class="lit"></i><i class="lit"></i><i class="lit cur"></i><i></i></div>
         <div class="prog">
           <div class="bar"><div class="fill" style="width:66%"></div></div>
           <span class="num">2/3 · 66%</span>
         </div>
-        <div class="foot"><span>本区间截止 2027-01-25</span><span class="due">复盘未填</span></div>
+        <div class="foot">
+          <span>2026-07-01 ~ 2026-09-30 · 本区间截止 2027-01-25</span>
+        </div>
+        <div class="foot" style="margin-top:4px"><span class="pending">⚠ 调岗待处理</span></div>
         <div class="card-actions">
           <button class="abtn abtn-p">去复盘</button>
           <button class="abtn abtn-o">详情</button>
         </div>
       </div>
-      <!-- 状态 0：只有详情 -->
+
       <div class="plan-card">
         <div class="head">
-          <div><b>张三 客户成功方向培养</b><small>2027 年度 · 等上级填写第一部分</small></div>
+          <div><b>张三 客户成功方向培养</b><small>张三 · 市场部 / 市场专员</small></div>
           <span class="status st-0">待上级填写</span>
         </div>
-        <div class="lamp"><i class="lit"></i><i></i><i></i><i></i><i></i></div>
+        <div class="lamp"><i class="lit cur"></i><i></i><i></i><i></i><i></i></div>
         <div class="prog">
           <div class="bar"><div class="fill" style="width:0%"></div></div>
           <span class="num">0/12 · 0%</span>
+        </div>
+        <div class="foot">
+          <span>2027-01-01 ~ 2027-12-31</span>
         </div>
         <div class="card-actions">
           <button class="abtn abtn-o">详情</button>
@@ -253,84 +267,81 @@
       </div>
     </div>
 
-    <!-- Tab 2 下属的计划 -->
+    <!-- Tab 3 下属的计划（信息项对齐 HR 列表） -->
     <div id="pane-subs" class="hide">
-      <!-- 待合并 -->
-      <div class="plan-card todo">
+      <div class="plan-card">
         <div class="head">
-          <div><b>王五 · 大客户开拓培养</b><small>2026-10-01 ~ 2027-03-31 · 6 个区间</small></div>
-          <span class="status st-2">待合并</span>
-        </div>
-        <div class="prog">
-          <div class="bar"><div class="fill" style="width:100%"></div></div>
-          <span class="num">6/6 · 100%</span>
-        </div>
-        <div class="foot"><span><span class="todo-flag">双方已提交</span></span></div>
-        <div class="card-actions">
-          <button class="abtn abtn-p">去合并</button>
-        </div>
-      </div>
-      <!-- 待我填第一部分 -->
-      <div class="plan-card todo">
-        <div class="head">
-          <div><b>李四 · 2027 年度发展计划</b><small>2027 年度 · 等我填写第一部分</small></div>
+          <div><b>李四 2027 年度发展计划</b><small>李四 · 市场部 / 新媒体运营</small></div>
           <span class="status st-0">待上级填写</span>
         </div>
+        <div class="lamp"><i class="lit cur"></i><i></i><i></i><i></i><i></i></div>
         <div class="prog">
           <div class="bar"><div class="fill" style="width:0%"></div></div>
           <span class="num">0/12 · 0%</span>
         </div>
+        <div class="foot">
+          <span>2027-01-01 ~ 2027-12-31</span>
+        </div>
         <div class="card-actions">
           <button class="abtn abtn-p">填第一部分</button>
+          <button class="abtn abtn-o">详情</button>
         </div>
       </div>
-      <!-- 双方填写中 -->
-      <div class="plan-card todo">
+
+      <div class="plan-card">
         <div class="head">
-          <div><b>赵六 · 品牌进阶培养计划</b><small>2026 年度 · 我的方案还没提交</small></div>
+          <div><b>王五 大客户开拓培养</b><small>王五 · 市场部 / 渠道经理</small></div>
+          <span class="status st-2">待合并</span>
+        </div>
+        <div class="lamp"><i class="lit"></i><i class="lit"></i><i class="lit cur"></i><i></i><i></i></div>
+        <div class="prog">
+          <div class="bar"><div class="fill" style="width:100%"></div></div>
+          <span class="num">6/6 · 100%</span>
+        </div>
+        <div class="foot">
+          <span>2026-10-01 ~ 2027-03-31</span>
+        </div>
+        <div class="card-actions">
+          <button class="abtn abtn-p">去合并</button>
+          <button class="abtn abtn-o">详情</button>
+        </div>
+      </div>
+
+      <div class="plan-card">
+        <div class="head">
+          <div><b>赵六 品牌进阶培养计划</b><small>赵六 · 市场部 / 品牌专员</small></div>
           <span class="status st-1">双方填写中</span>
         </div>
+        <div class="lamp"><i class="lit"></i><i class="lit cur"></i><i></i><i></i><i></i></div>
         <div class="prog">
           <div class="bar"><div class="fill" style="width:33%"></div></div>
           <span class="num">4/12 · 33%</span>
+        </div>
+        <div class="foot">
+          <span>2026-01-01 ~ 2026-12-31</span>
         </div>
         <div class="card-actions">
           <button class="abtn abtn-p">去填写</button>
           <button class="abtn abtn-o">详情</button>
         </div>
       </div>
-      <!-- 只读 -->
+
       <div class="plan-card">
         <div class="head">
-          <div><b>孙七 · 活动统筹能力培养</b><small>2026 年度 · 执行中</small></div>
+          <div><b>孙七 活动统筹能力培养</b><small>孙七 · 市场部 / 活动策划</small></div>
           <span class="status st-3">执行中</span>
         </div>
+        <div class="lamp"><i class="lit"></i><i class="lit"></i><i class="lit"></i><i class="lit cur"></i><i></i></div>
         <div class="prog">
           <div class="bar"><div class="fill" style="width:58%"></div></div>
           <span class="num">7/12 · 58%</span>
         </div>
+        <div class="foot">
+          <span>2026-01-01 ~ 2026-12-31</span>
+        </div>
         <div class="card-actions">
           <button class="abtn abtn-o">详情</button>
         </div>
-      </div>
-    </div>
-
-    <!-- Tab 3 待我评价 -->
-    <div id="pane-resp" class="hide">
-      <div class="task-card">
-        <div class="t1">李四 · 区间 1</div>
-        <div class="t2">完成新媒体账号矩阵搭建<br>计划完成 2027-01-31 · 实际 <span class="overdue">未完成</span></div>
-        <div class="card-actions"><button class="abtn abtn-p">去评价</button></div>
-      </div>
-      <div class="task-card">
-        <div class="t1">王五 · 区间 6</div>
-        <div class="t2">独立跟进 2 家重点客户签约<br>计划完成 2026-12-31 · 实际 2026-12-28</div>
-        <div class="card-actions"><button class="abtn abtn-p">去评价</button></div>
-      </div>
-      <div class="task-card">
-        <div class="t1">赵六 · 区间 4</div>
-        <div class="t2">输出 2 篇品牌传播文案并上线<br>计划完成 2026-12-15 · 实际 2026-12-20</div>
-        <div class="card-actions"><button class="abtn abtn-p">去评价</button></div>
       </div>
     </div>
   </div>
@@ -345,13 +356,13 @@
   <div id="st-empty" class="hide">
     <header>
       <h1>我的发展</h1>
-      <p class="sub">自己的计划 · 下属的计划 · 待我评价</p>
+      <p class="sub">待办 · 我的计划 · 下属的计划</p>
     </header>
     <div class="empty">
       <div class="ico">🌱</div>
-      还没有与您有关的发展计划。<br>
+      还没有与您有关的发展内容。<br>
       人力资源部发起后这里会显示计划与进度，<br>
-      相关提醒也会出现在消息中心。
+      提醒过的事会出现在「待办」里。
     </div>
   </div>
 
@@ -365,7 +376,7 @@
 
 <script>
   function showTab(name) {
-    ['mine','subs','resp'].forEach(n => {
+    ['todo','mine','subs'].forEach(n => {
       document.getElementById('tab-'+n).classList.toggle('on', n===name);
       document.getElementById('pane-'+n).classList.toggle('hide', n!==name);
     });

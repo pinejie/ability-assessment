@@ -121,7 +121,7 @@ public class IdpFillServiceImpl implements IdpFillService {
         notify(plan, plan.getResourceId(), ROLE_SELF,
                 "您的人才发展计划「" + plan.getPlanName() + "」已由上级完成第一部分，"
                         + "请填写您的发展计划。",
-                "/idp/plans/" + planId + "/fill", "/m/idp/plan/" + planId);
+                "/idp/plans/" + planId + "/fill", "/m/idp/plan/" + planId + "/fill");
     }
 
     /** 手填项必须有名字；选定项的名字以 uf_pa_item 快照为准（页面不再传名，防串改） */
@@ -320,6 +320,7 @@ public class IdpFillServiceImpl implements IdpFillService {
     private void validateDraftItems(List<IdpFillDTO.DraftItem> items) {
         for (IdpFillDTO.DraftItem item : items) {
             if (item.getCategory() == null || item.getCategory() < 1 || item.getCategory() > 3) {
+                // 2026-12-13 起类别按需选用（70-20-10 仅作搭配参考），此处只拦非法值
                 throw new BusinessException(400, "培养类别非法（1 在岗历练 / 2 他人辅导 / 3 课堂学习）");
             }
             try {
@@ -392,9 +393,9 @@ public class IdpFillServiceImpl implements IdpFillService {
         String content = "您的人才发展计划「" + plan.getPlanName() + "」被上级驳回，请修改后重新提交。"
                 + "驳回理由：" + req.getReason();
         notify(plan, plan.getResourceId(), ROLE_SELF, content,
-                "/idp/plans/" + planId + "/fill", "/m/idp/plan/" + planId);
+                "/idp/plans/" + planId + "/fill", "/m/idp/plan/" + planId + "/fill");
         notify(plan, plan.getLeaderResourceId(), ROLE_LEADER, content,
-                "/idp/plans/" + planId + "/fill", "/m/idp/plan/" + planId);
+                "/idp/plans/" + planId + "/fill", "/m/idp/plan/" + planId + "/fill");
     }
 
     // ================================================================ 接口 7：合并页

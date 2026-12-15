@@ -225,8 +225,6 @@ public class IdpReviewServiceImpl implements IdpReviewService {
             boolean viewerEvaluated = headsOfPeriod.stream()
                     .anyMatch(h -> h.getReviewerRole() == ROLE_RESPONSIBLE && h.getReviewerId() == uid);
             IdpReviewVO.ReviewHead selfReview = null;
-            // 责任人序号（脱敏用）：按提交顺序在本区间内编号，同一个人评多个区间编号可不同
-            int respNo = 0;
             for (IdpReview head : headsOfPeriod) {
                 IdpReviewVO.ReviewHead vo = toHeadVo(head, itemsByReview.get(head.getId()), nameCache);
                 if (head.getReviewerRole() == ROLE_SELF_REVIEW) {
@@ -234,7 +232,6 @@ public class IdpReviewServiceImpl implements IdpReviewService {
                     selfReview = vo;
                     continue;
                 }
-                respNo++;
                 // 脱敏口径（2026-12-15 收窄）：仅「我的发展」入口的本人视角藏姓名，
                 // 菜单「人才发展」等其它入口本人看真名；上级/责任人本人/HR 恒真名
                 boolean known = !mask || viewerRole == V_LEADER || viewerRole == V_ADMIN
@@ -245,7 +242,7 @@ public class IdpReviewServiceImpl implements IdpReviewService {
                 }
                 vo.setDisplayName(known
                         ? realName(head.getReviewerId(), nameCache)
-                        : "责任人" + respNo);
+                        : "***");
                 responsible.add(vo);
             }
             row.setResponsibleReviews(responsible);
@@ -384,8 +381,7 @@ public class IdpReviewServiceImpl implements IdpReviewService {
                 }
             }
         }
-        // 责任人脱敏编号：本区间内按 owner 首次出现顺序编「责任人N」（本人视角）
-        Map<Long, Integer> ownerNo = new HashMap<>();
+        // 责任人脱敏（2026-12-15 定稿）：本人视角一律显示 ***，不区分人
         List<IdpReviewVO.TrackTaskRow> result = new ArrayList<>(tasks.size());
         for (IdpTask task : tasks) {
             IdpReviewVO.TrackTaskRow row = new IdpReviewVO.TrackTaskRow();
@@ -401,8 +397,7 @@ public class IdpReviewServiceImpl implements IdpReviewService {
             try {
                 for (Long ownerId : IdpOwnerIds.parse(task.getOwnerIds())) {
                     if (mask) {
-                        int no = ownerNo.computeIfAbsent(ownerId, k -> ownerNo.size() + 1);
-                        owners.add("责任人" + no);
+                        owners.add("***");
                     } else {
                         owners.add(realName(ownerId, nameCache));
                     }

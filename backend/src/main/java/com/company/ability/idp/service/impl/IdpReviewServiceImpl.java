@@ -195,8 +195,10 @@ public class IdpReviewServiceImpl implements IdpReviewService {
 
         Map<Long, String> nameCache = new HashMap<>();
         long uid = user.resourceId();
-        // 本人视角 + 我的发展入口 → 责任人姓名脱敏；其它情况真名
-        boolean mask = viewerRole == V_SELF && maskSelf;
+        // 2026-12-15 定稿：本人（我的发展口径）看自己的复盘记录时责任人评价整个
+        // 不显示（含执行跟踪里任务的责任人评语），其他角色不变——不下发即前端
+        // 整块消失，无需逐处置空
+        boolean hideRespForSelf = viewerRole == V_SELF && maskSelf;
 
         List<IdpReviewVO.PeriodReviews> result = new ArrayList<>(periods.size());
         for (IdpReviewPeriod rp : periods) {
@@ -232,28 +234,25 @@ public class IdpReviewServiceImpl implements IdpReviewService {
                     selfReview = vo;
                     continue;
                 }
-                // 脱敏口径（2026-12-15 收窄）：仅「我的发展」入口的本人视角藏姓名，
-                // 菜单「人才发展」等其它入口本人看真名；上级/责任人本人/HR 恒真名
-                boolean known = !mask || viewerRole == V_LEADER || viewerRole == V_ADMIN
-                        || head.getReviewerId() == uid;
-                if (!known) {
-                    vo.setReviewerName(null);
-                    vo.setReviewerId(null);
+                // 评价头本身给真名即可——hideRespForSelf 时整条不下发；
+                // 其他角色（上级/责任人本人/HR/菜单入口本人）恒真名
+                vo.setDisplayName(realName(head.getReviewerId(), nameCache));
+                if (!hideRespForSelf) {
+                    responsible.add(vo);
                 }
-                vo.setDisplayName(known
-                        ? realName(head.getReviewerId(), nameCache)
-                        : "***");
-                responsible.add(vo);
             }
             row.setResponsibleReviews(responsible);
             // 按钮标志：操作动作只在「我的发展」口径下出现（2026-12-15 定稿）——
             // 菜单「人才发展」/推送进详情是只读管理视角，复盘/评价去个人工作台做，
             // 所以 maskSelf=false 时恒 false，页面只剩「查看」。闸门用入口信号本身
             // 而非 mask（mask 只对本人视角为真，会连带杀掉责任人的评价按钮）。
-            // 「复盘」只给本人（培养对象），区间未复盘且尚未提交——与提交接口的校验完全同判
+            // 「复盘」只给本人（培养对象），且只落在当前节点或逾期未复盘的区间
+            // （2026-12-15 定稿：未到期的未复盘区间不显示按钮，复盘按节点走）；
+            // 提交接口不拦非当前区间（逾期补填等其它路径仍可用），按钮是展示约束
             row.setCanSelfReview(maskSelf
                     && viewerRole == V_SELF
-                    && rp.getStatus() == P_NOT_REVIEWED && !selfSubmitted);
+                    && rp.getStatus() == P_NOT_REVIEWED && !selfSubmitted
+                    && (rp.getId().equals(currentPeriodId) || row.getOverdue() != null && row.getOverdue() == 1));
             // 「评价」只给责任人，区间已复盘（本人提交过）且本人尚未评过——与提交接口同判
             row.setCanEvaluate(maskSelf
                     && viewerRole == V_OWNER && selfSubmitted && !viewerEvaluated);
@@ -272,7 +271,7 @@ public class IdpReviewServiceImpl implements IdpReviewService {
                 track = currentTasksOf(planId, tasksByPeriod);
             }
             row.setTrackTasks(trackTasks(track,
-                    row.getSelfReview(), responsible, nameCache, mask));
+                    row.getSelfReview(), responsible, nameCache));
             result.add(row);
         }
         return result;
@@ -344,15 +343,14 @@ public class IdpReviewServiceImpl implements IdpReviewService {
 
     /**
      * 执行跟踪块状展示行：区间任务快照全量 + 本人/责任人复盘填写。
-     * <p>责任人姓名脱敏与评价头同规则（2026-12-15 收窄）：仅「我的发展」入口的
-     * 本人视角看「责任人N」——按 owner id 首次出现顺序编号，同一人编号一致；
-     * 其它入口及上级/HR/责任人本人都看真名。</p>
+     * <p>2026-12-15 定稿：本人（我的发展口径）不下发责任人评价，评语块随之消失；
+     * 责任人评价评语取自传入的评价头（已按口径过滤）；owners（任务负责人=培养
+     * 本人）恒真名。</p>
      */
     private List<IdpReviewVO.TrackTaskRow> trackTasks(List<IdpTask> tasks,
                                                       IdpReviewVO.ReviewHead selfReview,
                                                       List<IdpReviewVO.ReviewHead> responsible,
-                                                      Map<Long, String> nameCache,
-                                                      boolean mask) {
+                                                      Map<Long, String> nameCache) {
         if (tasks.isEmpty()) {
             return List.of();
         }
@@ -395,12 +393,10 @@ public class IdpReviewServiceImpl implements IdpReviewService {
             row.setFinishDate(task.getFinishDate());
             List<String> owners = new ArrayList<>();
             try {
+                // owners=任务负责人（即培养对象本人），2026-12-15 定稿随责任人评价
+                // 整体隐藏而恢复真名——评价都不可见了，负责人名没有藏的意义
                 for (Long ownerId : IdpOwnerIds.parse(task.getOwnerIds())) {
-                    if (mask) {
-                        owners.add("***");
-                    } else {
-                        owners.add(realName(ownerId, nameCache));
-                    }
+                    owners.add(realName(ownerId, nameCache));
                 }
             } catch (Exception e) {
                 // 历史脏数据：责任人栏留空，与读侧宽容一致

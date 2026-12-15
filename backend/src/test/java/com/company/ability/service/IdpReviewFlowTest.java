@@ -62,6 +62,8 @@ class IdpReviewFlowTest {
 
     private PaTestData data;
     private Long planId;
+    /** 复盘按钮测试专用：区间全在未来（未到期未复盘）——验证「复盘」按钮不出现 */
+    private Long futurePlanId;
     private long paItemId;
 
     /** 发起 HR（系统管理员），与 LEADER 分开 */
@@ -83,6 +85,7 @@ class IdpReviewFlowTest {
         seedPaItem();
         IdpPlanVO.Detail d = planService.create(monthReq());
         planId = d.getId();
+        futurePlanId = planService.create(monthReqFuture()).getId();
     }
 
     @AfterEach
@@ -187,6 +190,26 @@ class IdpReviewFlowTest {
                 () -> reviewService.reviewFill(planId, null));
         assertEquals(40902, e.getCode());
         assertTrue(e.getMessage().contains("没有可复盘"));
+    }
+
+    @Test
+    @DisplayName("复盘按钮：只有当前节点和逾期未复盘显示；未到期未复盘的区间不给（futurePlanId 全区间未到期）")
+    void reviewButtonOnlyCurrentOrOverdue() {
+        advanceToExecuting(futurePlanId);
+        PaTestData.loginAs(SELF, "zhangbc");
+        IdpReviewVO.ReviewsView view = reviewService.reviews(futurePlanId, true);
+        // 当前节点 = 最老未复盘 = 区间①（日期未命中未来月份 → 最老欠账）
+        IdpReviewVO.PeriodReviews p1 = view.getPeriods().stream()
+                .filter(p -> p.getPeriodNo() == 1).findFirst().orElseThrow();
+        IdpReviewVO.PeriodReviews p2 = view.getPeriods().stream()
+                .filter(p -> p.getPeriodNo() == 2).findFirst().orElseThrow();
+        IdpReviewVO.PeriodReviews p3 = view.getPeriods().stream()
+                .filter(p -> p.getPeriodNo() == 3).findFirst().orElseThrow();
+        assertTrue(p1.getIsCurrent(), "区间①是当前节点");
+        assertTrue(p1.getCanSelfReview(), "当前节点给「复盘」按钮");
+        assertEquals(0, p2.getOverdue(), "区间②未到期");
+        assertFalse(p2.getCanSelfReview(), "未到期的未复盘区间不给按钮");
+        assertFalse(p3.getCanSelfReview(), "区间③同理");
     }
 
     @Test
@@ -603,7 +626,7 @@ class IdpReviewFlowTest {
     // ================================================================ 复盘记录脱敏与按钮（2026-12-13）
 
     @Test
-    @DisplayName("复盘记录：我的发展口径下本人看责任人脱敏为***；上级/责任人本人/HR 恒真名；按钮标志正确")
+    @DisplayName("复盘记录：我的发展口径下本人看不到责任人评价；菜单入口/上级/责任人本人/HR 看真名；按钮标志正确")
     void reviewsMaskingAndFlags() {
         advanceToExecuting();
         // 本人先提交区间①复盘（触发通知责任人）
@@ -614,17 +637,21 @@ class IdpReviewFlowTest {
         PaTestData.loginAs(OWNER, "wangjia");
         reviewService.submitResponsibleReview(responsibleReq());
 
-        // 本人（我的发展口径 maskSelf=true）：责任人评价脱敏为「***」；自己的复盘给真名
+        // 本人（我的发展口径 maskSelf=true）：责任人评价整个不显示（2026-12-15 定稿），
+        // 自己的复盘照常；执行跟踪里任务的责任人评语也随评价头消失
         PaTestData.loginAs(SELF, "zhangbc");
         IdpReviewVO.ReviewsView selfView = reviewService.reviews(planId, true);
         assertEquals(1, selfView.getViewerRole());
         assertTrue(selfView.getMaskSelf());
         IdpReviewVO.PeriodReviews selfP1 = selfView.getPeriods().stream()
                 .filter(p -> p.getPeriodNo() == 1).findFirst().orElseThrow();
-        assertEquals(1, selfP1.getResponsibleReviews().size());
-        assertEquals("***", selfP1.getResponsibleReviews().get(0).getDisplayName());
-        assertNull(selfP1.getResponsibleReviews().get(0).getReviewerName(), "我的发展口径下本人不应拿到真名");
-        assertNull(selfP1.getResponsibleReviews().get(0).getReviewerId(), "我的发展口径下本人不应拿到 reviewerId");
+        assertTrue(selfP1.getResponsibleReviews().isEmpty(),
+                "我的发展口径下本人不应看到责任人评价");
+        assertNotNull(selfP1.getSelfReview(), "本人复盘照常下发");
+        assertTrue(selfP1.getTrackTasks().stream().allMatch(t -> t.getResponsibleComments().isEmpty()),
+                "本人视角下任务行不应带责任人评语");
+        assertFalse(selfP1.getTrackTasks().stream().allMatch(t -> t.getOwners().contains("***")),
+                "owners=任务负责人（本人自己），恒真名");
 
         // 本人（菜单「人才发展」口径 maskSelf=false）：责任人真名——2026-12-15 收窄后的默认
         IdpReviewVO.ReviewsView menuView = reviewService.reviews(planId, false);
@@ -638,11 +665,12 @@ class IdpReviewFlowTest {
         // 菜单口径按钮标志恒 false（2026-12-15：动作去我的发展做，详情只读）
         assertFalse(menuP1.getCanSelfReview());
         assertFalse(menuP1.getCanEvaluate());
-        // 区间①已复盘 → canSelfReview=false；区间②未复盘 → true（任意未复盘区间都可提交）
+        // 区间①已复盘 → canSelfReview=false；区间②未复盘且逾期（夹具 2026 年区间，今天已过截止）
+        // → 当前节点（最老欠账）+ 逾期 → true
         assertFalse(selfP1.getCanSelfReview());
         IdpReviewVO.PeriodReviews selfP2 = selfView.getPeriods().stream()
                 .filter(p -> p.getPeriodNo() == 2).findFirst().orElseThrow();
-        assertTrue(selfP2.getCanSelfReview());
+        assertTrue(selfP2.getCanSelfReview(), "区间②=当前节点且逾期未复盘 → 给按钮");
         assertFalse(selfP2.getCanEvaluate(), "本人不是责任人，不给评价按钮");
         // 评价过的区间给「查看」数据源：selfReview 非空
         assertNotNull(selfP1.getSelfReview());
@@ -687,7 +715,7 @@ class IdpReviewFlowTest {
     }
 
     @Test
-    @DisplayName("复盘记录：多位责任人本人视角全部脱敏为***")
+    @DisplayName("复盘记录：多位责任人评价在本人视角整体隐藏、他人视角可见")
     void reviewsMaskingMultipleOwners() {
         advanceToExecuting();
         // 造第二个责任人：给区间① sort=2 的任务加 owner
@@ -712,18 +740,23 @@ class IdpReviewFlowTest {
         req.setItems(List.of(item));
         reviewService.submitResponsibleReview(req);
 
-        // 本人视角（我的发展口径）：全部脱敏为 ***
+        // 本人视角（我的发展口径）：责任人评价整体隐藏
         PaTestData.loginAs(SELF, "zhangbc");
         IdpReviewVO.ReviewsView view = reviewService.reviews(planId, true);
         IdpReviewVO.PeriodReviews p1 = view.getPeriods().stream()
                 .filter(p -> p.getPeriodNo() == 1).findFirst().orElseThrow();
-        assertEquals(2, p1.getResponsibleReviews().size());
-        assertEquals("***", p1.getResponsibleReviews().get(0).getDisplayName());
-        assertEquals("***", p1.getResponsibleReviews().get(1).getDisplayName());
-        // 两条都拿不到真名与 reviewerId
-        for (IdpReviewVO.ReviewHead r : p1.getResponsibleReviews()) {
-            assertNull(r.getReviewerName());
-            assertNull(r.getReviewerId());
+        assertTrue(p1.getResponsibleReviews().isEmpty(),
+                "本人视角不应看到任何责任人评价");
+
+        // 上级视角：两条评价都在，真名
+        PaTestData.loginAs(LEADER, "u" + LEADER);
+        IdpReviewVO.ReviewsView leaderView = reviewService.reviews(planId, false);
+        IdpReviewVO.PeriodReviews leaderP1 = leaderView.getPeriods().stream()
+                .filter(p -> p.getPeriodNo() == 1).findFirst().orElseThrow();
+        assertEquals(2, leaderP1.getResponsibleReviews().size());
+        for (IdpReviewVO.ReviewHead r : leaderP1.getResponsibleReviews()) {
+            assertNotNull(r.getReviewerName());
+            assertNotNull(r.getReviewerId());
         }
     }
 
@@ -737,6 +770,25 @@ class IdpReviewFlowTest {
         req.setPeriodYear(2026);
         req.setReviewStrategy(1);
         req.setMonthNos(List.of(1, 3, 6));
+        return req;
+    }
+
+    /** 区间全在未来的同构计划（按月跑当前年下一个月起三个月）：验证未到期区间不给「复盘」按钮 */
+    private IdpPlanDTO.CreateRequest monthReqFuture() {
+        IdpPlanDTO.CreateRequest req = new IdpPlanDTO.CreateRequest();
+        req.setResourceId(SELF);
+        req.setPeriodType(1);
+        req.setPeriodYear(LocalDate.now().getYear());
+        req.setReviewStrategy(1);
+        // 今天所在月的下一个月起连续三个月（跨年时 periodYear 需翻年，本测试跑在 12 月前 11 个月内安全；
+        // 若真跑在 12 月，月份取 1/2/3 且年份翻下一年）
+        int m = LocalDate.now().getMonthValue();
+        if (m == 12) {
+            req.setPeriodYear(LocalDate.now().getYear() + 1);
+            req.setMonthNos(List.of(1, 2, 3));
+        } else {
+            req.setMonthNos(List.of(m + 1, Math.min(m + 2, 12), Math.min(m + 3, 12)));
+        }
         return req;
     }
 
@@ -778,14 +830,18 @@ class IdpReviewFlowTest {
 
     /** 状态 0→3：第一部分 → 双方草稿 → 合并（初始任务集 2 条，责任人 = OWNER） */
     private void advanceToExecuting() {
+        advanceToExecuting(planId);
+    }
+
+    private void advanceToExecuting(Long pid) {
         PaTestData.loginAs(LEADER, "u" + LEADER);
-        fillService.submitPart1(planId, part1Req());
+        fillService.submitPart1(pid, part1Req());
         PaTestData.loginAs(SELF, "zhangbc");
-        fillService.submitDraft(planId, selfDraftReq());
+        fillService.submitDraft(pid, selfDraftReq());
         PaTestData.loginAs(LEADER, "u" + LEADER);
-        fillService.submitDraft(planId, leaderDraftReq());
-        fillService.merge(planId, mergeReq());
-        assertEquals(3, statusOf(planId));
+        fillService.submitDraft(pid, leaderDraftReq());
+        fillService.merge(pid, mergeReq());
+        assertEquals(3, statusOf(pid));
     }
 
     private IdpFillDTO.DraftRequest selfDraftReq() {

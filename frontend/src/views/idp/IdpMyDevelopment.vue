@@ -2,7 +2,6 @@
   <div class="idp-my">
     <div class="idp-my-head">
       <div class="idp-my-head-row">
-        <PaBackLink size="pc" @click="goHome" />
         <h1 class="idp-my-title">我的发展</h1>
       </div>
       <p class="idp-my-desc">
@@ -207,12 +206,9 @@ import type { IdpTodoRow, IdpTodoType } from '@/types/idp'
 import type { IdpPlanRow } from '@/types/idp'
 import IdpStatusTag from '@/components/idp/IdpStatusTag.vue'
 import IdpLampBand from '@/components/idp/IdpLampBand.vue'
-import PaBackLink from '@/components/PaBackLink.vue'
 
 const router = useRouter()
 
-/** 裸页没有侧栏菜单，返回链接直接回系统首页 */
-const goHome = () => router.push('/')
 const loading = ref(true)
 const loadError = ref(false)
 const activeTab = ref('todo')

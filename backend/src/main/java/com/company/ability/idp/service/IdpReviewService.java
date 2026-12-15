@@ -1,6 +1,7 @@
 package com.company.ability.idp.service;
 
 import com.company.ability.idp.service.dto.IdpReviewDTO;
+import com.company.ability.idp.service.vo.IdpArchiveVO;
 import com.company.ability.idp.service.vo.IdpReviewVO;
 
 import java.util.List;
@@ -23,6 +24,13 @@ public interface IdpReviewService {
      * 等其它入口看真名。仅影响 viewerRole=1（本人）时的显示，其它角色恒真名。
      */
     IdpReviewVO.ReviewsView reviews(Long planId, boolean maskSelf);
+
+    /**
+     * 归档总览（2026-12-17）：仅已结束（状态 4）计划可读，四角色可见性沿用复盘记录口径。
+     * 承诺（目标/能力项/明细）+ 结果（明细最终任务状态）+ 过程（复盘统计/末次总结/责任人评价）
+     * + 收尾（结束方式/原因/时间）四层，全部实时算——已封存数据不再变化，不落新表。
+     */
+    IdpArchiveVO.View archive(Long planId);
 
     /**
      * 接口 12 前置：当前区间的批次任务清单（本人复盘填写页数据）。

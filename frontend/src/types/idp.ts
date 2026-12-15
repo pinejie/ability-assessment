@@ -512,3 +512,66 @@ export interface IdpMyWorkspace {
   myPlans: IdpPlanRow[]
   subPlans: IdpPlanRow[]
 }
+
+// ------------------------------------------------ 归档总览（2026-12-17：计划结束=流程归档）
+
+/** 归档四层：承诺（目标/能力项/明细）+ 结果（明细最终任务状态）+ 过程（复盘统计/末次总结/责任人评价）+ 收尾（结束方式/原因/时间） */
+export interface IdpArchiveView {
+  planId: number
+  planName: string
+  resourceName?: string
+  leaderName?: string
+  departmentName?: string
+  postName?: string
+  periodStart?: string
+  periodEnd?: string
+  reviewStrategyName?: string
+  // 收尾层
+  /** 1 周期到 / 2 提前完成 / 3 手动 / 4 离职终止 */
+  endType?: IdpEndType
+  endReason?: string
+  finishTime?: string
+  // 承诺层
+  goals: IdpGoalRow[]
+  items: IdpArchiveItemRow[]
+  details: IdpArchiveDetailRow[]
+  // 结果层统计（已采纳明细的最终任务状态计数）
+  doneCount: number
+  doneLateCount: number
+  overdueCount: number
+  openCount: number
+  // 过程层
+  periodTotal: number
+  periodReviewed: number
+  periodOverdue: number
+  lastSelfSummary?: string
+  ownerQuotes?: IdpArchiveOwnerQuote[]
+}
+
+export interface IdpArchiveItemRow {
+  itemName: string
+  currentLevelName?: string
+  targetLevelName?: string
+}
+
+export interface IdpArchiveDetailRow {
+  detailId: number
+  itemName?: string
+  category?: IdpCategory
+  content?: string
+  measure?: string
+  dueDate?: string
+  owners?: string[]
+  /** 1 已采纳 / 0 未采用（未采用行只有承诺，无结果） */
+  adopted?: number
+  /** 最终任务状态 0 进行中/1 已完成/2 已逾期/3 逾期完成；未采用行恒 null */
+  finalStatus?: IdpTaskStatus | null
+  finishDate?: string
+  lastSelfComment?: string
+}
+
+export interface IdpArchiveOwnerQuote {
+  ownerName: string
+  submitTime?: string
+  comments: string[]
+}

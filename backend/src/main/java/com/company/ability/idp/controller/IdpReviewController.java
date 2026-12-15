@@ -33,6 +33,13 @@ public class IdpReviewController {
 
     private final IdpReviewService reviewService;
 
+    @Operation(summary = "归档总览（仅已结束计划；四层：承诺/结果/过程/收尾）")
+    @GetMapping("/plans/{id}/archive")
+    public Result<com.company.ability.idp.service.vo.IdpArchiveVO.View> archive(
+            @PathVariable Long id) {
+        return Result.success(reviewService.archive(id));
+    }
+
     @Operation(summary = "复盘记录（按区间分组，含责任人评价；四角色可读）")
     @GetMapping("/plans/{id}/reviews")
     public Result<IdpReviewVO.ReviewsView> reviews(

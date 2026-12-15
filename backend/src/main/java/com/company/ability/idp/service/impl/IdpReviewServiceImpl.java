@@ -99,6 +99,231 @@ public class IdpReviewServiceImpl implements IdpReviewService {
     private final AdminService adminService;
     private final AssessDimensionService dimensionService;
     private final AssessPushService pushService;
+    private final com.company.ability.idp.mapper.IdpGoalMapper goalMapper;
+    private final com.company.ability.idp.mapper.IdpPlanItemMapper planItemMapper;
+
+    // ================================================================ 归档总览（2026-12-17）
+
+    @Override
+    public com.company.ability.idp.service.vo.IdpArchiveVO.View archive(Long planId) {
+        LoginUser user = requireLogin();
+        IdpPlan plan = requirePlan(planId);
+        // 归档 = 已结束计划的档案视图；可见性沿用复盘记录口径（本人/上级/责任人/HR）
+        Integer status = plan.getStatus();
+        if (status == null || status != IdpPlanServiceImpl.ST_FINISHED) {
+            throw new BusinessException(IdpPlanServiceImpl.ERR_STATE_ILLEGAL,
+                    "计划尚未结束，归档总览在计划结束后生成");
+        }
+        requireReadable(plan, user);
+
+        com.company.ability.idp.service.vo.IdpArchiveVO.View vo =
+                new com.company.ability.idp.service.vo.IdpArchiveVO.View();
+        vo.setPlanId(planId);
+        vo.setPlanName(plan.getPlanName());
+        vo.setDepartmentName(plan.getDepartmentName());
+        vo.setPostName(plan.getPostName());
+        vo.setPeriodStart(plan.getPeriodStart());
+        vo.setPeriodEnd(plan.getPeriodEnd());
+        vo.setReviewStrategyName(strategyName(plan.getReviewStrategy()));
+        // 收尾层
+        vo.setEndType(plan.getEndType());
+        vo.setEndReason(plan.getEndReason());
+        vo.setFinishTime(plan.getFinishTime());
+        // 承诺层
+        vo.setGoals(goalMapper.selectList(new LambdaQueryWrapper<com.company.ability.idp.entity.IdpGoal>()
+                        .eq(com.company.ability.idp.entity.IdpGoal::getPlanId, planId)
+                        .orderByAsc(com.company.ability.idp.entity.IdpGoal::getSort))
+                .stream().map(g -> {
+                    com.company.ability.idp.service.vo.IdpArchiveVO.GoalRow row =
+                            new com.company.ability.idp.service.vo.IdpArchiveVO.GoalRow();
+                    row.setSort(g.getSort());
+                    row.setContent(g.getContent());
+                    return row;
+                }).toList());
+        vo.setItems(planItemMapper.selectList(new LambdaQueryWrapper<com.company.ability.idp.entity.IdpPlanItem>()
+                        .eq(com.company.ability.idp.entity.IdpPlanItem::getPlanId, planId)
+                        .orderByAsc(com.company.ability.idp.entity.IdpPlanItem::getSort))
+                .stream().map(i -> {
+                    com.company.ability.idp.service.vo.IdpArchiveVO.ItemRow row =
+                            new com.company.ability.idp.service.vo.IdpArchiveVO.ItemRow();
+                    row.setItemName(i.getItemName());
+                    row.setCurrentLevelName(i.getCurrentLevelName());
+                    row.setTargetLevelName(i.getTargetLevelName());
+                    return row;
+                }).toList());
+
+        // 结果层：明细 → 最终任务状态。任务不结转 + 同明细去重（留最新副本），
+        // 与提前完成判据同口径——同一 detail_id 只看 id 最大那条任务的状态。
+        // 用 JdbcTemplate 现查：同事务里 MyBatis 一级缓存会回放提交前的旧状态（第一批结论）
+        Map<Long, String> nameCache = new HashMap<>();
+        List<IdpTask> tasks = jdbc.query(
+                "SELECT * FROM uf_idp_task WHERE plan_id = ? ORDER BY id",
+                new org.springframework.jdbc.core.BeanPropertyRowMapper<>(IdpTask.class), planId);
+        Map<Long, IdpTask> finalTaskByDetail = new HashMap<>();
+        for (IdpTask t : tasks) {
+            if (t.getDetailId() != null) {
+                finalTaskByDetail.merge(t.getDetailId(), t,
+                        (a, b) -> a.getId() >= b.getId() ? a : b);
+            }
+        }
+        int done = 0, doneLate = 0, overdue = 0, open = 0;
+        for (IdpTask t : finalTaskByDetail.values()) {
+            Integer s = t.getStatus();
+            if (s == null) {
+                open++;
+            } else if (s == T_DONE) {
+                done++;
+            } else if (s == T_DONE_LATE) {
+                doneLate++;
+            } else if (s == T_OVERDUE) {
+                overdue++;
+            } else {
+                open++;
+            }
+        }
+        vo.setDoneCount(done);
+        vo.setDoneLateCount(doneLate);
+        vo.setOverdueCount(overdue);
+        vo.setOpenCount(open);
+
+        // 末次本人复盘（整体总结 + 逐任务备注）：一条复盘头可能跨多区间——这里取提交时间最晚的一条。
+        // JdbcTemplate 现查，防 mapper 一级缓存回放旧快照
+        IdpReview lastSelf = jdbc.query(
+                "SELECT TOP 1 * FROM uf_idp_review WHERE plan_id = ? AND reviewer_role = ?"
+                        + " ORDER BY submit_time DESC, id DESC",
+                rs -> {
+                    if (!rs.next()) {
+                        return null;
+                    }
+                    IdpReview r = new IdpReview();
+                    r.setId(rs.getLong("id"));
+                    r.setPlanId(rs.getLong("plan_id"));
+                    r.setReviewerId(rs.getLong("reviewer_id"));
+                    r.setReviewerRole(rs.getInt("reviewer_role"));
+                    r.setContent(rs.getString("content"));
+                    java.sql.Timestamp st = rs.getTimestamp("submit_time");
+                    r.setSubmitTime(st == null ? null : st.toLocalDateTime());
+                    return r;
+                }, planId, ROLE_SELF_REVIEW);
+        // 逐任务备注按 taskId（→ 最新任务副本 → detailId）映射到明细行
+        Map<Long, String> lastSelfCommentByDetail = new HashMap<>();
+        Map<Long, Long> taskIdToDetail = new HashMap<>();
+        for (IdpTask t : tasks) {
+            if (t.getDetailId() != null) {
+                taskIdToDetail.merge(t.getId(), t.getDetailId(),
+                        (a, b) -> a); // 同任务 id 只出现一次，merge 只是防御
+            }
+        }
+        if (lastSelf != null) {
+            vo.setLastSelfSummary(lastSelf.getContent());
+            // 逐任务行同样现查（防缓存回放）
+            List<IdpReviewItem> lastItems = jdbc.query(
+                    "SELECT * FROM uf_idp_review_item WHERE review_id = ?",
+                    new org.springframework.jdbc.core.BeanPropertyRowMapper<>(IdpReviewItem.class),
+                    lastSelf.getId());
+            for (IdpReviewItem item : lastItems) {
+                Long detailId = taskIdToDetail.get(item.getTaskId());
+                if (detailId != null && item.getComment() != null && !item.getComment().isBlank()) {
+                    lastSelfCommentByDetail.putIfAbsent(detailId, item.getComment());
+                }
+            }
+        }
+
+        // 明细行（承诺原样）+ 最终状态 + 末次备注（JdbcTemplate 现查，防缓存回放）
+        List<IdpDetail> details = jdbc.query(
+                "SELECT * FROM uf_idp_detail WHERE plan_id = ? ORDER BY sort",
+                new org.springframework.jdbc.core.BeanPropertyRowMapper<>(IdpDetail.class), planId);
+        List<com.company.ability.idp.service.vo.IdpArchiveVO.DetailRow> detailRows = new ArrayList<>(details.size());
+        for (IdpDetail det : details) {
+            com.company.ability.idp.service.vo.IdpArchiveVO.DetailRow row =
+                    new com.company.ability.idp.service.vo.IdpArchiveVO.DetailRow();
+            row.setDetailId(det.getId());
+            row.setItemName(det.getItemName());
+            row.setCategory(det.getCategory());
+            row.setContent(det.getContent());
+            row.setMeasure(det.getMeasure());
+            row.setDueDate(det.getDueDate());
+            row.setAdopted(det.getAdopted() == null ? 1 : det.getAdopted());
+            row.setLastSelfComment(lastSelfCommentByDetail.get(det.getId()));
+            if (row.getAdopted() == 1) {
+                IdpTask t = finalTaskByDetail.get(det.getId());
+                if (t != null) {
+                    row.setFinalStatus(t.getStatus());
+                    row.setFinishDate(t.getFinishDate());
+                }
+            }
+            List<String> owners = new ArrayList<>();
+            try {
+                for (Long ownerId : IdpOwnerIds.parse(detailMapper, det.getOwnerIds())) {
+                    owners.add(realName(ownerId, nameCache));
+                }
+            } catch (Exception e) {
+                // 历史脏数据：责任人栏留空，与读侧宽容一致
+            }
+            row.setOwners(owners);
+            detailRows.add(row);
+        }
+        vo.setDetails(detailRows);
+
+        // 过程层：复盘区间统计（JdbcTemplate 现查，防缓存回放）
+        List<IdpReviewPeriod> periods = jdbc.query(
+                "SELECT * FROM uf_idp_review_period WHERE plan_id = ? ORDER BY period_no",
+                new org.springframework.jdbc.core.BeanPropertyRowMapper<>(IdpReviewPeriod.class), planId);
+        vo.setPeriodTotal(periods.size());
+        vo.setPeriodReviewed((int) periods.stream()
+                .filter(p -> p.getStatus() != null && p.getStatus() == P_REVIEWED).count());
+        vo.setPeriodOverdue((int) periods.stream()
+                .filter(p -> p.getOverdue() != null && p.getOverdue() == 1).count());
+
+        // 责任人评价摘录：归档只从菜单/详情进入（无「我的发展」串联），
+        // 本人与其他角色同口径看真名——与复盘记录的菜单入口一致
+        List<IdpReview> respHeads = jdbc.query(
+                "SELECT * FROM uf_idp_review WHERE plan_id = ? AND reviewer_role = ? ORDER BY submit_time, id",
+                new org.springframework.jdbc.core.BeanPropertyRowMapper<>(IdpReview.class),
+                planId, ROLE_RESPONSIBLE);
+        if (!respHeads.isEmpty()) {
+            Map<Long, List<IdpReviewItem>> itemsByReview = new HashMap<>();
+            List<Object> headIds = new ArrayList<>(respHeads.stream().map(IdpReview::getId).toList());
+            for (IdpReviewItem item : jdbc.query(
+                    "SELECT * FROM uf_idp_review_item WHERE review_id IN ("
+                            + joinPlaceholders(respHeads.size()) + ")",
+                    new org.springframework.jdbc.core.BeanPropertyRowMapper<>(IdpReviewItem.class),
+                    headIds.toArray())) {
+                itemsByReview.computeIfAbsent(item.getReviewId(), k -> new ArrayList<>()).add(item);
+            }
+            List<com.company.ability.idp.service.vo.IdpArchiveVO.OwnerQuoteRow> quotes = new ArrayList<>();
+            for (IdpReview head : respHeads) {
+                com.company.ability.idp.service.vo.IdpArchiveVO.OwnerQuoteRow q =
+                        new com.company.ability.idp.service.vo.IdpArchiveVO.OwnerQuoteRow();
+                q.setOwnerName(realName(head.getReviewerId(), nameCache));
+                q.setSubmitTime(head.getSubmitTime());
+                List<String> comments = new ArrayList<>();
+                for (IdpReviewItem item : itemsByReview.getOrDefault(head.getId(), List.of())) {
+                    if (item.getComment() != null && !item.getComment().isBlank()) {
+                        comments.add(item.getComment());
+                    }
+                }
+                q.setComments(comments);
+                if (!comments.isEmpty()) {
+                    quotes.add(q);
+                }
+            }
+            vo.setOwnerQuotes(quotes);
+        }
+        return vo;
+    }
+
+    private static String strategyName(Integer strategy) {
+        if (strategy == null) {
+            return null;
+        }
+        return switch (strategy) {
+            case 1 -> "按月";
+            case 2 -> "按周";
+            case 3 -> "自定义";
+            default -> String.valueOf(strategy);
+        };
+    }
 
     // ================================================================ 接口 11：复盘记录
 

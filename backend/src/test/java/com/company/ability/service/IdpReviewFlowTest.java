@@ -8,6 +8,7 @@ import com.company.ability.idp.service.IdpReviewService;
 import com.company.ability.idp.service.dto.IdpFillDTO;
 import com.company.ability.idp.service.dto.IdpPlanDTO;
 import com.company.ability.idp.service.dto.IdpReviewDTO;
+import com.company.ability.idp.service.vo.IdpArchiveVO;
 import com.company.ability.idp.service.vo.IdpFillVO;
 import com.company.ability.idp.service.vo.IdpPlanVO;
 import com.company.ability.idp.service.vo.IdpReviewVO;
@@ -554,6 +555,141 @@ class IdpReviewFlowTest {
                 PaTestData.DEPT, PaTestData.SUBCOMPANY);
         PaTestData.loginAs(8199, "wuguan");
         BusinessException e = assertThrows(BusinessException.class, () -> reviewService.reviews(planId, false));
+        assertEquals(40903, e.getCode());
+    }
+
+    // ================================================================ 归档总览（2026-12-17）
+
+    @Test
+    @DisplayName("归档：执行中计划不给归档（40902）；周期到结束后承诺/结果/过程/收尾四层齐全")
+    void archiveGateAndFullLayers() {
+        // 状态闸门：执行中 → 40902
+        advanceToExecuting();
+        PaTestData.loginAs(SELF, "zhangbc");
+        BusinessException gate = assertThrows(BusinessException.class, () -> reviewService.archive(planId));
+        assertEquals(40902, gate.getCode());
+
+        // 走到周期到结束（区间①②进行中，末区间③全完成）
+        reviewService.submitSelfReview(planId, allInProgress(reviewService.reviewFill(planId, periodId(1))));
+        reviewService.submitSelfReview(planId, allInProgress(reviewService.reviewFill(planId, periodId(2))));
+        IdpReviewVO.ReviewFillView third = reviewService.reviewFill(planId, periodId(3));
+        IdpReviewDTO.SelfReviewRequest finishReq = new IdpReviewDTO.SelfReviewRequest();
+        finishReq.setPeriodId(third.getPeriodId());
+        finishReq.setContent("三个月全部达成，总结如下");
+        List<IdpReviewDTO.SelfReviewItem> items = new ArrayList<>();
+        for (IdpReviewVO.ReviewTaskRow task : third.getTasks()) {
+            IdpReviewDTO.SelfReviewItem item = new IdpReviewDTO.SelfReviewItem();
+            item.setTaskId(task.getTaskId());
+            item.setResult(1);
+            item.setComment("达成收尾");
+            items.add(item);
+        }
+        finishReq.setItems(items);
+        reviewService.submitSelfReview(planId, finishReq);
+        assertEquals(4, statusOf(planId));
+
+        // 归档读出
+        IdpArchiveVO.View vo = reviewService.archive(planId);
+        // 承诺层：明细两条（每条一条任务），内容/衡量/完成时间原样
+        assertEquals(2, vo.getDetails().size());
+        assertEquals(2, vo.getDoneLateCount(), "完成时间已过 → 标完成落为逾期完成(3)");
+        assertEquals(3, vo.getPeriodTotal());
+        assertEquals(3, vo.getPeriodReviewed());
+        // 过程层：末次本人总结 = 区间③提交的 content
+        assertEquals("三个月全部达成，总结如下", vo.getLastSelfSummary());
+        // 收尾层：周期到
+        assertEquals(1, vo.getEndType());
+        assertNotNull(vo.getFinishTime());
+    }
+
+    @Test
+    @DisplayName("归档：手动结束 → endReason 下发；未复盘区间计入统计；责任人不给评价摘录（没评过）")
+    void archiveManualEnd() {
+        advanceToExecuting();
+        PaTestData.loginAs(HR, "hr-admin");
+        IdpPlanDTO.FinishRequest fr = new IdpPlanDTO.FinishRequest();
+        fr.setReason("业务方向调整，提前结束");
+        planService.finish(planId, fr);
+        assertEquals(4, statusOf(planId));
+
+        PaTestData.loginAs(SELF, "zhangbc");
+        IdpArchiveVO.View vo = reviewService.archive(planId);
+        assertEquals(3, vo.getEndType());
+        assertEquals("业务方向调整，提前结束", vo.getEndReason());
+        assertEquals(0, vo.getPeriodReviewed(), "一个区间都没复盘");
+        assertEquals(2, vo.getOpenCount(), "两条任务都没动，全是进行中");
+        assertNull(vo.getLastSelfSummary(), "没有本人复盘就没有末次总结");
+        assertNull(vo.getOwnerQuotes(), "没有责任人评价就没有摘录");
+    }
+
+    @Test
+    @DisplayName("归档：提前完成 → end_type=2；末次备注映射到明细行")
+    void archiveEarlyFinishWithComments() {
+        advanceToExecuting();
+        PaTestData.loginAs(SELF, "zhangbc");
+        jdbc.update("UPDATE uf_idp_task SET plan_due_date = ? WHERE plan_id = ? AND period_id = ?",
+                LocalDate.of(2026, 1, 1), planId, periodId(1));
+        IdpReviewVO.ReviewFillView fill = reviewService.reviewFill(planId, null);
+        IdpReviewDTO.SelfReviewRequest req = new IdpReviewDTO.SelfReviewRequest();
+        req.setPeriodId(fill.getPeriodId());
+        req.setContent("提前全部达成");
+        List<IdpReviewDTO.SelfReviewItem> items = new ArrayList<>();
+        for (IdpReviewVO.ReviewTaskRow task : fill.getTasks()) {
+            IdpReviewDTO.SelfReviewItem item = new IdpReviewDTO.SelfReviewItem();
+            item.setTaskId(task.getTaskId());
+            item.setResult(1);
+            item.setComment("这条提前做完了");
+            items.add(item);
+        }
+        req.setItems(items);
+        reviewService.submitSelfReview(planId, req);
+        assertEquals(4, statusOf(planId));
+
+        IdpArchiveVO.View vo = reviewService.archive(planId);
+        assertEquals(2, vo.getEndType());
+        assertEquals(1, vo.getPeriodReviewed());
+        assertEquals("提前全部达成", vo.getLastSelfSummary());
+        assertEquals(2, vo.getDoneLateCount(), "完成时间已过（2026-01-01）→ 逾期完成 3");
+        assertEquals(0, vo.getDoneCount());
+        // 末次备注落到每条明细行
+        for (IdpArchiveVO.DetailRow row : vo.getDetails()) {
+            assertEquals("这条提前做完了", row.getLastSelfComment());
+            assertEquals(3, row.getFinalStatus());
+            assertNotNull(row.getFinishDate());
+        }
+    }
+
+    @Test
+    @DisplayName("归档可见性：本人/上级/责任人/HR 可读；无关人员 40903")
+    void archiveVisibility() {
+        advanceToExecuting();
+        PaTestData.loginAs(SELF, "zhangbc");
+        reviewService.submitSelfReview(planId, allInProgress(reviewService.reviewFill(planId, periodId(1))));
+        PaTestData.loginAs(OWNER, "wangjia");
+        reviewService.submitResponsibleReview(responsibleReq());
+        // 手动结束
+        PaTestData.loginAs(HR, "hr-admin");
+        IdpPlanDTO.FinishRequest fr = new IdpPlanDTO.FinishRequest();
+        fr.setReason("收尾");
+        planService.finish(planId, fr);
+
+        PaTestData.loginAs(SELF, "zhangbc");
+        assertNotNull(reviewService.archive(planId));
+        PaTestData.loginAs(LEADER, "u" + LEADER);
+        assertNotNull(reviewService.archive(planId));
+        PaTestData.loginAs(OWNER, "wangjia");
+        IdpArchiveVO.View vo = reviewService.archive(planId);
+        assertNotNull(vo);
+        assertEquals(1, vo.getOwnerQuotes().size(), "责任人视角能看到自己留的评价摘录");
+        PaTestData.loginAs(HR, "hr-admin");
+        assertNotNull(reviewService.archive(planId));
+
+        // 无关人员不可读（40903）
+        jdbc.update("INSERT INTO HrmResource (id, lastname, status, loginid, workcode, departmentid,"
+                        + " jobtitle, managerid, subcompanyid1) VALUES (8198, '无关者B', 1, 'wuguanb', 'W8198', ?, 1, 0, ?)",
+                PaTestData.DEPT, PaTestData.SUBCOMPANY);
+        PaTestData.loginAs(8198, "wuguanb");
+        BusinessException e = assertThrows(BusinessException.class, () -> reviewService.archive(planId));
         assertEquals(40903, e.getCode());
     }
 

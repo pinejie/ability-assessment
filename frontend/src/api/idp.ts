@@ -2,6 +2,7 @@ import request from '@/utils/request'
 import type { PageResult } from '@/types/common'
 import type {
   IdpCandidateRow,
+  IdpArchiveView,
   IdpCreateRequest,
   IdpDraftRequest,
   IdpLevelRow,
@@ -125,6 +126,11 @@ export const mergeIdpPlan = (id: number, data: IdpMergeRequest): Promise<void> =
  */
 export const getIdpReviews = (id: number, maskSelf?: boolean): Promise<IdpReviewsView> => {
   return request.get(`/idp/plans/${id}/reviews`, { params: maskSelf ? { maskSelf: 1 } : undefined })
+}
+
+/** 归档总览（2026-12-17）：仅已结束（状态 4）计划可读；承诺/结果/过程/收尾四层一次读出 */
+export const getIdpArchive = (id: number): Promise<IdpArchiveView> => {
+  return request.get(`/idp/plans/${id}/archive`)
 }
 
 /** 复盘填写页数据（接口 12 前置）：不传 periodId 返回当前复盘节点（日期+状态实时算） */

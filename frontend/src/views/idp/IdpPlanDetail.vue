@@ -126,6 +126,64 @@
           <p v-else class="idp-empty">暂无复盘记录（执行中开始出现）</p>
         </el-tab-pane>
 
+        <!-- 归档总览（2026-12-17）：计划结束（状态 4）= 流程归档，四层统一查看 -->
+        <el-tab-pane v-if="detail.status === 4" label="归档总览" name="archive">
+          <template v-if="archive">
+            <!-- 收尾层 -->
+            <div class="idp-arch-seal">
+              <span class="idp-arch-seal-tag">{{ endTypeName(archive.endType) }}</span>
+              <span v-if="archive.endReason" class="idp-arch-seal-reason">{{ archive.endReason }}</span>
+              <span class="idp-arch-seal-time">结束时间 {{ fmt(archive.finishTime) }}</span>
+              <span class="idp-arch-seal-stat">
+                任务 {{ archive.doneCount + archive.doneLateCount }}/{{ archive.doneCount + archive.doneLateCount + archive.overdueCount + archive.openCount }} 完成
+                · 复盘 {{ archive.periodReviewed }}/{{ archive.periodTotal }} 次
+              </span>
+            </div>
+            <template v-if="archive.details.length">
+              <div class="idp-plan-cols">
+                <div v-for="block in archBlocks" :key="block.cat" class="idp-plan-col">
+                  <h3 class="idp-plan-cat-title">{{ CAT_NAMES[block.cat] }} ({{ block.cat }})</h3>
+                  <template v-if="block.items.length">
+                    <div v-for="item in block.items" :key="item.itemName" class="idp-plan-group">
+                      <h4 class="idp-plan-item-title">{{ item.itemName }}</h4>
+                      <div v-for="d in item.rows" :key="d.detailId" class="idp-plan-rowcard" :class="{ 'is-dropped': d.adopted === 0 }">
+                        <template v-if="d.adopted !== 0">
+                          <p class="idp-plan-rowcard-content">{{ d.content }}</p>
+                          <div class="idp-plan-rowcard-meta">
+                            <span>衡量标准：{{ d.measure || '—' }}</span>
+                            <span>完成时间：{{ d.dueDate || '—' }}</span>
+                          </div>
+                          <p class="idp-plan-rowcard-owners">
+                            责任人：{{ d.owners?.join('、') || '—' }}
+                            <span class="idp-plan-rowcard-status" :class="archiveStatusCls(d.finalStatus)">{{ archiveStatusName(d.finalStatus) }}</span>
+                            <span v-if="d.finishDate" class="idp-arch-finish-date">完成于 {{ d.finishDate }}</span>
+                          </p>
+                          <p v-if="d.lastSelfComment" class="idp-arch-comment">本人末次备注：{{ d.lastSelfComment }}</p>
+                        </template>
+                        <p v-else class="idp-plan-rowcard-dropped">不采用</p>
+                      </div>
+                    </div>
+                  </template>
+                  <p v-else class="idp-plan-col-empty">暂无</p>
+                </div>
+              </div>
+            </template>
+            <p v-else class="idp-empty">无计划明细（未进入合并环节即结束）</p>
+            <!-- 过程层：末次本人总结 + 责任人评价摘录 -->
+            <div v-if="archive.lastSelfSummary" class="idp-arch-quote">
+              <div class="idp-arch-quote-head">末次本人总结</div>
+              <p class="idp-review-content">{{ archive.lastSelfSummary }}</p>
+            </div>
+            <div v-for="(q, i) in archive.ownerQuotes ?? []" :key="i" class="idp-arch-quote is-resp">
+              <div class="idp-arch-quote-head">责任人评价 · {{ q.ownerName }} <time>{{ fmt(q.submitTime) }}</time></div>
+              <ul class="idp-review-items">
+                <li v-for="(c, j) in q.comments" :key="j">{{ c }}</li>
+              </ul>
+            </div>
+          </template>
+          <p v-else class="idp-empty">归档数据加载失败</p>
+        </el-tab-pane>
+
       </el-tabs>
         <div v-if="detailActions.length" class="idp-detail-actions is-flow">
           <el-button
@@ -223,8 +281,8 @@ import PaBackLink from '@/components/PaBackLink.vue'
 import IdpLampBand from '@/components/idp/IdpLampBand.vue'
 import IdpStatusTag from '@/components/idp/IdpStatusTag.vue'
 import IdpProgressMonitor from '@/components/idp/IdpProgressMonitor.vue'
-import { deleteIdpPlan, finishIdpPlan, getIdpPlan, getIdpReviews, submitIdpResponsibleReview } from '@/api/idp'
-import type { IdpDetailRow, IdpPeriodReviews, IdpPlanDetail, IdpReviewsView } from '@/types/idp'
+import { deleteIdpPlan, finishIdpPlan, getIdpArchive, getIdpPlan, getIdpReviews, submitIdpResponsibleReview } from '@/api/idp'
+import type { IdpArchiveView, IdpDetailRow, IdpPeriodReviews, IdpPlanDetail, IdpReviewsView } from '@/types/idp'
 import { useUserStore } from '@/stores/user'
 
 const CAT_NAMES: Record<string, string> = {
@@ -275,12 +333,17 @@ const detailActions = computed(() => {
 
 const detail = ref<IdpPlanDetail | null>(null)
 const reviews = ref<IdpReviewsView | null>(null)
+/** 归档总览（2026-12-17）：计划结束（状态 4）才有，四层一次读出 */
+const archive = ref<IdpArchiveView | null>(null)
 // 脱敏口径（2026-12-15）：?bare=1 =「我的发展」链路进来 → 本人视角责任人脱敏；
 // 菜单「人才发展」直接进（无 bare）→ 本人看真名。URL 上的 bare 只用于布局，这里作为入口信号复用
 const maskSelf = route.query.bare === '1'
-// tab 记忆：初始读 ?tab=，切换时 replace 回写——返回时落在离开前的 tab
-const DETAIL_TABS = ['logs', 'plan', 'reviews']
-const tab = ref(DETAIL_TABS.includes(String(route.query.tab)) ? String(route.query.tab) : 'logs')
+// tab 记忆：初始读 ?tab=，切换时 replace 回写——返回时落在离开前的 tab。
+// 状态 4（已结束）默认落在归档总览 tab——归档=流程归档的统一查看入口
+const DETAIL_TABS = ['logs', 'plan', 'reviews', 'archive']
+const tab = ref(DETAIL_TABS.includes(String(route.query.tab))
+  ? String(route.query.tab)
+  : (Number(route.query.tab) === 4 ? 'archive' : 'logs'))
 watch(tab, (v) => {
   if (String(route.query.tab) !== v) router.replace({ query: { ...route.query, tab: v } })
 })
@@ -349,6 +412,17 @@ const load = async () => {
         reviews.value = null
       }
     }
+    if (detail.value.status === 4) {
+      try {
+        archive.value = await getIdpArchive(planId.value)
+      } catch {
+        archive.value = null
+      }
+    }
+    // 已结束计划且 URL 没点名 tab → 默认落在归档总览（归档=统一查看入口）
+    if (detail.value.status === 4 && !route.query.tab) {
+      tab.value = 'archive'
+    }
   } finally {
     loading.value = false
   }
@@ -380,8 +454,42 @@ const catBlocks = computed(() => {
   return blocks
 })
 
+/** 归档明细按大类分三层（与「发展计划」tab 同构，数据源换成归档接口） */
+const archBlocks = computed(() => {
+  const CAT_OF: Record<number, string> = { 1: 'A', 2: 'B', 3: 'C' }
+  const blocks: { cat: string; items: { itemName: string; rows: NonNullable<IdpArchiveView['details']> }[] }[] = (
+    ['A', 'B', 'C'] as const
+  ).map((cat) => ({ cat, items: [] }))
+  const indexOf = new Map(blocks.map((b) => [b.cat, blocks.indexOf(b)]))
+  for (const d of archive.value?.details ?? []) {
+    const cat = CAT_OF[Number(d.category)] ?? 'A'
+    const block = blocks[indexOf.get(cat)!]
+    const key = d.itemName || '未命名'
+    let item = block.items.find((i) => i.itemName === key)
+    if (!item) {
+      item = { itemName: key, rows: [] }
+      block.items.push(item)
+    }
+    item.rows.push(d)
+  }
+  return blocks
+})
+
 const detailStatusName = (s?: number) => TASK_STATUS[s ?? 0]?.name ?? '—'
 const detailStatusCls = (s?: number) => TASK_STATUS[s ?? 0]?.cls ?? 'is-blue'
+
+/** 归档收尾层：结束方式文案（1 周期到 / 2 提前完成 / 3 手动 / 4 离职终止） */
+const END_TYPE_NAMES: Record<number, string> = {
+  1: '周期走完',
+  2: '提前完成',
+  3: '手动结束',
+  4: '离职终止',
+}
+const endTypeName = (t?: number) => (t ? END_TYPE_NAMES[t] ?? `方式${t}` : '—')
+
+/** 归档明细最终状态徽标（未采用行无结果，显示「—」） */
+const archiveStatusName = (s?: number | null) => (s == null ? '—' : detailStatusName(s))
+const archiveStatusCls = (s?: number | null) => (s == null ? 'st-off' : detailStatusCls(s))
 
 /** 区间状态（两态模型 sql/82）：0 未复盘 / 1 已复盘；逾期未复盘的未提交区间读侧实时算 */
 const periodStatusName = (p: { status: number; overdue?: number }) =>
@@ -703,5 +811,62 @@ const confirmDelete = () => {
   margin: 0 0 10px;
   font-size: 13px;
   color: var(--color-text-secondary, #4e5969);
+}
+/* 归档总览（2026-12-17） */
+.idp-arch-seal {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  margin-bottom: 14px;
+  border: 1px solid var(--color-border, #e5e6eb);
+  border-radius: 8px;
+  background: var(--color-bg-secondary, #f7f8fa);
+  font-size: 13px;
+  color: var(--color-text-secondary, #4e5969);
+}
+.idp-arch-seal-tag {
+  font-weight: 600;
+  color: var(--color-text, #1d2129);
+}
+.idp-arch-seal-reason {
+  color: var(--color-text-muted, #86909c);
+}
+.idp-arch-seal-stat {
+  margin-left: auto;
+  color: var(--color-text-muted, #86909c);
+}
+.idp-arch-finish-date {
+  margin-left: 6px;
+  color: var(--color-text-muted, #86909c);
+}
+.idp-arch-comment {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--color-text-secondary, #4e5969);
+}
+.idp-arch-quote {
+  border: 1px solid var(--color-border, #e5e6eb);
+  border-radius: 8px;
+  padding: 12px 16px;
+  margin-bottom: 12px;
+}
+.idp-arch-quote.is-resp {
+  border-left: 3px solid var(--color-primary-light, #94bfff);
+}
+.idp-arch-quote-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  font-weight: 500;
+  font-size: 13px;
+  color: var(--color-text, #1d2129);
+  margin-bottom: 6px;
+}
+.idp-arch-quote-head time {
+  font-weight: 400;
+  font-size: 12px;
+  color: var(--color-text-muted, #86909c);
 }
 </style>

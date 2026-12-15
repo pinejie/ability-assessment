@@ -39,6 +39,12 @@
         class="m-idp-action is-primary"
         @click="router.push(`/m/idp/plan/${planId}/fill`)"
       >填写发展计划</button>
+      <!-- 执行中：本人可复盘时给主按钮，不带 periodId 自动进当前进行中区间 -->
+      <button
+        v-if="isSelf && detail.status === 3"
+        class="m-idp-action is-primary"
+        @click="router.push(`/m/idp/review/${planId}`)"
+      >去复盘</button>
 
       <!-- 三个区块：进度监控 / 发展计划 / 复盘记录（内容与 PC 详情页一致，布局重排为移动优先） -->
       <div class="m-idp-tabs" role="tablist">

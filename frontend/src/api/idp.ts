@@ -119,9 +119,12 @@ export const mergeIdpPlan = (id: number, data: IdpMergeRequest): Promise<void> =
 
 // ------------------------------------------------ 复盘/评价（接口 11~14）
 
-/** 复盘记录（接口 11）：按区间分组，含责任人评价 */
-export const getIdpReviews = (id: number): Promise<IdpReviewsView> => {
-  return request.get(`/idp/plans/${id}/reviews`)
+/**
+ * 复盘记录（接口 11）：按区间分组，含责任人评价。
+ * maskSelf=1 → 「我的发展」口径：本人视角责任人脱敏（责任人N）；不传 → 菜单等其它入口，本人也看真名。
+ */
+export const getIdpReviews = (id: number, maskSelf?: boolean): Promise<IdpReviewsView> => {
+  return request.get(`/idp/plans/${id}/reviews`, { params: maskSelf ? { maskSelf: 1 } : undefined })
 }
 
 /** 复盘填写页数据（接口 12 前置）：不传 periodId 返回当前复盘节点（日期+状态实时算） */

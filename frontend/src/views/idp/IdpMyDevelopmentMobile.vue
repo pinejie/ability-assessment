@@ -49,7 +49,7 @@
           v-for="p in active === 'mine' ? myPlans : subPlans"
           :key="p.id"
           class="m-idpmy-card"
-          @click="router.push(`/m/idp/plan/${p.id}`)"
+          @click="router.push(`/m/idp/plan/${p.id}?maskSelf=1`)"
         >
           <div class="m-idpmy-plan-head">
             <b>{{ p.resourceName }}</b>
@@ -110,12 +110,13 @@ const badgeCls = (type: IdpTodoType) =>
 
 const isOverdue = (t: IdpTodoRow) => !!t.dueDate && t.dueDate < new Date().toISOString().slice(0, 10)
 
+/** 落点带 ?maskSelf=1（我的发展口径）：详情页和各子页把参数带回，本人视角责任人脱敏 */
 const goTodo = (t: IdpTodoRow) => {
   switch (t.type) {
-    case 1: router.push(`/m/idp/plan/${t.planId}/part1`); break
-    case 2: router.push(`/m/idp/plan/${t.planId}/fill`); break
-    case 3: router.push(`/m/idp/plan/${t.planId}/merge`); break
-    case 4: router.push(`/m/idp/review/${t.planId}`); break
+    case 1: router.push(`/m/idp/plan/${t.planId}/part1?maskSelf=1`); break
+    case 2: router.push(`/m/idp/plan/${t.planId}/fill?maskSelf=1`); break
+    case 3: router.push(`/m/idp/plan/${t.planId}/merge?maskSelf=1`); break
+    case 4: router.push(`/m/idp/review/${t.planId}?maskSelf=1`); break
     case 5: router.push('/m/idp/responsible'); break
   }
 }

@@ -35,8 +35,10 @@ public class IdpReviewController {
 
     @Operation(summary = "复盘记录（按区间分组，含责任人评价；四角色可读）")
     @GetMapping("/plans/{id}/reviews")
-    public Result<IdpReviewVO.ReviewsView> reviews(@PathVariable Long id) {
-        return Result.success(reviewService.reviews(id));
+    public Result<IdpReviewVO.ReviewsView> reviews(
+            @PathVariable Long id,
+            @RequestParam(required = false) Boolean maskSelf) {
+        return Result.success(reviewService.reviews(id, Boolean.TRUE.equals(maskSelf)));
     }
 
     @Operation(summary = "复盘填写页数据（本人；不传 periodId 返回当前进行中区间）")

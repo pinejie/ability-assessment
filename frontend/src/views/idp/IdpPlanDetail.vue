@@ -238,6 +238,9 @@ const planId = computed(() => Number(route.params.id))
 const loading = ref(false)
 const detail = ref<IdpPlanDetail | null>(null)
 const reviews = ref<IdpReviewsView | null>(null)
+// 脱敏口径（2026-12-15）：?bare=1 =「我的发展」链路进来 → 本人视角责任人脱敏；
+// 菜单「人才发展」直接进（无 bare）→ 本人看真名。URL 上的 bare 只用于布局，这里作为入口信号复用
+const maskSelf = route.query.bare === '1'
 // tab 记忆：初始读 ?tab=，切换时 replace 回写——返回时落在离开前的 tab
 const DETAIL_TABS = ['logs', 'plan', 'reviews']
 const tab = ref(DETAIL_TABS.includes(String(route.query.tab)) ? String(route.query.tab) : 'logs')
@@ -272,7 +275,7 @@ const doEval = async () => {
     await submitIdpResponsibleReview({ planId: planId.value, periodId: evalTarget.value.periodId, items })
     ElMessage.success('评价已提交')
     evalVisible.value = false
-    reviews.value = await getIdpReviews(planId.value)
+    reviews.value = await getIdpReviews(planId.value, maskSelf)
   } finally {
     evaluating.value = false
   }
@@ -289,9 +292,11 @@ const openView = (p: IdpPeriodReviews) => {
   viewVisible.value = true
 }
 
-/** 未复盘区间点「复盘」：去填写页（任意未复盘区间均可，页内自身会再判权限与状态） */
+/** 未复盘区间点「复盘」：去填写页（任意未复盘区间均可，页内自身会再判权限与状态）；bare 链路原样带回 */
 const goReviewFill = (periodId?: number) =>
-  router.push(periodId ? `/idp/reviews/${planId.value}?periodId=${periodId}` : `/idp/reviews/${planId.value}`)
+  router.push(periodId
+    ? `/idp/reviews/${planId.value}?periodId=${periodId}${maskSelf ? '&bare=1' : ''}`
+    : `/idp/reviews/${planId.value}${maskSelf ? '?bare=1' : ''}`)
 
 /** category 数字 → A/B/C 大类字母（1 在岗历练 / 2 他人辅导 / 3 课堂学习） */
 const catOf = (c?: number) => ({ 1: 'A', 2: 'B', 3: 'C' })[c ?? 1] ?? 'A'
@@ -302,7 +307,7 @@ const load = async () => {
     detail.value = await getIdpPlan(planId.value)
     if (detail.value.status >= 3) {
       try {
-        reviews.value = await getIdpReviews(planId.value)
+        reviews.value = await getIdpReviews(planId.value, maskSelf)
       } catch {
         reviews.value = null
       }

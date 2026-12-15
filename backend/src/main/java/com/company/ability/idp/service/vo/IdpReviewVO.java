@@ -19,8 +19,10 @@ public final class IdpReviewVO {
     @Data
     public static class ReviewsView {
         private Long planId;
-        /** 查看者在本计划的角色：1 本人 / 2 上级 / 3 责任人 / 4 HR 等管理角色（决定姓名脱敏与按钮可见性） */
+        /** 查看者在本计划的角色：1 本人 / 2 上级 / 3 责任人 / 4 HR 等管理角色（决定按钮可见性） */
         private Integer viewerRole;
+        /** 本次请求是否按「我的发展」口径脱敏责任人姓名（2026-12-15：仅该入口的本人视角脱敏） */
+        private Boolean maskSelf;
         private List<PeriodReviews> periods;
     }
 

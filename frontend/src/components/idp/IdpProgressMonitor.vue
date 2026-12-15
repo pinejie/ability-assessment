@@ -443,6 +443,12 @@
               <span class="idp-nd-draft-time">{{ selectedReview.periodStart }} ~ {{ selectedReview.periodEnd }}</span>
               <span :class="periodCls(selectedReview)" class="idp-nd-track-state">{{ periodName(selectedReview) }}</span>
               <span class="idp-nd-draft-time">任务 {{ selectedReview.taskDone }}/{{ selectedReview.taskTotal }} 完成</span>
+              <el-button
+                v-if="selectedReview.canSelfReview"
+                link type="primary"
+                class="idp-nd-track-review-btn"
+                @click="goReview(selectedReview)"
+              >复盘</el-button>
             </h4>
             <!-- 任务卡片：与填报页发展计划行卡同款字段 -->
             <div v-if="trackTasks(selectedReview).length" class="idp-nd-track-cards">
@@ -500,6 +506,7 @@
  * 作废计划：进度条仍完整展示（走到哪一步停在哪），红点置尾。
  */
 import { computed, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import type { IdpDetailRow, IdpLogRow, IdpOwnerRef, IdpPeriodReviews, IdpPeriodRow, IdpPlanDetail, IdpTrackTaskRow } from '@/types/idp'
 
 const props = defineProps<{
@@ -863,6 +870,14 @@ const openPeriodInline = (periodNo: number) => {
     ndTab.value = 'content'
   }
   selectedPeriodNo.value = periodNo
+}
+
+/** 执行跟踪内容头部「复盘」按钮：跳复盘填写页，?periodId= 精确补填该区间（canSelfReview 已含本人+未复盘判定） */
+const router = useRouter()
+const goReview = (r: IdpPeriodReviews) => {
+  const planId = props.plan?.id
+  if (!planId) return
+  router.push(`/idp/reviews/${planId}?periodId=${r.periodId}`)
 }
 
 /** 当前展示的区间复盘（来自 reviews prop，plan.periods 是区间时间轨的数据源） */
@@ -1465,6 +1480,8 @@ const respFills = (r: IdpPeriodReviews, t: IdpTrackTaskRow) => {
   padding-left: 8px;
   border-left: 3px solid var(--color-primary, #2563eb);
   line-height: 1.3;
+  display: flex;
+  align-items: center;
 }
 .idp-nd-draft-time {
   margin-left: 8px;
@@ -1477,6 +1494,11 @@ const respFills = (r: IdpPeriodReviews, t: IdpTrackTaskRow) => {
   margin-left: 8px;
   font-size: 12px;
   font-weight: 400;
+}
+/* 执行跟踪内容头部的复盘入口：推到行尾 */
+.idp-nd-track-review-btn {
+  margin-left: auto;
+  font-size: 13px;
 }
 /* 区间状态色（与详情页复盘块一致） */
 .st-off {

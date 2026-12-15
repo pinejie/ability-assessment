@@ -17,7 +17,12 @@ public interface IdpReviewService {
     /**
      * 接口 11：复盘记录（按区间分组，含责任人评价）。四角色可读（复用详情可见性）。
      */
-    IdpReviewVO.ReviewsView reviews(Long planId);
+    /**
+     * 复盘记录。{@code maskSelf}：我的发展入口口径（2026-12-15 定稿）——
+     * 本人在「我的发展」链路里看责任人脱敏（责任人1/责任人2），菜单「人才发展」
+     * 等其它入口看真名。仅影响 viewerRole=1（本人）时的显示，其它角色恒真名。
+     */
+    IdpReviewVO.ReviewsView reviews(Long planId, boolean maskSelf);
 
     /**
      * 接口 12 前置：当前区间的批次任务清单（本人复盘填写页数据）。

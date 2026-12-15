@@ -309,6 +309,8 @@ export interface IdpReviewsView {
   planId: number
   /** 查看者角色：1 本人 / 2 上级 / 3 责任人 / 4 HR 等管理角色 */
   viewerRole?: 1 | 2 | 3 | 4
+  /** 本次是否按「我的发展」口径脱敏责任人姓名（2026-12-15：仅该入口的本人视角脱敏） */
+  maskSelf?: boolean
   periods: IdpPeriodReviews[]
 }
 

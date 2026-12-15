@@ -102,7 +102,7 @@ public class IdpReviewServiceImpl implements IdpReviewService {
     // ================================================================ 接口 11：复盘记录
 
     @Override
-    public IdpReviewVO.ReviewsView reviews(Long planId) {
+    public IdpReviewVO.ReviewsView reviews(Long planId, boolean maskSelf) {
         LoginUser user = requireLogin();
         IdpPlan plan = requirePlan(planId);
         int viewerRole = viewerRoleOf(plan, user);
@@ -111,7 +111,8 @@ public class IdpReviewServiceImpl implements IdpReviewService {
         IdpReviewVO.ReviewsView view = new IdpReviewVO.ReviewsView();
         view.setPlanId(planId);
         view.setViewerRole(viewerRole);
-        view.setPeriods(buildPeriodReviews(plan, user, viewerRole));
+        view.setMaskSelf(maskSelf);
+        view.setPeriods(buildPeriodReviews(plan, user, viewerRole, maskSelf));
         return view;
     }
 
@@ -148,7 +149,8 @@ public class IdpReviewServiceImpl implements IdpReviewService {
      * <p>姓名脱敏规则：本人看责任人 → 「责任人1/责任人2」（序号按提交顺序）；
      * 责任人看他人评价 → 同样脱敏，只有自己的那条给真名；上级/HR → 真名。</p>
      */
-    private List<IdpReviewVO.PeriodReviews> buildPeriodReviews(IdpPlan plan, LoginUser user, int viewerRole) {
+    private List<IdpReviewVO.PeriodReviews> buildPeriodReviews(IdpPlan plan, LoginUser user, int viewerRole,
+                                                               boolean maskSelf) {
         Long planId = plan.getId();
         List<IdpReviewPeriod> periods = periodMapper.selectList(
                 new LambdaQueryWrapper<IdpReviewPeriod>()
@@ -193,6 +195,8 @@ public class IdpReviewServiceImpl implements IdpReviewService {
 
         Map<Long, String> nameCache = new HashMap<>();
         long uid = user.resourceId();
+        // 本人视角 + 我的发展入口 → 责任人姓名脱敏；其它情况真名
+        boolean mask = viewerRole == V_SELF && maskSelf;
 
         List<IdpReviewVO.PeriodReviews> result = new ArrayList<>(periods.size());
         for (IdpReviewPeriod rp : periods) {
@@ -231,7 +235,9 @@ public class IdpReviewServiceImpl implements IdpReviewService {
                     continue;
                 }
                 respNo++;
-                boolean known = viewerRole == V_LEADER || viewerRole == V_ADMIN
+                // 脱敏口径（2026-12-15 收窄）：仅「我的发展」入口的本人视角藏姓名，
+                // 菜单「人才发展」等其它入口本人看真名；上级/责任人本人/HR 恒真名
+                boolean known = !mask || viewerRole == V_LEADER || viewerRole == V_ADMIN
                         || head.getReviewerId() == uid;
                 if (!known) {
                     vo.setReviewerName(null);
@@ -264,7 +270,7 @@ public class IdpReviewServiceImpl implements IdpReviewService {
                 track = currentTasksOf(planId, tasksByPeriod);
             }
             row.setTrackTasks(trackTasks(track,
-                    row.getSelfReview(), responsible, nameCache, viewerRole));
+                    row.getSelfReview(), responsible, nameCache, mask));
             result.add(row);
         }
         return result;
@@ -336,15 +342,15 @@ public class IdpReviewServiceImpl implements IdpReviewService {
 
     /**
      * 执行跟踪块状展示行：区间任务快照全量 + 本人/责任人复盘填写。
-     * <p>责任人姓名脱敏与评价头同规则（2026-12-15 定稿）：本人（V_SELF）看
-     * 「责任人N」——按 owner id 在本区间首次出现顺序编号，同一人在同一区间编号一致；
-     * 上级/HR/责任人本人看真名。</p>
+     * <p>责任人姓名脱敏与评价头同规则（2026-12-15 收窄）：仅「我的发展」入口的
+     * 本人视角看「责任人N」——按 owner id 首次出现顺序编号，同一人编号一致；
+     * 其它入口及上级/HR/责任人本人都看真名。</p>
      */
     private List<IdpReviewVO.TrackTaskRow> trackTasks(List<IdpTask> tasks,
                                                       IdpReviewVO.ReviewHead selfReview,
                                                       List<IdpReviewVO.ReviewHead> responsible,
                                                       Map<Long, String> nameCache,
-                                                      int viewerRole) {
+                                                      boolean mask) {
         if (tasks.isEmpty()) {
             return List.of();
         }
@@ -389,7 +395,7 @@ public class IdpReviewServiceImpl implements IdpReviewService {
             List<String> owners = new ArrayList<>();
             try {
                 for (Long ownerId : IdpOwnerIds.parse(task.getOwnerIds())) {
-                    if (viewerRole == V_SELF) {
+                    if (mask) {
                         int no = ownerNo.computeIfAbsent(ownerId, k -> ownerNo.size() + 1);
                         owners.add("责任人" + no);
                     } else {

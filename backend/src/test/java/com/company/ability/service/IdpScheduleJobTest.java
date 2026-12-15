@@ -24,10 +24,14 @@ import java.util.List;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * IDP 第四批测试：定时任务 IdpScheduleJob（S1~S5）。
+ * IDP 第四批测试：定时任务 IdpScheduleJob（S1/S3/S5）。
  *
  * <p>不跑 @Scheduled（避免与其他测试互相干扰），直接调用扫描方法；
  * 每段验证「触发条件成立时的动作 + 幂等（二次扫描无变化）」。</p>
+ *
+ * <p>两态模型（2026-12-15，sql/82）起 S2 复盘置逾期、S4 周期到收口已删除——
+ * 逾期由读侧按今天 vs review_deadline 实时算，计划收口只有手动关闭与末区间提交两个入口；
+ * S1 改扫未复盘区间（status=0）。</p>
  */
 @SpringBootTest
 @ActiveProfiles("test")
@@ -86,7 +90,7 @@ class IdpScheduleJobTest {
     // ================================================================ S1 复盘提醒
 
     @Test
-    @DisplayName("S1：区间到提醒日 → 本人+责任人各一条，remind_period_no 记号，重复扫描不重发")
+    @DisplayName("S1：未复盘区间到提醒日 → 本人+责任人各一条，remind_period_no 记号，重复扫描不重发")
     void s1RemindOnce() {
         advanceToExecuting();
         // 把区间①起始日改到 25 天前（提醒日=区间开始后第 25 日）
@@ -121,25 +125,25 @@ class IdpScheduleJobTest {
                 "remind_period_no 未写");
     }
 
-    // ================================================================ S2 复盘逾期
-
     @Test
-    @DisplayName("S2：截止已过仍进行中 → 区间置 3 + 本人催办；二次扫描不重复催办")
-    void s2OverdueOnce() {
+    @DisplayName("S1：已复盘区间不再提醒（区间①提交后只剩②③未复盘，提醒落在最老未复盘区间）")
+    void s1SkipsReviewedPeriods() {
         advanceToExecuting();
-        jdbc.update("UPDATE uf_idp_review_period SET review_deadline = ? WHERE plan_id = ? AND period_no = 1",
-                LocalDate.now().minusDays(1), planId);
+        // 区间①已复盘（提交过）
+        jdbc.update("UPDATE uf_idp_review_period SET status = 1, overdue = 1"
+                + " WHERE plan_id = " + planId + " AND period_no = 1");
+        // 区间②起始改到 25 天前 → 只有未复盘的②会被提醒
+        jdbc.update("UPDATE uf_idp_review_period SET period_start = ? WHERE plan_id = ? AND period_no = 2",
+                LocalDate.now().minusDays(25), planId);
 
         job.run();
-        assertEquals(3, intOf("SELECT status FROM uf_idp_review_period WHERE plan_id = "
-                + planId + " AND period_no = 1"));
-        assertEquals(1, pushCount(SELF, "IDP 复盘催办"));
-        assertEquals(1, intOf("SELECT COUNT(*) FROM uf_idp_log WHERE plan_id = " + planId
-                + " AND action = '复盘逾期'"));
-
-        // 幂等：置 3 后不再重扫（无新催办）
-        job.run();
-        assertEquals(1, pushCount(SELF, "IDP 复盘催办"));
+        assertEquals(1, pushCount(SELF, "IDP 复盘提醒"));
+        assertEquals(2, intOf("SELECT remind_period_no FROM uf_idp_plan WHERE id = " + planId),
+                "记号 = 区间②");
+        assertTrue(intOf("SELECT detail_count FROM ("
+                        + "SELECT COUNT(*) AS detail_count FROM uf_idp_log WHERE plan_id = " + planId
+                        + " AND action = '复盘提醒' AND detail LIKE '%区间 2%') t") >= 1,
+                "提醒的是区间②不是①");
     }
 
     // ================================================================ S3 任务逾期
@@ -160,30 +164,6 @@ class IdpScheduleJobTest {
                 + " AND period_id = " + periodId(1) + " AND sort = 2"));
         assertEquals(3, intOf("SELECT status FROM uf_idp_task WHERE plan_id = " + planId
                 + " AND period_id = " + periodId(1) + " AND sort = 1"));
-    }
-
-    // ================================================================ S4 周期到收口
-
-    @Test
-    @DisplayName("S4：末区间复盘已提交但计划仍执行中 → 兜底置 4 end_type=1；二次扫描幂等")
-    void s4PeriodEndCloses() {
-        advanceToExecuting();
-        // 手工模拟「末区间已提交、计划仍执行中」：区间①置 2（跳过复盘服务层）
-        jdbc.update("UPDATE uf_idp_review_period SET status = 2 WHERE plan_id = " + planId
-                + " AND period_no = 1");
-        jdbc.update("UPDATE uf_idp_review_period SET status = 2 WHERE plan_id = " + planId
-                + " AND period_no = 3");
-
-        job.run();
-        assertEquals(4, statusOf(planId));
-        assertEquals(1, intOf("SELECT end_type FROM uf_idp_plan WHERE id = " + planId));
-        assertEquals(1, intOf("SELECT COUNT(*) FROM uf_idp_log WHERE plan_id = " + planId
-                + " AND action = '计划结束'"));
-
-        // 幂等：计划已 4，重扫无第二条「计划结束」
-        job.run();
-        assertEquals(1, intOf("SELECT COUNT(*) FROM uf_idp_log WHERE plan_id = " + planId
-                + " AND action = '计划结束'"));
     }
 
     // ================================================================ S5 组织变动

@@ -18,8 +18,8 @@ export type IdpCategory = 1 | 2 | 3
 /** 批次任务状态：0 进行中 / 1 已完成 / 2 已逾期 / 3 逾期完成 */
 export type IdpTaskStatus = 0 | 1 | 2 | 3
 
-/** 区间状态：0 未开始 / 1 进行中 / 2 已提交 / 3 已逾期 */
-export type IdpPeriodStatus = 0 | 1 | 2 | 3
+/** 区间状态（两态，sql/82）：0 未复盘 / 1 已复盘；逾期另有 overdue 字段 */
+export type IdpPeriodStatus = 0 | 1
 
 // ------------------------------------------------ 接口 2/3：计划
 
@@ -137,6 +137,10 @@ export interface IdpPeriodRow {
   periodEnd: string
   reviewDeadline?: string
   status: IdpPeriodStatus
+  /** 1 已逾期；未提交区间库中无值，读侧实时算（0/1 都有值） */
+  overdue?: number
+  /** 是否当前复盘节点（后端日期+状态实时算） */
+  isCurrent?: boolean
   taskTotal?: number
   taskDone?: number
 }
@@ -265,16 +269,40 @@ export interface IdpPeriodReviews {
   periodEnd: string
   reviewDeadline?: string
   status: IdpPeriodStatus
+  /** 1 已逾期（提交过的按落库值，没提交的读侧按今天 vs 截止实时算） */
+  overdue?: number
+  /** 是否当前复盘节点（后端日期+状态实时算） */
+  isCurrent?: boolean
   taskTotal: number
   taskDone: number
   selfReview?: IdpReviewHead
   responsibleReviews: IdpReviewHead[]
-  /** 本人可点「复盘」（区间进行中且尚未提交） */
+  /** 本人可点「复盘」（任意未复盘区间均可，不限当前节点） */
   canSelfReview?: boolean
-  /** 查看者可点「评价」（本人是责任人且该区间未评过） */
+  /** 查看者可点「评价」（本人是责任人、该区间已复盘且未评过） */
   canEvaluate?: boolean
   /** 可评时的提交载荷：本人负责的本区间任务 */
   evaluableTasks?: IdpReviewTaskRow[]
+  /** 执行跟踪块状展示：本区间批次任务全量快照 + 各方填写内容 */
+  trackTasks?: IdpTrackTaskRow[]
+}
+
+/** 执行跟踪展示行：任务全量快照 + 复盘填写 */
+export interface IdpTrackTaskRow {
+  taskId: number
+  itemName: string
+  category: IdpCategory
+  content: string
+  measure?: string
+  planDueDate?: string
+  owners?: string[]
+  status: IdpTaskStatus
+  finishDate?: string
+  /** 本人复盘该任务（未复盘为 null） */
+  selfResult?: number | null
+  selfComment?: string
+  /** 责任人评价备注，按 reviewId 对号 */
+  responsibleComments?: Record<number, string>
 }
 
 export interface IdpReviewsView {

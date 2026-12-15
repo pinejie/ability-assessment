@@ -526,7 +526,8 @@ CREATE TABLE IF NOT EXISTS uf_idp_review_period (
     period_start DATE NOT NULL,
     period_end DATE NOT NULL,
     review_deadline DATE NOT NULL,
-    status INT DEFAULT 0 NOT NULL
+    status INT DEFAULT 0 NOT NULL,
+    overdue INT NULL
 );
 CREATE UNIQUE INDEX IF NOT EXISTS UX_idp_rp ON uf_idp_review_period(plan_id, period_no);
 CREATE INDEX IF NOT EXISTS IX_idp_rp_plan ON uf_idp_review_period(plan_id, status);

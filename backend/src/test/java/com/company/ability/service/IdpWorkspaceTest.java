@@ -172,14 +172,21 @@ class IdpWorkspaceTest {
     // ================================================================ 待办：评价链路
 
     @Test
-    @DisplayName("执行中：责任人待办有区间①评价；评完后消失")
+    @DisplayName("执行中：区间复盘后责任人才有待办评价；评完后消失")
     void todoEvaluateForOwner() {
         advanceToExecuting();
+        // 未复盘：评价不开放（两态模型）→ 无评价待办
+        assertTrue(loginGet(OWNER).getTodos().isEmpty());
+
+        // 本人提交区间①复盘 → 责任人出现评价待办
+        PaTestData.loginAs(SELF, "zhangbc");
+        IdpReviewVO.ReviewFillView fill = reviewService.reviewFill(planId, null);
+        reviewService.submitSelfReview(planId, selfReviewReq(fill));
 
         IdpTodoVO.MyView owner = loginGet(OWNER);
         assertTodoTypes(owner, IdpTodoVO.T_EVALUATE);
         assertEquals(1, owner.getTodos().size());
-        assertEquals(1, owner.getTodos().get(0).getTaskCount());
+        assertEquals(1, owner.getTodos().get(0).getPeriodNo());
 
         // 责任人评完 → 消失
         PaTestData.loginAs(OWNER, "wangjia");

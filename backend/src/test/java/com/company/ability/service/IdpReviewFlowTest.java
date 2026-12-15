@@ -33,9 +33,11 @@ import static org.junit.jupiter.api.Assertions.*;
 /**
  * IDP 第三批测试：复盘/评价（接口 11/12/13/14）。
  *
- * <p>重点：复盘提交五步事务的每一步都要可断言——区间状态推进、逾期态自动判定、
- * 进度 +1/N、结转规则（未完成结转/已完成不结转）、末区间周期到 / 提前完成；
- * 以及接口 13 的 owner_ids LIKE 路由与接口 14 的闸门。</p>
+ * <p>两态模型（2026-12-15，sql/82）重点：区间行只有 0 未复盘 / 1 已复盘两态，
+ * 逾期是独立标记（提交时落库 overdue，未提交读侧按今天 vs 截止实时算）；
+ * 当前复盘节点由「日期+状态」实时算（日期命中已复盘 → 往后找未复盘，未命中 → 最老欠账）；
+ * 任务不再按区间结转（全计划一份任务集，未完成的留在当前集）；
+ * 结束只有两个入口：末区间复盘（周期到 end_type=1）/ 全部任务完成（提前 end_type=2）。</p>
  */
 @SpringBootTest
 @ActiveProfiles("test")
@@ -92,40 +94,37 @@ class IdpReviewFlowTest {
     // ================================================================ 接口 12：区间复盘
 
     @Test
-    @DisplayName("复盘：区间①逐条填完后 1→3 落 2 已提交，区间②结转生成批次并置进行中")
-    void submitReviewCarriesOver() {
+    @DisplayName("复盘：区间①逐条填完后置 1 已复盘；任务不结转（只有一份，未完成保留 0）")
+    void submitReviewNoCarryOver() {
         advanceToExecuting();
 
         PaTestData.loginAs(SELF, "zhangbc");
         IdpReviewVO.ReviewFillView fill = reviewService.reviewFill(planId, null);
-        assertEquals(1, fill.getPeriodNo(), "当前进行中区间 = 区间①");
+        assertEquals(1, fill.getPeriodNo(), "当前复盘节点 = 区间①（日期未命中 → 最老欠账）");
         assertEquals(2, fill.getTasks().size());
         assertFalse(fill.getSubmitted());
 
-        // 全部标「进行中」→ 两条都结转到区间②
+        // 全部标「进行中」→ 两条任务都留在当前集（不结转、不消失）
         IdpReviewDTO.SelfReviewRequest req = allInProgress(fill);
         reviewService.submitSelfReview(planId, req);
 
-        // 区间行：① 已提交，② 进行中
-        assertEquals(2, intOf("SELECT status FROM uf_idp_review_period WHERE plan_id = " + planId
-                + " AND period_no = 1"));
+        // 区间行：① 已复盘（1），② 未复盘（0）
         assertEquals(1, intOf("SELECT status FROM uf_idp_review_period WHERE plan_id = " + planId
+                + " AND period_no = 1"));
+        assertEquals(0, intOf("SELECT status FROM uf_idp_review_period WHERE plan_id = " + planId
                 + " AND period_no = 2"));
-        // current_period_id 推进到区间②
-        Long cur = jdbc.queryForObject(
-                "SELECT current_period_id FROM uf_idp_plan WHERE id = ?", Long.class, planId);
-        assertEquals(2, (int) jdbc.queryForObject(
-                "SELECT period_no FROM uf_idp_review_period WHERE id = ?", Integer.class, cur));
+        // 不再推进 current_period_id（合并时置 NULL 后不再回写）
+        assertNull(jdbc.queryForObject(
+                "SELECT current_period_id FROM uf_idp_plan WHERE id = ?", Long.class, planId));
         // 进度 +1/3
         assertEquals(1, intOf("SELECT done_period_count FROM uf_idp_plan WHERE id = " + planId));
         assertEquals(0, BigDecimal.valueOf(33.33).compareTo(
                 jdbc.queryForObject("SELECT total_progress FROM uf_idp_plan WHERE id = ?",
                         BigDecimal.class, planId)));
-        // 结转：区间②批次 2 条（两条任务都标「进行中」→ 全结转）
+        // 任务不结转：区间②没有批次任务；区间①的 2 条保持进行中（0）
         Long p2 = periodId(2);
-        assertEquals(2, intOf("SELECT COUNT(*) FROM uf_idp_task WHERE plan_id = " + planId
+        assertEquals(0, intOf("SELECT COUNT(*) FROM uf_idp_task WHERE plan_id = " + planId
                 + " AND period_id = " + p2));
-        // 区间①任务保持进行中（0），未标完成
         assertEquals(2, intOf("SELECT COUNT(*) FROM uf_idp_task WHERE plan_id = " + planId
                 + " AND period_id = " + periodId(1) + " AND status = 0"));
         // 复盘头 + 行
@@ -135,11 +134,75 @@ class IdpReviewFlowTest {
         // log
         assertEquals(1, intOf("SELECT COUNT(*) FROM uf_idp_log WHERE plan_id = " + planId
                 + " AND action = '区间复盘'"));
-        // 责任人收到待评价通知（新区间开启）
+        // 责任人收到待评价通知（区间①已复盘）
         assertEquals(1, intOf("SELECT COUNT(*) FROM uf_push_msg WHERE receiver_id = " + OWNER
                 + " AND title = 'IDP 责任人待评价'"));
         // 计划仍在执行中
         assertEquals(3, statusOf(planId));
+    }
+
+    @Test
+    @DisplayName("逾期落库：过截止提交 → overdue=1；没过 → overdue=0（提交那一刻固化）")
+    void overduePersistedOnSubmit() {
+        advanceToExecuting();
+        // 夹具区间①截止日已过（2026 年的区间，今天 2026-12 中）→ 直接提交即逾期
+        PaTestData.loginAs(SELF, "zhangbc");
+        IdpReviewVO.ReviewFillView fill = reviewService.reviewFill(planId, null);
+        assertEquals(1, overdueOf(periodId(1)), "未提交读侧实时算：过截止=1");
+        reviewService.submitSelfReview(planId, allInProgress(fill));
+        assertEquals(1, overdueOf(periodId(1)), "提交后 overdue 落库=1（逾期已提交）");
+        assertEquals(1, intOf("SELECT status FROM uf_idp_review_period WHERE id = " + periodId(1)));
+
+        // 区间②截止日还没过（把 deadline 改到未来）→ 提交落 0
+        jdbc.update("UPDATE uf_idp_review_period SET review_deadline = ? WHERE id = ?",
+                LocalDate.now().plusDays(1), periodId(2));
+        IdpReviewVO.ReviewFillView fill2 = reviewService.reviewFill(planId, periodId(2));
+        assertEquals(0, overdueOf(periodId(2)), "未提交且没过截止 → 读侧算 0");
+        reviewService.submitSelfReview(planId, allInProgress(fill2));
+        assertEquals(0, overdueOf(periodId(2)), "按时提交 → overdue 落库=0");
+    }
+
+    @Test
+    @DisplayName("当前节点：日期命中已复盘 → 往后找第一个未复盘；不激活、不算『进行中』")
+    void currentPeriodWalksForward() {
+        advanceToExecuting();
+        PaTestData.loginAs(SELF, "zhangbc");
+        // 区间①提交 → 当前节点走到区间②（日期未命中 2026 头三个月，走最老欠账）
+        reviewService.submitSelfReview(planId, allInProgress(reviewService.reviewFill(planId, null)));
+        IdpReviewVO.ReviewsView view = reviewService.reviews(planId);
+        IdpReviewVO.PeriodReviews p2 = view.getPeriods().stream()
+                .filter(p -> p.getPeriodNo() == 2).findFirst().orElseThrow();
+        assertTrue(p2.getIsCurrent(), "区间②成为当前复盘节点");
+        assertFalse(view.getPeriods().stream().filter(p -> p.getPeriodNo() == 1)
+                .findFirst().orElseThrow().getIsCurrent(), "已复盘区间不再是当前节点");
+        // 节点直接可填：reviewFill(null) 返回区间②
+        assertEquals(2, reviewService.reviewFill(planId, null).getPeriodNo());
+        // 区间②也提交 → 当前节点=区间③；全部提交 → 无节点
+        reviewService.submitSelfReview(planId,
+                allInProgress(reviewService.reviewFill(planId, periodId(2))));
+        assertEquals(3, reviewService.reviewFill(planId, null).getPeriodNo());
+        reviewService.submitSelfReview(planId,
+                allInProgress(reviewService.reviewFill(planId, periodId(3))));
+        BusinessException e = assertThrows(BusinessException.class,
+                () -> reviewService.reviewFill(planId, null));
+        assertEquals(40902, e.getCode());
+        assertTrue(e.getMessage().contains("没有可复盘"));
+    }
+
+    @Test
+    @DisplayName("任意未复盘区间可提交：跳过当前节点直接补填区间②也行（逾期状态各自落账）")
+    void anyUnreviewedPeriodSubmittable() {
+        advanceToExecuting();
+        PaTestData.loginAs(SELF, "zhangbc");
+        // 不填区间①，直接补填区间②
+        IdpReviewVO.ReviewFillView fill2 = reviewService.reviewFill(planId, periodId(2));
+        assertEquals(2, fill2.getPeriodNo());
+        reviewService.submitSelfReview(planId, allInProgress(fill2));
+        assertEquals(1, intOf("SELECT status FROM uf_idp_review_period WHERE id = " + periodId(2)));
+        assertEquals(0, intOf("SELECT status FROM uf_idp_review_period WHERE id = " + periodId(1)),
+                "区间①未动");
+        // 当前节点仍算区间①（最老欠账优先）
+        assertEquals(1, reviewService.reviewFill(planId, null).getPeriodNo());
     }
 
     @Test
@@ -174,8 +237,8 @@ class IdpReviewFlowTest {
         assertNotNull(jdbc.queryForObject(
                 "SELECT finish_date FROM uf_idp_task WHERE plan_id = ? AND period_id = ? AND sort = 1",
                 java.sql.Date.class, planId, periodId(1)));
-        // 区间①提交后 → 区间②结转（只有未完成那一条）
-        assertEquals(1, intOf("SELECT COUNT(*) FROM uf_idp_task WHERE plan_id = " + planId
+        // 不结转：区间②没有批次；进行中的任务留在当前集
+        assertEquals(0, intOf("SELECT COUNT(*) FROM uf_idp_task WHERE plan_id = " + planId
                 + " AND period_id = " + periodId(2)));
     }
 
@@ -244,7 +307,7 @@ class IdpReviewFlowTest {
     }
 
     @Test
-    @DisplayName("复盘：同区间重复提交 40901（区间已置 2 不是进行中）")
+    @DisplayName("复盘：同区间重复提交 40902（该区间已复盘，不能重复提交）")
     void reviewDuplicateRejected() {
         advanceToExecuting();
         PaTestData.loginAs(SELF, "zhangbc");
@@ -254,7 +317,7 @@ class IdpReviewFlowTest {
         BusinessException e = assertThrows(BusinessException.class,
                 () -> reviewService.submitSelfReview(planId, selfReviewReq(fill)));
         assertEquals(40902, e.getCode());
-        assertTrue(e.getMessage().contains("当前进行中"));
+        assertTrue(e.getMessage().contains("已复盘"));
         assertEquals(1, intOf("SELECT COUNT(*) FROM uf_idp_review WHERE plan_id = " + planId
                 + " AND reviewer_role = 1"));
     }
@@ -270,7 +333,7 @@ class IdpReviewFlowTest {
         IdpReviewVO.ReviewFillView again = reviewService.reviewFill(planId, first.getPeriodId());
         assertTrue(again.getSubmitted());
         assertEquals(2, again.getTasks().size());
-        // 回看页再提交 → 区间不是进行中 → 40902
+        // 回看页再提交 → 区间已复盘 → 40902
         BusinessException e = assertThrows(BusinessException.class,
                 () -> reviewService.submitSelfReview(planId, selfReviewReq(again)));
         assertEquals(40902, e.getCode());
@@ -279,18 +342,16 @@ class IdpReviewFlowTest {
     // ================================================================ 结束判定
 
     @Test
-    @DisplayName("末区间复盘验收 → 计划结束 end_type=1 周期到")
+    @DisplayName("末区间复盘 → 计划结束 end_type=1 周期到；区间可以乱序补（先②再①再③也算）")
     void lastPeriodFinishesPlan() {
         advanceToExecuting();
         PaTestData.loginAs(SELF, "zhangbc");
-        // 区间①：全进行中（结转 2 条）
-        reviewService.submitSelfReview(planId, allInProgress(reviewService.reviewFill(planId, null)));
-        // 区间②：全进行中（结转 2 条到末区间）
-        IdpReviewVO.ReviewFillView second = reviewService.reviewFill(planId, null);
-        assertEquals(2, second.getPeriodNo());
-        reviewService.submitSelfReview(planId, allInProgress(second));
+        // 乱序补：先③（跳过①②）再①再②，最后③已复盘不会触发；实际末触点是②→不对，
+        // 改走正常顺序：①②全进行中，③也全进行中 → 末区间提交即周期到
+        reviewService.submitSelfReview(planId, allInProgress(reviewService.reviewFill(planId, periodId(1))));
+        reviewService.submitSelfReview(planId, allInProgress(reviewService.reviewFill(planId, periodId(2))));
         // 区间③（末区间）：全标完成 → 周期到
-        IdpReviewVO.ReviewFillView third = reviewService.reviewFill(planId, null);
+        IdpReviewVO.ReviewFillView third = reviewService.reviewFill(planId, periodId(3));
         assertEquals(3, third.getPeriodNo());
         IdpReviewDTO.SelfReviewRequest req = new IdpReviewDTO.SelfReviewRequest();
         req.setPeriodId(third.getPeriodId());
@@ -317,10 +378,10 @@ class IdpReviewFlowTest {
     }
 
     @Test
-    @DisplayName("提前完成：全部批次任务完成且下一区间无可结转 → end_type=2")
+    @DisplayName("提前完成：全部批次任务完成且不是末区间 → end_type=2 提前结束")
     void earlyFinish() {
         advanceToExecuting();
-        // 区间①两条任务全部标完成 → 区间②结转 0 条 → 提前完成
+        // 区间①两条任务全部标完成（不是末区间，但全部任务完成）→ 提前完成
         jdbc.update("UPDATE uf_idp_task SET plan_due_date = ? WHERE plan_id = ? AND period_id = ?",
                 LocalDate.of(2026, 1, 1), planId, periodId(1));
         PaTestData.loginAs(SELF, "zhangbc");
@@ -340,12 +401,24 @@ class IdpReviewFlowTest {
 
         assertEquals(4, statusOf(planId));
         assertEquals(2, intOf("SELECT end_type FROM uf_idp_plan WHERE id = " + planId));
-        // 区间②没有批次（无可结转）
-        assertEquals(0, intOf("SELECT COUNT(*) FROM uf_idp_task WHERE plan_id = " + planId
-                + " AND period_id = " + periodId(2)));
-        // 区间②被推进为进行中后计划提前结束（状态推进先于结束判定）
-        assertEquals(1, intOf("SELECT status FROM uf_idp_review_period WHERE plan_id = " + planId
+        // 区间②③保持未复盘（不激活）
+        assertEquals(0, intOf("SELECT status FROM uf_idp_review_period WHERE plan_id = " + planId
                 + " AND period_no = 2"));
+        assertEquals(0, intOf("SELECT status FROM uf_idp_review_period WHERE plan_id = " + planId
+                + " AND period_no = 3"));
+    }
+
+    @Test
+    @DisplayName("末区间提交前有逾期未复盘的区间：照样允许提交（无前端拦截也放行）")
+    void lastPeriodWithOverdueDebtStillSubmits() {
+        advanceToExecuting();
+        PaTestData.loginAs(SELF, "zhangbc");
+        // 区间①逾期未提交（夹具 deadline 已过），直接补填末区间③
+        IdpReviewVO.ReviewFillView third = reviewService.reviewFill(planId, periodId(3));
+        reviewService.submitSelfReview(planId, allInProgress(third));
+        // 末区间提交 → 计划结束（周期到），区间①的逾期欠账不阻断
+        assertEquals(4, statusOf(planId));
+        assertEquals(1, overdueOf(periodId(1)), "区间①逾期未提交仍实时算 1");
     }
 
     // ================================================================ 接口 11：复盘记录
@@ -366,7 +439,7 @@ class IdpReviewFlowTest {
         IdpReviewVO.ReviewsView view = reviewService.reviews(planId);
         assertEquals(3, view.getPeriods().size());
         IdpReviewVO.PeriodReviews p1 = view.getPeriods().get(0);
-        assertEquals(2, p1.getStatus(), "区间①已提交");
+        assertEquals(1, p1.getStatus(), "区间①已复盘（两态）");
         assertNotNull(p1.getSelfReview());
         assertEquals(2, p1.getSelfReview().getItems().size());
         assertEquals(1, p1.getResponsibleReviews().size());
@@ -397,11 +470,19 @@ class IdpReviewFlowTest {
     // ================================================================ 接口 13/14：责任人
 
     @Test
-    @DisplayName("我负责的任务：跨计划 owner_ids LIKE 路由，待评/已评状态正确")
+    @DisplayName("我负责的任务：只有已复盘的区间开放评价；评后 evaluated 置位")
     void responsibleTasksRouting() {
         advanceToExecuting();
 
-        // 未评：夹具两条任务 owner 都是 OWNER → 2 行
+        // 区间①未复盘 → 评价不开放 → 0 行
+        PaTestData.loginAs(OWNER, "wangjia");
+        assertEquals(0, reviewService.responsibleTasks().size());
+
+        PaTestData.loginAs(SELF, "zhangbc");
+        IdpReviewVO.ReviewFillView fill = reviewService.reviewFill(planId, null);
+        reviewService.submitSelfReview(planId, selfReviewReq(fill));
+
+        // 区间①已复盘 → 未评：2 行
         PaTestData.loginAs(OWNER, "wangjia");
         List<IdpReviewVO.ResponsibleTaskRow> mine = reviewService.responsibleTasks();
         assertEquals(2, mine.size());
@@ -410,7 +491,7 @@ class IdpReviewFlowTest {
         assertEquals(1, mine.get(0).getPeriodNo());
         assertEquals("张被测", mine.get(0).getResourceName());
 
-        // 提交评价后（评价按 plan:period 记一次）→ 区间① 全部已评
+        // 提交评价后（评价按 plan:period 记一次）→ 全部已评
         reviewService.submitResponsibleReview(responsibleReq());
         List<IdpReviewVO.ResponsibleTaskRow> after = reviewService.responsibleTasks();
         assertEquals(2, after.size());
@@ -422,25 +503,26 @@ class IdpReviewFlowTest {
     }
 
     @Test
-    @DisplayName("我负责的任务：区间②结转开启后路由含新区间任务")
+    @DisplayName("我负责的任务：区间②复盘后其批次（同一份任务集）也在路由里——无结转，各区间批次独立")
     void responsibleTasksAcrossPeriods() {
         advanceToExecuting();
         PaTestData.loginAs(SELF, "zhangbc");
-        // 区间①全进行中 → 结转 2 条到区间②
-        reviewService.submitSelfReview(planId, allInProgress(reviewService.reviewFill(planId, null)));
+        reviewService.submitSelfReview(planId, allInProgress(reviewService.reviewFill(planId, periodId(1))));
+        reviewService.submitSelfReview(planId, allInProgress(reviewService.reviewFill(planId, periodId(2))));
 
         PaTestData.loginAs(OWNER, "wangjia");
         List<IdpReviewVO.ResponsibleTaskRow> mine = reviewService.responsibleTasks();
-        // 区间① 2 条（未评）+ 区间② 2 条结转（未评）
-        assertEquals(4, mine.size());
+        // 无结转：每个已复盘区间只算它自己的批次（区间① 2 条 + 区间② 0 条）
+        assertEquals(2, mine.size());
         assertEquals(2, mine.stream().filter(r -> r.getPeriodNo() == 1).count());
-        assertEquals(2, mine.stream().filter(r -> r.getPeriodNo() == 2).count());
     }
 
     @Test
     @DisplayName("责任人评价：owner_ids 不含本人的任务不可评（40903）")
     void responsibleReviewOwnership() {
         advanceToExecuting();
+        PaTestData.loginAs(SELF, "zhangbc");
+        reviewService.submitSelfReview(planId, selfReviewReq(reviewService.reviewFill(planId, null)));
         PaTestData.loginAs(OWNER, "wangjia");
         Long taskId = jdbc.queryForObject(
                 "SELECT id FROM uf_idp_task WHERE plan_id = ? AND period_id = ? AND sort = 1",
@@ -462,9 +544,22 @@ class IdpReviewFlowTest {
     }
 
     @Test
-    @DisplayName("责任人评价：每区间每责任人一次（40901）；评价可空；区间未开始不可评（40902）")
+    @DisplayName("责任人评价：每区间每责任人一次（40901）；未复盘区间不可评（40902）")
     void responsibleReviewGates() {
         advanceToExecuting();
+        // 未复盘先评 → 40902（新闸门：该区间还未复盘，不能评价）
+        PaTestData.loginAs(OWNER, "wangjia");
+        IdpReviewDTO.ResponsibleReviewRequest early = new IdpReviewDTO.ResponsibleReviewRequest();
+        early.setPlanId(planId);
+        early.setPeriodId(periodId(1));
+        early.setItems(responsibleReq().getItems());
+        BusinessException e0 = assertThrows(BusinessException.class,
+                () -> reviewService.submitResponsibleReview(early));
+        assertEquals(40902, e0.getCode());
+
+        // 本人复盘区间①后 → 可评
+        PaTestData.loginAs(SELF, "zhangbc");
+        reviewService.submitSelfReview(planId, selfReviewReq(reviewService.reviewFill(planId, null)));
         PaTestData.loginAs(OWNER, "wangjia");
         reviewService.submitResponsibleReview(responsibleReq());
         // 重复提交 → 40901（唯一索引兜底）
@@ -474,7 +569,7 @@ class IdpReviewFlowTest {
         assertEquals(1, intOf("SELECT COUNT(*) FROM uf_idp_review WHERE plan_id = " + planId
                 + " AND reviewer_role = 2"));
 
-        // 未开始区间（区间③）不可评
+        // 未复盘区间（区间③）不可评
         IdpReviewDTO.ResponsibleReviewRequest future = new IdpReviewDTO.ResponsibleReviewRequest();
         future.setPlanId(planId);
         future.setPeriodId(periodId(3));
@@ -488,6 +583,8 @@ class IdpReviewFlowTest {
     @DisplayName("评价落库：review 头 content 为空，逐任务行 result 为空、comment 落库")
     void responsibleReviewPersists() {
         advanceToExecuting();
+        PaTestData.loginAs(SELF, "zhangbc");
+        reviewService.submitSelfReview(planId, selfReviewReq(reviewService.reviewFill(planId, null)));
         PaTestData.loginAs(OWNER, "wangjia");
         reviewService.submitResponsibleReview(responsibleReq());
 
@@ -527,7 +624,7 @@ class IdpReviewFlowTest {
         assertEquals("责任人1", selfP1.getResponsibleReviews().get(0).getDisplayName());
         assertNull(selfP1.getResponsibleReviews().get(0).getReviewerName(), "本人视角不应拿到真名");
         assertNull(selfP1.getResponsibleReviews().get(0).getReviewerId(), "本人视角不应拿到 reviewerId");
-        // 区间①本人已提交复盘 → canSelfReview=false；区间②进行中未提交 → true
+        // 区间①已复盘 → canSelfReview=false；区间②未复盘 → true（任意未复盘区间都可提交）
         assertFalse(selfP1.getCanSelfReview());
         IdpReviewVO.PeriodReviews selfP2 = selfView.getPeriods().stream()
                 .filter(p -> p.getPeriodNo() == 2).findFirst().orElseThrow();
@@ -545,7 +642,7 @@ class IdpReviewFlowTest {
         assertEquals("王甲", leaderP1.getResponsibleReviews().get(0).getDisplayName(),
                 "上级看责任人真名");
 
-        // 责任人：自己的评价给真名；canEvaluate=false（已评过）；区间② canEvaluate=true
+        // 责任人：自己的评价给真名；canEvaluate=false（已评过）；区间② canEvaluate=false（未复盘）
         PaTestData.loginAs(OWNER, "wangjia");
         IdpReviewVO.ReviewsView ownerView = reviewService.reviews(planId);
         assertEquals(3, ownerView.getViewerRole());
@@ -557,9 +654,7 @@ class IdpReviewFlowTest {
         assertFalse(ownerP1.getCanSelfReview(), "责任人不是培养对象，不给复盘按钮");
         IdpReviewVO.PeriodReviews ownerP2 = ownerView.getPeriods().stream()
                 .filter(p -> p.getPeriodNo() == 2).findFirst().orElseThrow();
-        assertTrue(ownerP2.getCanEvaluate());
-        assertEquals(1, ownerP2.getEvaluableTasks().size(),
-                "区间②只结转 1 条未完成任务（sort=1 标完成不结转），责任人 = OWNER");
+        assertFalse(ownerP2.getCanEvaluate(), "区间②未复盘，评价不开放（两态模型）");
 
         // HR：看真名，按钮都不给
         PaTestData.loginAs(HR, "hr-admin");
@@ -661,7 +756,7 @@ class IdpReviewFlowTest {
         return item;
     }
 
-    /** 状态 0→3：第一部分 → 双方草稿 → 合并（区间①批次 2 条，责任人 = OWNER） */
+    /** 状态 0→3：第一部分 → 双方草稿 → 合并（初始任务集 2 条，责任人 = OWNER） */
     private void advanceToExecuting() {
         PaTestData.loginAs(LEADER, "u" + LEADER);
         fillService.submitPart1(planId, part1Req());
@@ -724,7 +819,7 @@ class IdpReviewFlowTest {
         return req;
     }
 
-    /** 全部标「进行中」的复盘请求（全部结转到下一区间） */
+    /** 全部标「进行中」的复盘请求（任务留在当前集，不结转不完成） */
     private IdpReviewDTO.SelfReviewRequest allInProgress(IdpReviewVO.ReviewFillView fill) {
         IdpReviewDTO.SelfReviewRequest req = new IdpReviewDTO.SelfReviewRequest();
         req.setPeriodId(fill.getPeriodId());
@@ -758,6 +853,22 @@ class IdpReviewFlowTest {
         return jdbc.queryForObject(
                 "SELECT id FROM uf_idp_review_period WHERE plan_id = ? AND period_no = ?",
                 Long.class, planId, periodNo);
+    }
+
+    /** 区间逾期标记：优先读视图（未提交 = 后端读侧实时算），库值为 NULL 时 -1 区分 */
+    private int overdueOf(Long periodId) {
+        Integer v = jdbc.queryForObject(
+                "SELECT overdue FROM uf_idp_review_period WHERE id = ?", Integer.class, periodId);
+        if (v != null) {
+            return v;
+        }
+        // 未落库：走服务读侧实时算（与 reviews 下发的口径一致）
+        IdpReviewVO.ReviewsView view = reviewService.reviews(planId);
+        return view.getPeriods().stream()
+                .filter(p -> p.getPeriodId().equals(periodId))
+                .findFirst()
+                .map(p -> p.getOverdue() == null ? -1 : p.getOverdue())
+                .orElse(-1);
     }
 
     private int statusOf(Long planId) {

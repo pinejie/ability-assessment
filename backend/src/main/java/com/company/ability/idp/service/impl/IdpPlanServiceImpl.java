@@ -381,23 +381,96 @@ public class IdpPlanServiceImpl implements IdpPlanService {
         }
     }
 
+    /**
+     * 列表行的 currentPeriodEnd = 当前复盘节点的区间截止日。
+     * 当前节点由「日期+状态」实时算（两态模型，sql/82），与复盘视图 {@code currentPeriodOf} 同一算法：
+     * 只有执行中的计划有当前节点；全部已复盘 → 无（currentPeriodEnd 为 null）。
+     */
     private void fillCurrentPeriodEnd(List<IdpPlanVO.Row> rows) {
-        List<Long> periodIds = rows.stream()
+        List<Long> planIds = rows.stream()
                 .filter(r -> r.getCurrentPeriodEnd() == null)
                 .map(IdpPlanVO.Row::getId).toList();
-        if (periodIds.isEmpty()) {
+        if (planIds.isEmpty()) {
             return;
         }
-        // VO 行没有 currentPeriodId 字段，直接按 plan 批量查当前区间的截止日
-        String in = rows.stream().map(r -> String.valueOf(r.getId())).collect(Collectors.joining(","));
-        Map<Long, LocalDate> ends = new HashMap<>();
-        jdbc.query("SELECT r.plan_id, r.period_end FROM uf_idp_review_period r"
-                        + " WHERE r.plan_id IN (" + in + ") AND r.status = 1", rs -> {
-                    ends.put(rs.getLong("plan_id"), rs.getObject("period_end", LocalDate.class));
+        String in = planIds.stream().map(String::valueOf).collect(Collectors.joining(","));
+        LocalDate today = LocalDate.now();
+
+        // 一次取齐：计划状态 + 区间（两态），按 plan 分组后逐个算当前节点
+        Map<Long, Integer> planStatus = new HashMap<>();
+        jdbc.query("SELECT id, status FROM uf_idp_plan WHERE id IN (" + in + ")", rs -> {
+            planStatus.put(rs.getLong("id"), rs.getInt("status"));
+        });
+        Map<Long, List<IdpReviewPeriod>> periodsByPlan = new HashMap<>();
+        org.springframework.jdbc.core.BeanPropertyRowMapper<IdpReviewPeriod> periodRowMapper =
+                new org.springframework.jdbc.core.BeanPropertyRowMapper<>(IdpReviewPeriod.class);
+        jdbc.query("SELECT * FROM uf_idp_review_period WHERE plan_id IN (" + in + ") ORDER BY plan_id, period_no",
+                (rs, i) -> {
+                    IdpReviewPeriod rp = periodRowMapper.mapRow(rs, i);
+                    periodsByPlan.computeIfAbsent(rs.getLong("plan_id"), k -> new ArrayList<>()).add(rp);
+                    return rp;
                 });
+
         for (IdpPlanVO.Row r : rows) {
-            r.setCurrentPeriodEnd(ends.get(r.getId()));
+            Integer status = planStatus.get(r.getId());
+            List<IdpReviewPeriod> periods = periodsByPlan.getOrDefault(r.getId(), List.of());
+            Long currentId = currentPeriodIdOf(status, periods, today);
+            if (currentId == null) {
+                continue;
+            }
+            periods.stream().filter(p -> p.getId().equals(currentId)).findFirst()
+                    .ifPresent(p -> r.setCurrentPeriodEnd(p.getPeriodEnd()));
         }
+    }
+
+    /** Map 行 → IdpReviewPeriod（只取 currentPeriodIdOf 用到的字段） */
+    private List<IdpReviewPeriod> mapPeriods(List<Map<String, Object>> rows) {
+        List<IdpReviewPeriod> list = new ArrayList<>(rows.size());
+        for (Map<String, Object> r : rows) {
+            IdpReviewPeriod rp = new IdpReviewPeriod();
+            rp.setId(((Number) r.get("id")).longValue());
+            rp.setPeriodNo(((Number) r.get("period_no")).intValue());
+            rp.setPeriodStart(asLocalDate(r.get("period_start")));
+            rp.setPeriodEnd(asLocalDate(r.get("period_end")));
+            rp.setReviewDeadline(asLocalDate(r.get("review_deadline")));
+            Object st = r.get("status");
+            if (st instanceof Number n) {
+                rp.setStatus(n.intValue());
+            }
+            list.add(rp);
+        }
+        return list;
+    }
+
+    /** 与 IdpReviewServiceImpl.currentPeriodOf 同一算法的静态版（批量列表用；入参已展开） */
+    private static Long currentPeriodIdOf(Integer planStatus, List<IdpReviewPeriod> periods, LocalDate today) {
+        if (planStatus == null || planStatus != ST_EXECUTING) {
+            return null;
+        }
+        IdpReviewPeriod hit = null;
+        for (IdpReviewPeriod rp : periods) {
+            if (!today.isBefore(rp.getPeriodStart()) && !today.isAfter(rp.getPeriodEnd())) {
+                hit = rp;
+                break;
+            }
+        }
+        if (hit != null) {
+            if (hit.getStatus() != null && hit.getStatus() == 0) {
+                return hit.getId();
+            }
+            for (IdpReviewPeriod rp : periods) {
+                if (rp.getPeriodNo() > hit.getPeriodNo() && rp.getStatus() != null && rp.getStatus() == 0) {
+                    return rp.getId();
+                }
+            }
+            return null;
+        }
+        for (IdpReviewPeriod rp : periods) {
+            if (rp.getStatus() != null && rp.getStatus() == 0) {
+                return rp.getId();
+            }
+        }
+        return null;
     }
 
     private Map<Long, String> namesOf(List<Long> ids) {
@@ -1022,9 +1095,9 @@ public class IdpPlanServiceImpl implements IdpPlanService {
             }
         }
 
-        // ② 我是培养对象：状态 1（我的草稿没交）/ 3（当前区间复盘未提交）
+        // ② 我是培养对象：状态 1（我的草稿没交）/ 3（当前复盘节点未提交，逾期未提交也保留）
         List<Map<String, Object>> selfPlans = jdbc.queryForList(
-                "SELECT id, plan_name, status, current_period_id, update_time"
+                "SELECT id, plan_name, status, update_time"
                         + " FROM uf_idp_plan WHERE resource_id = ?"
                         + " AND status IN (1, 3) ORDER BY create_time DESC", uid);
         for (Map<String, Object> row : selfPlans) {
@@ -1035,23 +1108,22 @@ public class IdpPlanServiceImpl implements IdpPlanService {
                 todos.add(todoRow(IdpTodoVO.T_FILL_DRAFT, "填写", planId, planName,
                         "请填写您的发展计划（双方填写中）", null, null, null));
             } else if (status == ST_EXECUTING) {
-                // 当前区间（current_period_id 优先，兜底 status=1）未提交 → 复盘待办
-                Object currentPeriodId = row.get("current_period_id");
+                // 当前复盘节点（日期+状态实时算，两态模型 sql/82；一次只出一条，
+                // 逾期未提交的欠账区间算出的就是它，天然保留在待办里）
                 List<Map<String, Object>> periods = jdbc.queryForList(
-                        "SELECT r.id, r.period_no, r.review_deadline"
-                                + " FROM uf_idp_review_period r"
-                                + " WHERE r.plan_id = ? AND r.status = 1"
-                                + (currentPeriodId != null
-                                ? " AND r.id = " + ((Number) currentPeriodId).longValue() : "")
-                                + " ORDER BY r.period_no", planId);
-                for (Map<String, Object> p : periods) {
-                    LocalDate deadline = asLocalDate(p.get("review_deadline"));
-                    boolean overdue = deadline != null && deadline.isBefore(today);
-                    todos.add(todoRow(IdpTodoVO.T_REVIEW, "复盘", planId, planName,
-                            "区间 " + p.get("period_no") + " 的复盘待填写"
-                                    + (overdue ? "（已过截止日，请尽快补填）" : ""),
-                            ((Number) p.get("period_no")).intValue(), null, deadline));
-                }
+                        "SELECT id, period_no, period_start, period_end, review_deadline, status"
+                                + " FROM uf_idp_review_period WHERE plan_id = ? ORDER BY period_no", planId);
+                Long currentId = currentPeriodIdOf(status, mapPeriods(periods), today);
+                periods.stream().filter(p -> currentId != null
+                                && ((Number) p.get("id")).longValue() == currentId)
+                        .findFirst().ifPresent(p -> {
+                            LocalDate deadline = asLocalDate(p.get("review_deadline"));
+                            boolean overdue = deadline != null && deadline.isBefore(today);
+                            todos.add(todoRow(IdpTodoVO.T_REVIEW, "复盘", planId, planName,
+                                    "区间 " + p.get("period_no") + " 的复盘待填写"
+                                            + (overdue ? "（已过截止日，请尽快补填）" : ""),
+                                    ((Number) p.get("period_no")).intValue(), null, deadline));
+                        });
             }
         }
 

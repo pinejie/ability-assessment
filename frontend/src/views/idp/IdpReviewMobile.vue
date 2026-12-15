@@ -15,10 +15,10 @@
     <template v-else-if="fill">
       <!-- 已提交：全卡只读 + 顶部绿条（04 §3.4 M3） -->
       <div v-if="fill.submitted" class="m-idp-done-banner">
-        区间{{ fill.periodNo }}复盘已提交，下一区间复盘可修正。
+        区间{{ fill.periodNo }}复盘已提交；未完成的任务保留在当前任务集，下个区间复盘继续跟进。
       </div>
       <template v-else>
-        <p class="m-idp-tip">提交后本区间不能改，下区间复盘可修正；状态只填完成/进行中。</p>
+        <p class="m-idp-tip">提交后本区间不能改；状态只填完成/进行中。</p>
         <div v-for="t in fill.tasks" :key="t.taskId" class="m-idp-card">
           <div class="m-idp-task-head">
             <b>{{ t.itemName }}</b>
@@ -62,8 +62,8 @@
  */
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
-import { getIdpReviewFill, submitIdpReview } from '@/api/idp'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { getIdpReviewFill, getIdpReviews, submitIdpReview } from '@/api/idp'
 import type { IdpReviewFillView } from '@/types/idp'
 
 const route = useRoute()
@@ -94,10 +94,34 @@ const load = async () => {
 
 onMounted(load)
 
+/** 末区间提交前：有逾期未复盘的区间 → 弹窗提示（允许无视继续提交） */
+const confirmOverdueDebt = async (): Promise<boolean> => {
+  if (!fill.value) return false
+  try {
+    const reviews = await getIdpReviews(planId.value)
+    const isLast = reviews.periods.every(p => p.periodNo <= fill.value!.periodNo)
+    if (!isLast) return true
+    const debt = reviews.periods.filter(
+      p => p.status === 0 && p.periodId !== fill.value!.periodId && p.overdue === 1,
+    )
+    if (!debt.length) return true
+    const names = debt.map(p => `区间${p.periodNo}`).join('、')
+    await ElMessageBox.confirm(
+      `${names} 已过复盘截止日但还没提交复盘，先补上再提交本区间更好；也可以无视直接提交本区间（逾期状态各自落账）。`,
+      '还有逾期的复盘未提交',
+      { confirmButtonText: '直接提交本区间', cancelButtonText: '先不提交', type: 'warning' },
+    )
+    return true
+  } catch {
+    return false // 弹窗被取消 → 不提交
+  }
+}
+
 const submit = async () => {
   if (!fill.value) return
   submitting.value = true
   try {
+    if (!(await confirmOverdueDebt())) return
     await submitIdpReview(planId.value, {
       periodId: fill.value.periodId,
       content: content.value || undefined,

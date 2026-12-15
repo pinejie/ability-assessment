@@ -15,7 +15,7 @@
         v-if="fill.submitted"
         icon="success"
         title="本区间复盘已提交"
-        sub-title="提交后本区间不能改，下一区间复盘可修正。"
+        sub-title="提交后本区间不能改；未完成的任务保留在当前任务集，下个区间复盘继续跟进。"
       >
         <template #extra>
           <el-button @click="router.replace(`/idp/plans/${planId}?bare=1`)">返回详情</el-button>
@@ -48,7 +48,7 @@
         <div class="idp-review-actions">
           <el-button type="primary" :loading="submitting" @click="submit">提交复盘</el-button>
           <span class="idp-review-note">
-            提交后总进度 +1/N，未完成任务自动结转到下一区间。
+            提交后总进度 +1/N；未完成任务保留在当前任务集，下个区间复盘继续跟进。
           </span>
         </div>
       </template>
@@ -59,13 +59,15 @@
 <script setup lang="ts">
 /**
  * 本人区间复盘填写页（F6，接口 12 前置 + 12）。
- * 落点 = S1/S2 推送链接 /idp/reviews/{planId}。
+ * 落点 = S1 推送链接 /idp/reviews/{planId}（不传 periodId → 当前复盘节点）；
+ * 详情页/进度监控里点某个未复盘区间带 ?periodId= 精确补填。
+ * 末区间提交时若有逾期未复盘的区间，先弹窗提示（可无视继续提交）。
  */
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import PaBackLink from '@/components/PaBackLink.vue'
-import { getIdpReviewFill, submitIdpReview } from '@/api/idp'
+import { getIdpReviewFill, getIdpReviews, submitIdpReview } from '@/api/idp'
 import type { IdpReviewFillView } from '@/types/idp'
 
 const CAT_NAMES: Record<number, string> = { 1: '在岗历练', 2: '他人辅导', 3: '课堂学习' }
@@ -73,6 +75,11 @@ const CAT_NAMES: Record<number, string> = { 1: '在岗历练', 2: '他人辅导'
 const route = useRoute()
 const router = useRouter()
 const planId = computed(() => Number(route.params.planId))
+/** 指定区间（详情页点某个未复盘区间补填）；空 = 当前复盘节点 */
+const periodIdParam = computed(() => {
+  const v = Number(route.query.periodId)
+  return Number.isFinite(v) && v > 0 ? v : undefined
+})
 
 const loading = ref(false)
 const fill = ref<IdpReviewFillView | null>(null)
@@ -83,7 +90,7 @@ const submitting = ref(false)
 const load = async () => {
   loading.value = true
   try {
-    const v = await getIdpReviewFill(planId.value)
+    const v = await getIdpReviewFill(planId.value, periodIdParam.value)
     fill.value = v
     for (const t of v.tasks) {
       rows[t.taskId] = { result: 0, comment: undefined }
@@ -95,10 +102,34 @@ const load = async () => {
 
 onMounted(load)
 
+/** 末区间提交前：有逾期未复盘的区间 → 弹窗提示（允许无视继续提交） */
+const confirmOverdueDebt = async (): Promise<boolean> => {
+  if (!fill.value) return false
+  try {
+    const reviews = await getIdpReviews(planId.value)
+    const isLast = reviews.periods.every(p => p.periodNo <= fill.value!.periodNo)
+    if (!isLast) return true
+    const debt = reviews.periods.filter(
+      p => p.status === 0 && p.periodId !== fill.value!.periodId && p.overdue === 1,
+    )
+    if (!debt.length) return true
+    const names = debt.map(p => `区间${p.periodNo}`).join('、')
+    await ElMessageBox.confirm(
+      `${names} 已过复盘截止日但还没提交复盘，先补上再提交本区间更好；也可以无视直接提交本区间（逾期状态各自落账）。`,
+      '还有逾期的复盘未提交',
+      { confirmButtonText: '直接提交本区间', cancelButtonText: '先不提交', type: 'warning' },
+    )
+    return true
+  } catch {
+    return false // 弹窗被取消 → 不提交
+  }
+}
+
 const submit = async () => {
   if (!fill.value) return
   submitting.value = true
   try {
+    if (!(await confirmOverdueDebt())) return
     await submitIdpReview(planId.value, {
       periodId: fill.value.periodId,
       content: content.value || undefined,

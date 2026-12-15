@@ -524,7 +524,7 @@ public class IdpFillServiceImpl implements IdpFillService {
             }
         }
 
-        // T6：区间①批次 = 全量复制明细（内容快照，生成后不可变）
+        // T6：初始任务集 = 全量复制明细（内容快照，生成后不可变；不再按区间结转，period_id 记初始区间①）
         IdpReviewPeriod firstPeriod = periodMapper.selectOne(new LambdaQueryWrapper<IdpReviewPeriod>()
                 .eq(IdpReviewPeriod::getPlanId, planId)
                 .orderByAsc(IdpReviewPeriod::getPeriodNo)
@@ -552,14 +552,11 @@ public class IdpFillServiceImpl implements IdpFillService {
         }
 
         // T3：2→3 仅限上级（上一行已校验）；条件更新兜底并发。
-        // 区间①同时置 1 进行中（§3.4：1 进行中 = 当前区间，是本人可复盘的唯一状态）
+        // 区间状态不再动（两态模型 sql/82：初始 0 未复盘，当前节点由读侧日期+状态实时算）
         int updated = jdbc.update(
-                "UPDATE uf_idp_plan SET status = 3, merged_time = SYSDATETIME(),"
-                        + " current_period_id = ?, update_time = SYSDATETIME()"
+                "UPDATE uf_idp_plan SET status = 3, merged_time = SYSDATETIME(), update_time = SYSDATETIME()"
                         + " WHERE id = ? AND status = 2",
-                firstPeriod.getId(), planId);
-        jdbc.update("UPDATE uf_idp_review_period SET status = 1"
-                        + " WHERE id = ? AND status = 0", firstPeriod.getId());
+                planId);
         if (updated == 0) {
             throw new BusinessException(IdpPlanServiceImpl.ERR_STATE_ILLEGAL, "计划状态已变化，请刷新后重试");
         }

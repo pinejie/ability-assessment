@@ -27,16 +27,13 @@ import java.util.Set;
  * <p>与 {@code PushDispatchJob} 同款异常纪律：单个扫描段 try/catch，日志 ERROR，下轮重来。
  * IDP 只写 {@code uf_push_msg}，投递复用现有 PushDispatchJob（30 秒扫描）。</p>
  *
- * <p>各扫描段：</p>
+ * <p>各扫描段（2026-12-15 两态模型 sql/82 起：S2 复盘置逾期、S4 周期到收口已删除——
+ * 逾期由读侧按今天 vs review_deadline 实时算，计划收口只有手动关闭与末区间提交两个入口）：</p>
  * <ul>
- *   <li><b>S1 复盘提醒</b>：执行中计划的当前区间（status=1，本人尚未提交）到提醒日
+ *   <li><b>S1 复盘提醒</b>：执行中计划的未复盘区间（status=0，本人尚未提交）到提醒日
  *       （区间 25 日，可配置）→ 提醒本人 + 各责任人；幂等靠 plan.remind_period_no 记号。</li>
- *   <li><b>S2 复盘截止置逾期</b>：区间 review_deadline 已过且仍进行中（status=1）→
- *       置 3 已逾期 + 给本人催办一条；幂等由 1→3 的 WHERE 条件天然保证（置 3 后不再重扫）。</li>
  *   <li><b>S3 任务逾期判定</b>：批次任务 status=0 且 plan_due_date &lt; 今天 → 置 2 已逾期；
  *       WHERE 条件即幂等（§3.3 逾期扫描口径）。</li>
- *   <li><b>S4 周期到收口</b>：执行中计划末区间（MAX(period_end)）的复盘已提交
- *       （status=2）→ 计划置 4、end_type=1（兜底：正常路径复盘提交时已闭环）。</li>
  *   <li><b>S5 组织变动</b>：离职终止（T6：本人离职 → 计划 3→4 end_type=4）+
  *       调岗/上级离职/责任人离职挂告警（T7：只发提醒不流转）。
  *       判定数据源为泛微 HrmResource 现值 vs 计划快照列；每次判定结果均写 log 留痕。
@@ -63,9 +60,7 @@ public class IdpScheduleJob {
     @Scheduled(initialDelay = 30_000L, fixedDelay = 60_000L)
     public void run() {
         safeScan("S1-复盘提醒", this::scanReviewRemind);
-        safeScan("S2-复盘逾期", this::scanReviewOverdue);
         safeScan("S3-任务逾期", this::scanTaskOverdue);
-        safeScan("S4-周期到收口", this::scanPeriodEnd);
         safeScan("S5-组织变动", this::scanOrgChanges);
     }
 
@@ -81,13 +76,16 @@ public class IdpScheduleJob {
 
     void scanReviewRemind() {
         LocalDate today = LocalDate.now();
-        // 执行中计划的当前区间：区间行 status=1（本人尚未提交）
+        // 执行中计划的未复盘区间（两态模型 sql/82）：只提醒每个计划最老的未复盘区间
+        //（逾期未复盘的欠账先提醒；与当前复盘节点「最老欠账优先」的兜底口径一致）
         List<Map<String, Object>> rows = jdbc.queryForList(
                 "SELECT p.id AS plan_id, p.resource_id, p.remind_period_no, p.plan_name,"
                         + " rp.id AS period_id, rp.period_no, rp.period_start, rp.period_end"
                         + " FROM uf_idp_plan p"
-                        + " JOIN uf_idp_review_period rp ON rp.plan_id = p.id AND rp.status = 1"
-                        + " WHERE p.status = 3 AND rp.period_start <= ?",
+                        + " JOIN uf_idp_review_period rp ON rp.plan_id = p.id AND rp.status = 0"
+                        + " WHERE p.status = 3 AND rp.period_start <= ?"
+                        + " AND rp.period_no = (SELECT MIN(rp2.period_no) FROM uf_idp_review_period rp2"
+                        + "     WHERE rp2.plan_id = p.id AND rp2.status = 0)",
                 today);
         for (Map<String, Object> row : rows) {
             try {
@@ -141,42 +139,6 @@ public class IdpScheduleJob {
                 "区间 " + periodNo + "（截止 " + periodEnd + "）复盘提醒已发送");
     }
 
-    // ================================================================ S2 复盘逾期
-
-    void scanReviewOverdue() {
-        LocalDate today = LocalDate.now();
-        // 截止已过且仍进行中 → 置 3；首次置 3 的计划给本人催办一条
-        List<Map<String, Object>> rows = jdbc.queryForList(
-                "SELECT rp.id, rp.plan_id, rp.period_no, rp.period_end, p.resource_id, p.plan_name"
-                        + " FROM uf_idp_review_period rp"
-                        + " JOIN uf_idp_plan p ON p.id = rp.plan_id"
-                        + " WHERE rp.status = 1 AND rp.review_deadline < ?", today);
-        for (Map<String, Object> row : rows) {
-            long periodId = ((Number) row.get("id")).longValue();
-            long planId = ((Number) row.get("plan_id")).longValue();
-            try {
-                int updated = jdbc.update(
-                        "UPDATE uf_idp_review_period SET status = 3 WHERE id = ? AND status = 1",
-                        periodId);
-                if (updated == 0) {
-                    continue; // 已被并发置 3（幂等）
-                }
-                pushService.writeSingle(((Number) row.get("resource_id")).longValue(), null,
-                        "IDP 复盘催办",
-                        "「" + row.get("plan_name") + "」区间 " + row.get("period_no")
-                                + " 的复盘已过截止日（" + row.get("period_end")
-                                + "），请尽快补填。",
-                        null, new AssessPushService.FillPaths("/idp/reviews/" + planId,
-                                "/m/idp/review/" + planId),
-                        AssessPushService.Hint.CLICK_AND_ENTRY);
-                writeLog(planId, "复盘逾期", null,
-                        "区间 " + row.get("period_no") + " 复盘已过截止日，置已逾期并催办");
-            } catch (Exception e) {
-                log.error("S2 逾期单区间失败 periodId={}", periodId, e);
-            }
-        }
-    }
-
     // ================================================================ S3 任务逾期
 
     void scanTaskOverdue() {
@@ -187,37 +149,6 @@ public class IdpScheduleJob {
                         + " WHERE status = 0 AND plan_due_date < ?", today);
         if (updated > 0) {
             log.info("S3 任务逾期判定：{} 条置已逾期", updated);
-        }
-    }
-
-    // ================================================================ S4 周期到收口
-
-    void scanPeriodEnd() {
-        LocalDate today = LocalDate.now();
-        // 末区间 = MAX(period_end)（v0.2.2：跳选后周期截止日可能无区间）。
-        // 末区间复盘已提交（status=2）但计划仍执行中 → 兜底收口（正常路径复盘提交时已闭环）
-        List<Map<String, Object>> rows = jdbc.queryForList(
-                "SELECT rp.plan_id, rp.period_no, rp.period_end"
-                        + " FROM uf_idp_review_period rp"
-                        + " JOIN uf_idp_plan p ON p.id = rp.plan_id"
-                        + " WHERE p.status = 3"
-                        + " AND rp.period_end = (SELECT MAX(rp2.period_end) FROM uf_idp_review_period rp2"
-                        + "     WHERE rp2.plan_id = rp.plan_id)"
-                        + " AND rp.status = 2"
-                        + " AND rp.period_end <= ?", today);
-        for (Map<String, Object> row : rows) {
-            long planId = ((Number) row.get("plan_id")).longValue();
-            try {
-                int updated = jdbc.update(
-                        "UPDATE uf_idp_plan SET status = 4, end_type = 1,"
-                                + " finish_time = SYSDATETIME(), update_time = SYSDATETIME()"
-                                + " WHERE id = ? AND status = 3", planId);
-                if (updated > 0) {
-                    writeLog(planId, "计划结束", null, "末区间验收完成，定时收口（周期到）");
-                }
-            } catch (Exception e) {
-                log.error("S4 收口单计划失败 planId={}", planId, e);
-            }
         }
     }
 

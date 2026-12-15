@@ -206,7 +206,7 @@ const routes: RouteRecordRaw[] = [
     meta: { title: '合并终稿', bare: true },
   },
   {
-    // 本人区间复盘（?periodId= 定区间，缺省取进行中）
+    // 本人区间复盘（?periodId= 定区间，缺省取当前复盘节点）
     path: '/idp/reviews/:planId',
     name: 'IdpReview',
     component: () => import('@/views/idp/IdpReview.vue'),

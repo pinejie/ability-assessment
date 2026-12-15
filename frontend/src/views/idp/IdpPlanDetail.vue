@@ -72,13 +72,13 @@
               <div class="idp-review-head">
                 <b>区间{{ p.periodNo }}</b>
                 <span class="idp-review-dates">{{ p.periodStart }} ~ {{ p.periodEnd }}</span>
-                <span :class="periodStatusCls(p.status)">{{ periodStatusName(p.status) }}</span>
+                <span :class="periodStatusCls(p)">{{ periodStatusName(p) }}</span>
                 <span class="idp-review-stat">任务 {{ p.taskDone }}/{{ p.taskTotal }} 完成</span>
                 <span class="idp-review-actions">
                   <el-button
                     v-if="p.canSelfReview"
                     link type="primary"
-                    @click="goReviewFill"
+                    @click="goReviewFill(p.periodId)"
                   >复盘</el-button>
                   <el-button
                     v-if="p.canEvaluate"
@@ -289,8 +289,9 @@ const openView = (p: IdpPeriodReviews) => {
   viewVisible.value = true
 }
 
-/** 区间进行中时点「复盘」：去填写页（页内自身会再判权限与状态） */
-const goReviewFill = () => router.push(`/idp/reviews/${planId.value}`)
+/** 未复盘区间点「复盘」：去填写页（任意未复盘区间均可，页内自身会再判权限与状态） */
+const goReviewFill = (periodId?: number) =>
+  router.push(periodId ? `/idp/reviews/${planId.value}?periodId=${periodId}` : `/idp/reviews/${planId.value}`)
 
 /** category 数字 → A/B/C 大类字母（1 在岗历练 / 2 他人辅导 / 3 课堂学习） */
 const catOf = (c?: number) => ({ 1: 'A', 2: 'B', 3: 'C' })[c ?? 1] ?? 'A'
@@ -340,10 +341,11 @@ const catBlocks = computed(() => {
 const detailStatusName = (s?: number) => TASK_STATUS[s ?? 0]?.name ?? '—'
 const detailStatusCls = (s?: number) => TASK_STATUS[s ?? 0]?.cls ?? 'is-blue'
 
-const periodStatusName = (s: number) =>
-  ({ 0: '未开始', 1: '进行中', 2: '已提交', 3: '已逾期' })[s] ?? '—'
-const periodStatusCls = (s: number) =>
-  ({ 0: 'st-off', 1: 'st-blue', 2: 'st-green', 3: 'st-orange' })[s] ?? ''
+/** 区间状态（两态模型 sql/82）：0 未复盘 / 1 已复盘；逾期未复盘的未提交区间读侧实时算 */
+const periodStatusName = (p: { status: number; overdue?: number }) =>
+  p.status === 1 ? '已复盘' : p.overdue === 1 ? '逾期未复盘' : '未复盘'
+const periodStatusCls = (p: { status: number; overdue?: number }) =>
+  p.status === 1 ? 'st-green' : p.overdue === 1 ? 'st-orange' : 'st-off'
 
 const fmt = (s?: string) => (s ? s.replace('T', ' ').slice(0, 16) : '')
 

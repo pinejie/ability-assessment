@@ -5,6 +5,7 @@ import lombok.Data;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Map;
 
 /**
  * IDP 复盘/评价读模型（接口 11/12/13，02 文档 §5.1）。
@@ -32,8 +33,12 @@ public final class IdpReviewVO {
         private LocalDate periodStart;
         private LocalDate periodEnd;
         private LocalDate reviewDeadline;
-        /** 0 未开始 / 1 进行中 / 2 已提交 / 3 已逾期 */
+        /** 0 未复盘 / 1 已复盘（2026-12-15 两态模型，见 sql/82） */
         private Integer status;
+        /** 逾期标记：1 已逾期 / 0 未逾期；从未提交的区间无落库值，读侧按今天 vs 复盘截止实时算 */
+        private Integer overdue;
+        /** 是否当前复盘节点（日期+状态实时算出的唯一答案；已复盘/无执行中计划为 false） */
+        private Boolean isCurrent;
         /** 本区间批次任务统计：total / done（status IN 1,3） */
         private Integer taskTotal;
         private Integer taskDone;
@@ -41,12 +46,40 @@ public final class IdpReviewVO {
         private ReviewHead selfReview;
         /** 责任人评价列表（未评为空列表） */
         private List<ReviewHead> responsibleReviews;
-        /** 本人可对该区间点「复盘」（我是培养对象、区间进行中且尚未提交复盘） */
+        /** 本人可对该区间点「复盘」（我是培养对象且该区间尚未提交复盘；任意未复盘区间均可，不限当前节点） */
         private Boolean canSelfReview;
-        /** 查看者可对该区间点「评价」（我是责任人且该区间尚未评过；列表行另带 taskId 供提交） */
+        /** 查看者可对该区间点「评价」（我是责任人、该区间已复盘且本人尚未评过） */
         private Boolean canEvaluate;
         /** 查看者可对该区间点「评价」时的提交载荷：本人负责的本区间任务 */
         private List<ReviewTaskRow> evaluableTasks;
+        /** 本区间批次任务快照全量（执行跟踪块状展示用） */
+        private List<TrackTaskRow> trackTasks;
+    }
+
+    /** 执行跟踪展示用：任务全量快照 + 复盘填写（生成时快照不可变，读侧直接透出） */
+    @Data
+    public static class TrackTaskRow {
+        private Long taskId;
+        /** 能力项 */
+        private String itemName;
+        /** 培养类别：1 在岗历练 / 2 他人辅导 / 3 课堂学习 */
+        private Integer category;
+        /** 具体内容 */
+        private String content;
+        /** 衡量标准 */
+        private String measure;
+        /** 计划完成时间 */
+        private LocalDate planDueDate;
+        /** 责任人姓名列表 */
+        private List<String> owners;
+        /** 0 进行中 / 1 已完成 / 2 已逾期 / 3 逾期完成 */
+        private Integer status;
+        private LocalDate finishDate;
+        /** 本人复盘该任务：0/1 + 备注（未复盘为 null） */
+        private Integer selfResult;
+        private String selfComment;
+        /** 责任人评价该任务的备注（reviewId → comment；未评为空 map） */
+        private Map<Long, String> responsibleComments;
     }
 
     /** 一条复盘/评价头 + 逐任务行 */

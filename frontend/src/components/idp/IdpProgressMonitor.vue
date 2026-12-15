@@ -434,41 +434,43 @@
         </div>
       </template>
 
-      <!-- 执行跟踪：按复盘区间（二级节点）展示具体内容，点区间小点同样落到这里 -->
+      <!-- 执行跟踪：按复盘区间（二级节点）展示任务块状卡片，点区间小点同样落到这里 -->
       <template v-if="stageKey === 'track'">
         <template v-if="selectedReview">
           <div class="idp-nd-card">
             <h4 class="idp-nd-card-title">
               {{ selectedReview.periodNo === 0 ? '区间' : `区间${selectedReview.periodNo}` }}
               <span class="idp-nd-draft-time">{{ selectedReview.periodStart }} ~ {{ selectedReview.periodEnd }}</span>
-              <span :class="periodCls(selectedReview.status)" class="idp-nd-track-state">{{ periodName(selectedReview.status) }}</span>
+              <span :class="periodCls(selectedReview)" class="idp-nd-track-state">{{ periodName(selectedReview) }}</span>
               <span class="idp-nd-draft-time">任务 {{ selectedReview.taskDone }}/{{ selectedReview.taskTotal }} 完成</span>
             </h4>
-            <div v-if="selectedReview.selfReview" class="idp-nd-track-review">
-              <div class="idp-nd-track-review-head">
-                本人复盘 · {{ selectedReview.selfReview.reviewerName }}
-                <time>{{ fmtTime(selectedReview.selfReview.submitTime) }}</time>
+            <!-- 任务卡片：与填报页发展计划行卡同款字段 -->
+            <div v-if="trackTasks(selectedReview).length" class="idp-nd-track-cards">
+              <div v-for="t in trackTasks(selectedReview)" :key="t.taskId" class="idp-nd-track-card">
+                <div class="idp-nd-track-card-top">
+                  <span class="idp-nd-track-item">{{ t.itemName }}</span>
+                  <span class="idp-nd-track-status" :class="taskCls(t.status)">{{ taskName(t.status) }}</span>
+                </div>
+                <p class="idp-nd-track-content">{{ t.content }}</p>
+                <div class="idp-nd-track-meta">
+                  <span>衡量标准：{{ t.measure || '—' }}</span>
+                  <span>计划完成时间：{{ t.planDueDate || '—' }}</span>
+                  <span>责任人：{{ t.owners?.length ? t.owners.join('、') : '—' }}</span>
+                </div>
+                <!-- 本人/责任人填写的复盘内容 -->
+                <div v-if="t.selfResult != null || t.selfComment" class="idp-nd-track-fill">
+                  <span class="idp-nd-track-fill-tag">本人</span>
+                  <b :class="t.selfResult === 1 ? 'is-green' : 'is-blue'">{{ t.selfResult === 1 ? '✓ 已完成' : '○ 进行中' }}</b>
+                  <span v-if="t.selfComment">{{ t.selfComment }}</span>
+                </div>
+                <div v-for="c in respFills(selectedReview, t)" :key="c.reviewId" class="idp-nd-track-fill is-resp">
+                  <span class="idp-nd-track-fill-tag is-resp">责任人</span>
+                  <span>{{ c.name }}</span>
+                  <span v-if="c.comment">{{ c.comment }}</span>
+                </div>
               </div>
-              <p v-if="selectedReview.selfReview.content" class="idp-nd-track-content">{{ selectedReview.selfReview.content }}</p>
-              <ul class="idp-nd-track-items">
-                <li v-for="it in selectedReview.selfReview.items" :key="it.taskId">
-                  <b :class="it.result === 1 ? 'is-green' : 'is-blue'">{{ it.result === 1 ? '✓' : '○' }}</b>
-                  {{ it.comment || (it.result === 1 ? '完成' : '进行中') }}
-                </li>
-              </ul>
             </div>
-            <div v-for="r in selectedReview.responsibleReviews" :key="r.reviewId" class="idp-nd-track-review is-resp">
-              <div class="idp-nd-track-review-head">
-                责任人评价 · {{ r.displayName ?? r.reviewerName }}
-                <time>{{ fmtTime(r.submitTime) }}</time>
-              </div>
-              <ul class="idp-nd-track-items">
-                <li v-for="it in r.items" :key="it.taskId">{{ it.comment }}</li>
-              </ul>
-            </div>
-            <p v-if="!selectedReview.selfReview && !selectedReview.responsibleReviews?.length" class="idp-nd-empty">
-              本区间暂无复盘记录
-            </p>
+            <p v-else class="idp-nd-empty">本区间暂无任务</p>
           </div>
         </template>
         <p v-else-if="!periodDots.length" class="idp-nd-empty">该计划没有复盘区间</p>
@@ -498,7 +500,7 @@
  * 作废计划：进度条仍完整展示（走到哪一步停在哪），红点置尾。
  */
 import { computed, ref, watch } from 'vue'
-import type { IdpDetailRow, IdpLogRow, IdpOwnerRef, IdpPeriodReviews, IdpPeriodRow, IdpPlanDetail } from '@/types/idp'
+import type { IdpDetailRow, IdpLogRow, IdpOwnerRef, IdpPeriodReviews, IdpPeriodRow, IdpPlanDetail, IdpTrackTaskRow } from '@/types/idp'
 
 const props = defineProps<{
   logs: IdpLogRow[] | null | undefined
@@ -792,7 +794,7 @@ const fillCompactBlocks = computed(() => {
 
 /* —— 复盘区间链（执行跟踪节点展开） —— */
 
-/** 区间状态：0 未开始 / 1 进行中 / 2 已提交 / 3 已逾期 */
+/** 区间展示态（两态模型 sql/82）：todo 未复盘 / current 当前节点 / done 已复盘 / overdue 逾期未复盘 */
 type PeriodState = 'todo' | 'current' | 'done' | 'overdue'
 interface PeriodDot {
   periodNo: number
@@ -803,7 +805,11 @@ interface PeriodDot {
   title: string
 }
 
-const PERIOD_NAMES: Record<number, string> = ({ 0: '未开始', 1: '进行中', 2: '已提交', 3: '已逾期' })
+/** 状态+逾期 → 名称（未提交的逾期值是读侧实时算的） */
+const periodStateName = (p: Pick<IdpPeriodRow, 'status' | 'overdue'>) => {
+  if (p.status === 1) return '已复盘'
+  return p.overdue === 1 ? '逾期未复盘' : '未复盘'
+}
 
 /** 执行阶段才展示区间链 */
 const showPeriods = computed(
@@ -820,14 +826,18 @@ const periodLabel = (p: IdpPeriodRow) => {
 
 const periodDots = computed<PeriodDot[]>(() =>
   (props.periods ?? []).map((p) => {
-    const state: PeriodState = p.status === 2 ? 'done' : p.status === 3 ? 'overdue' : p.status === 1 ? 'current' : 'todo'
+    // 已复盘固定 done；未复盘：后端算出的当前节点标 current，过截止标 overdue，其余 todo
+    let state: PeriodState = 'todo'
+    if (p.status === 1) state = 'done'
+    else if (p.isCurrent) state = 'current'
+    else if (p.overdue === 1) state = 'overdue'
     return {
       periodNo: p.periodNo,
       label: periodLabel(p),
       start: p.periodStart,
       end: p.periodEnd,
       state,
-      title: `${periodLabel(p)}（${p.periodStart} ~ ${p.periodEnd}）：${PERIOD_NAMES[p.status] ?? '—'}`,
+      title: `${periodLabel(p)}（${p.periodStart} ~ ${p.periodEnd}）：${periodStateName(p)}`,
     }
   }),
 )
@@ -862,8 +872,27 @@ const selectedReview = computed<IdpPeriodReviews | null>(() => {
   return props.reviews?.find((r) => r.periodNo === no) ?? null
 })
 
-const periodName = (s: number) => ({ 0: '未开始', 1: '进行中', 2: '已提交', 3: '已逾期' })[s] ?? '—'
-const periodCls = (s: number) => ({ 0: 'st-off', 1: 'st-blue', 2: 'st-green', 3: 'st-orange' })[s] ?? ''
+/** 区间状态+逾期 → 名称/色（两态模型：0 未复盘 / 1 已复盘；逾期另看 overdue） */
+const periodName = (p: Pick<IdpPeriodRow, 'status' | 'overdue'>) => periodStateName(p)
+const periodCls = (p: Pick<IdpPeriodRow, 'status' | 'overdue'>) => {
+  if (p.status === 1) return 'st-green'
+  return p.overdue === 1 ? 'st-orange' : 'st-off'
+}
+
+/** 任务状态名/色（与详情页发展计划行卡同一套）：0 进行中 / 1 已完成 / 2 已逾期 / 3 逾期完成 */
+const taskName = (s?: number) => ({ 0: '进行中', 1: '已完成', 2: '已逾期', 3: '逾期完成' })[s ?? 0] ?? '—'
+const taskCls = (s?: number) => ({ 0: 'st-blue', 1: 'st-green', 2: 'st-orange', 3: 'st-ink' })[s ?? 0] ?? ''
+
+/** 本区间任务快照行（后端未升级/无数据时为空数组） */
+const trackTasks = (r: IdpPeriodReviews) => r.trackTasks ?? []
+
+/** 该任务的责任人评价内容（responsibleComments 按 reviewId 对号到评价人展示名） */
+const respFills = (r: IdpPeriodReviews, t: IdpTrackTaskRow) => {
+  const map = t.responsibleComments ?? {}
+  return (r.responsibleReviews ?? [])
+    .filter((h) => map[h.reviewId])
+    .map((h) => ({ reviewId: h.reviewId, name: h.displayName ?? h.reviewerName, comment: map[h.reviewId] }))
+}
 </script>
 
 <style scoped>
@@ -1069,7 +1098,7 @@ const periodCls = (s: number) => ({ 0: 'st-off', 1: 'st-blue', 2: 'st-green', 3:
 .idp-pg-rail-item:hover .idp-pg-rail-dot {
   transform: scale(1.15);
 }
-/* 未开始的区间不可点 */
+/* 未复盘且非当前节点的区间可看不可选（todo：将来才能复盘） */
 .idp-pg-rail-item.is-todo {
   cursor: not-allowed;
 }
@@ -1462,56 +1491,82 @@ const periodCls = (s: number) => ({ 0: 'st-off', 1: 'st-blue', 2: 'st-green', 3:
 .st-orange {
   color: #d25f00;
 }
-.idp-nd-track-review {
-  padding: 8px 0 12px;
+.st-ink {
+  color: var(--color-text, #1d2129);
 }
-.idp-nd-track-review + .idp-nd-track-review {
-  border-top: 1px solid var(--color-border-light, #f0f1f3);
-}
-.idp-nd-track-review-head {
+/* —— 执行跟踪：任务块状卡片（与填报页发展计划行卡同字段） —— */
+.idp-nd-track-cards {
   display: flex;
-  align-items: baseline;
+  flex-direction: column;
   gap: 10px;
+  margin-top: 10px;
+}
+.idp-nd-track-card {
+  background: var(--color-fill-1, #f7f8fa);
+  border-radius: 8px;
+  padding: 10px 14px 12px;
+}
+.idp-nd-track-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.idp-nd-track-item {
   font-size: 13px;
   font-weight: 600;
   color: var(--color-text, #1d2129);
 }
-.idp-nd-track-review-head time {
+.idp-nd-track-status {
+  flex-shrink: 0;
   font-size: 12px;
-  font-weight: 400;
-  color: var(--color-text-muted, #86909c);
+  font-weight: 500;
 }
-.idp-nd-track-review.is-resp {
-  background: #f7f9fd;
-  border-radius: 8px;
-  padding: 8px 12px 10px;
-  margin-top: 8px;
+.idp-nd-track-card .idp-nd-track-content {
+  margin: 4px 0 6px;
 }
-.idp-nd-track-content {
-  margin: 6px 0;
-  font-size: 13px;
-  color: var(--color-text-secondary, #4e5969);
-  line-height: 1.7;
-}
-.idp-nd-track-items {
-  list-style: none;
-  margin: 6px 0 0;
-  padding: 0;
+.idp-nd-track-meta {
   display: flex;
-  flex-direction: column;
-  gap: 4px;
-  font-size: 13px;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  font-size: 12px;
   color: var(--color-text-secondary, #4e5969);
 }
-.idp-nd-track-items b {
-  font-weight: 600;
-  margin-right: 6px;
+.idp-nd-track-fill {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--color-border-light, #e5e6eb);
+  font-size: 12px;
+  color: var(--color-text-secondary, #4e5969);
+  line-height: 1.6;
 }
-.idp-nd-track-items b.is-green {
+.idp-nd-track-fill b {
+  font-weight: 600;
+  flex-shrink: 0;
+}
+.idp-nd-track-fill b.is-green {
   color: #2f8a52;
 }
-.idp-nd-track-items b.is-blue {
+.idp-nd-track-fill b.is-blue {
   color: var(--color-primary, #2563eb);
+}
+.idp-nd-track-fill-tag {
+  flex-shrink: 0;
+  font-size: 12px;
+  color: var(--color-text-muted, #86909c);
+  background: #fff;
+  border: 1px solid var(--color-border-light, #e5e6eb);
+  border-radius: 3px;
+  padding: 0 6px;
+  line-height: 20px;
+}
+.idp-nd-track-fill-tag.is-resp {
+  color: #d25f00;
+  border-color: #f7c8a8;
+  background: #fdf3ea;
 }
 .idp-nd-facts {
   display: flex;

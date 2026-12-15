@@ -124,12 +124,12 @@ export const getIdpReviews = (id: number): Promise<IdpReviewsView> => {
   return request.get(`/idp/plans/${id}/reviews`)
 }
 
-/** 复盘填写页数据（接口 12 前置）：不传 periodId 返回当前进行中区间 */
+/** 复盘填写页数据（接口 12 前置）：不传 periodId 返回当前复盘节点（日期+状态实时算） */
 export const getIdpReviewFill = (planId: number, periodId?: number): Promise<IdpReviewFillView> => {
   return request.get(`/idp/plans/${planId}/reviews/fill`, { params: { periodId } })
 }
 
-/** 提交区间复盘（接口 12）：判逾期态 + 进度 +1/N + 结转 */
+/** 提交区间复盘（接口 12）：任意未复盘区间可提交，提交时落逾期判定 + 总进度 +1/N */
 export const submitIdpReview = (
   planId: number,
   data: IdpSelfReviewRequest,

@@ -39,7 +39,7 @@
         class="m-idp-action is-primary"
         @click="router.push(`/m/idp/plan/${planId}/fill`)"
       >填写发展计划</button>
-      <!-- 执行中：本人可复盘时给主按钮，不带 periodId 自动进当前进行中区间 -->
+      <!-- 执行中：本人给主按钮，不带 periodId 自动进当前复盘节点（后端日期+状态实时算） -->
       <button
         v-if="isSelf && detail.status === 3"
         class="m-idp-action is-primary"
@@ -118,7 +118,7 @@
                 <span class="m-idp-rev-dates">{{ p.periodStart }} ~ {{ p.periodEnd }}</span>
               </div>
               <div class="m-idp-rev-sub">
-                <span :class="['m-idp-status', periodCls(p.status)]">{{ periodName(p.status) }}</span>
+                <span :class="['m-idp-status', periodCls(p)]">{{ periodName(p) }}</span>
                 <span class="m-idp-rev-stat">任务 {{ p.taskDone }}/{{ p.taskTotal }} 完成</span>
               </div>
             </div>
@@ -249,10 +249,11 @@ const isSelf = computed(() =>
 
 const statusName = (s: number) =>
   ({ 0: '待上级填写', 1: '双方填写中', 2: '待合并', 3: '执行中', 4: '已结束', 5: '已作废' })[s] ?? '—'
-const periodName = (s: number) =>
-  ({ 0: '未开始', 1: '进行中', 2: '已提交', 3: '已逾期' })[s] ?? '—'
-const periodCls = (s: number) =>
-  ({ 0: 'st-0', 1: 'st-1', 2: 'st-3', 3: 'st-2' })[s] ?? ''
+/** 区间状态（两态模型 sql/82）：0 未复盘 / 1 已复盘；逾期未复盘的未提交区间读侧实时算 */
+const periodName = (p: { status: number; overdue?: number }) =>
+  p.status === 1 ? '已复盘' : p.overdue === 1 ? '逾期未复盘' : '未复盘'
+const periodCls = (p: { status: number; overdue?: number }) =>
+  p.status === 1 ? 'st-3' : p.overdue === 1 ? 'st-2' : 'st-0'
 const taskName = (s?: number) =>
   ({ 0: '进行中', 1: '已完成', 2: '已逾期', 3: '逾期完成' })[s ?? 0] ?? '—'
 const taskCls = (s?: number) =>
@@ -324,7 +325,7 @@ const toggleEval = (periodId: number) => {
   }
 }
 
-/** 区间进行中时点「复盘」：去移动复盘填写页（页内自身会再判权限与状态） */
+/** 未复盘区间点「复盘」：去移动复盘填写页（任意未复盘区间均可，页内自身会再判权限与状态） */
 const goReview = (periodId: number) =>
   router.push(`/m/idp/review/${planId.value}?periodId=${periodId}`)
 

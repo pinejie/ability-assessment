@@ -19,19 +19,14 @@
             结束原因：{{ detail.endReason }}
           </span>
         </div>
-        <!-- 本人/上级操作条（2026-12-15 补齐，与移动端详情页同条件）：
-             状态 0 上级填第一部分；1 双方各填；2 上级合并；3 本人复盘。
-             后端各接口自身有角色校验，按钮只是把已有的移动端入口在 PC 补齐 -->
-        <div v-if="detailActions.length" class="idp-detail-actions is-flow">
-          <el-button
-            v-for="a in detailActions" :key="a.label"
-            type="primary" @click="a.go()"
-          >{{ a.label }}</el-button>
-        </div>
       </div>
 
-      <!-- Tab：进度监控 / 发展计划 / 复盘记录 -->
-      <el-tabs v-model="tab" class="idp-detail-tabs">
+      <!-- Tab：进度监控 / 发展计划 / 复盘记录。
+           本人/上级流程操作条与 tab 同行右侧（2026-12-15 补齐，与移动端详情页同条件）：
+           状态 0 上级填第一部分；1 双方各填；2 上级合并；3 本人复盘。
+           后端各接口自身有角色校验，按钮只是把已有的移动端入口在 PC 补齐 -->
+      <div class="idp-detail-tabs-wrap">
+        <el-tabs v-model="tab" class="idp-detail-tabs">
         <el-tab-pane label="进度监控" name="logs">
           <IdpProgressMonitor
             :logs="detail.logs"
@@ -132,6 +127,13 @@
         </el-tab-pane>
 
       </el-tabs>
+        <div v-if="detailActions.length" class="idp-detail-actions is-flow">
+          <el-button
+            v-for="a in detailActions" :key="a.label"
+            type="primary" @click="a.go()"
+          >{{ a.label }}</el-button>
+        </div>
+      </div>
 
       <!-- HR 操作条（已结束/作废后只读）。撤回/手动提前结束只从列表页走（2026-12-10/16），详情页不重复给入口 -->
       <div v-if="isHr && detail.status === 5" class="idp-detail-actions">
@@ -682,9 +684,20 @@ const confirmDelete = () => {
   display: flex;
   gap: 10px;
 }
-/* 头部流程操作条（本人/上级入口，2026-12-15）：贴基本信息行下，与 HR 操作条同款样式 */
+/* 流程操作条（本人/上级入口，2026-12-15）：与 tab 行同行，绝对定位到右侧；
+   el-tabs 2.14 无 extra 插槽，用 wrap 相对定位实现 */
+.idp-detail-tabs-wrap {
+  position: relative;
+}
 .idp-detail-actions.is-flow {
-  margin-top: 12px;
+  position: absolute;
+  top: 0;
+  right: 0;
+  margin-top: 0;
+  transform: translateY(-6px); /* 与 tab 文字基线对齐 */
+}
+.idp-detail-tabs :deep(.el-tabs__header) {
+  margin-right: 0; /* 按钮压在右侧时 tab 不用留白 */
 }
 .idp-dialog-note {
   margin: 0 0 10px;

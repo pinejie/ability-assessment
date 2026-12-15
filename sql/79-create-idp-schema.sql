@@ -266,8 +266,11 @@ CREATE TABLE dbo.uf_idp_review (
 );
 END
 GO
-IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'UX_idp_review' AND object_id = OBJECT_ID('dbo.uf_idp_review'))
-    CREATE UNIQUE INDEX UX_idp_review ON dbo.uf_idp_review(plan_id, period_id, reviewer_id, reviewer_role);
+-- 2026-12-15 责任人评价改任务粒度：同区间可多次提交（每次评没评过的任务），
+-- 区间+责任人+角色的唯一索引删除（已从生产库删除）；防重靠 UX_idp_review_item
+-- （review_id, task_id 唯一）+ 提交前明细行存在性检查。
+-- IF NOT EXISTS (SELECT 1 FROM sys.indexes WHERE name = 'UX_idp_review' AND object_id = OBJECT_ID('dbo.uf_idp_review'))
+--     CREATE UNIQUE INDEX UX_idp_review ON dbo.uf_idp_review(plan_id, period_id, reviewer_id, reviewer_role);
 GO
 
 -- ------------------------------------------------------------

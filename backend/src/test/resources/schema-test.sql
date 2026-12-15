@@ -542,7 +542,6 @@ CREATE TABLE IF NOT EXISTS uf_idp_review (
     content CLOB,
     submit_time TIMESTAMP DEFAULT SYSDATETIME() NOT NULL
 );
-CREATE UNIQUE INDEX IF NOT EXISTS UX_idp_review ON uf_idp_review(plan_id, period_id, reviewer_id, reviewer_role);
 
 CREATE TABLE IF NOT EXISTS uf_idp_review_item (
     id BIGINT AUTO_INCREMENT PRIMARY KEY,

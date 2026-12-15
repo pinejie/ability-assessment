@@ -796,16 +796,18 @@ public class IdpReviewServiceImpl implements IdpReviewService {
             return List.of();
         }
 
-        // 已评判定：本人（责任人）在这些区间是否提交过 reviewer_role=2 的评价头
+        // 已评判定（2026-12-15 改任务粒度）：本人在这些计划里提交过的评价明细行
+        // ——行存在=该任务真的评过；区间里提交过评价头但没给这条任务写行的仍可评
         Set<String> evaluated = new HashSet<>();
         List<Long> planIds = rows.stream().map(TaskCtx::planId).distinct().toList();
         List<Object> evalArgs = new ArrayList<>(List.of(ROLE_RESPONSIBLE, uid));
         evalArgs.addAll(planIds);
-        jdbc.query("SELECT plan_id, period_id FROM uf_idp_review"
-                        + " WHERE reviewer_role = ? AND reviewer_id = ? AND plan_id IN ("
+        jdbc.query("SELECT r.plan_id, i.task_id FROM uf_idp_review r"
+                        + " JOIN uf_idp_review_item i ON i.review_id = r.id"
+                        + " WHERE r.reviewer_role = ? AND r.reviewer_id = ? AND r.plan_id IN ("
                         + joinPlaceholders(planIds.size()) + ")",
                 rs -> {
-                    evaluated.add(rs.getLong("plan_id") + ":" + rs.getLong("period_id"));
+                    evaluated.add(rs.getLong("plan_id") + ":" + rs.getLong("task_id"));
                 },
                 evalArgs.toArray());
 
@@ -841,7 +843,7 @@ public class IdpReviewServiceImpl implements IdpReviewService {
             row.setPlanDueDate(task.getPlanDueDate());
             row.setFinishDate(task.getFinishDate());
             row.setStatus(task.getStatus());
-            row.setEvaluated(evaluated.contains(ctx.planId() + ":" + ctx.periodId()));
+            row.setEvaluated(evaluated.contains(ctx.planId() + ":" + ctx.taskId()));
             result.add(row);
         }
         return result;
@@ -902,6 +904,21 @@ public class IdpReviewServiceImpl implements IdpReviewService {
                     "评价列表里含非本人负责的任务");
         }
 
+        // 已评过（明细行存在）的任务不允许再评——2026-12-15 记账改任务粒度：
+        // 同一区间可多次提交，每次只评没评过的任务（明细行唯一索引兜底并发）
+        List<Object> doneArgs = new ArrayList<>(List.of(plan.getId(), uid, ROLE_RESPONSIBLE));
+        doneArgs.addAll(distinctTaskIds);
+        Integer alreadyDone = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM uf_idp_review_item i"
+                        + " JOIN uf_idp_review r ON r.id = i.review_id"
+                        + " WHERE r.plan_id = ? AND r.reviewer_id = ? AND r.reviewer_role = ?"
+                        + " AND i.task_id IN (" + joinPlaceholders(distinctTaskIds.size()) + ")",
+                Integer.class, doneArgs.toArray());
+        if (alreadyDone != null && alreadyDone > 0) {
+            throw new BusinessException(IdpPlanServiceImpl.ERR_DUPLICATE,
+                    "所选任务中有已评过的，请刷新后只评未评的任务");
+        }
+
         IdpReview review = new IdpReview();
         review.setDimensionId(plan.getDimensionId());
         review.setPlanId(plan.getId());
@@ -910,12 +927,7 @@ public class IdpReviewServiceImpl implements IdpReviewService {
         review.setReviewerRole(ROLE_RESPONSIBLE);
         review.setContent(null);
         review.setSubmitTime(LocalDateTime.now());
-        try {
-            reviewMapper.insert(review);
-        } catch (org.springframework.dao.DuplicateKeyException e) {
-            throw new BusinessException(IdpPlanServiceImpl.ERR_DUPLICATE,
-                    "该区间已提交过评价（每区间每责任人一次）");
-        }
+        reviewMapper.insert(review);
         for (IdpReviewDTO.ResponsibleReviewItem item : items) {
             IdpReviewItem row = new IdpReviewItem();
             row.setDimensionId(plan.getDimensionId());
@@ -923,7 +935,12 @@ public class IdpReviewServiceImpl implements IdpReviewService {
             row.setTaskId(item.getTaskId());
             row.setResult(null);
             row.setComment(item.getComment());
-            reviewItemMapper.insert(row);
+            try {
+                reviewItemMapper.insert(row);
+            } catch (org.springframework.dao.DuplicateKeyException e) {
+                throw new BusinessException(IdpPlanServiceImpl.ERR_DUPLICATE,
+                        "所选任务中有已评过的，请刷新后只评未评的任务");
+            }
         }
         writeLog(plan.getId(), "责任人评价", uid,
                 "区间 " + period.getPeriodNo() + "（" + period.getPeriodStart()

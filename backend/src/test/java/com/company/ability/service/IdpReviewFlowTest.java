@@ -579,11 +579,39 @@ class IdpReviewFlowTest {
         assertEquals(1, mine.get(0).getPeriodNo());
         assertEquals("张被测", mine.get(0).getResourceName());
 
-        // 提交评价后（评价按 plan:period 记一次）→ 全部已评
+        // 提交评价后（2026-12-15 改任务粒度记账）→ 评过的那条已评，另一条仍可补评
         reviewService.submitResponsibleReview(responsibleReq());
         List<IdpReviewVO.ResponsibleTaskRow> after = reviewService.responsibleTasks();
         assertEquals(2, after.size());
-        assertTrue(after.get(0).getEvaluated());
+        Long firstTaskId = jdbc.queryForObject(
+                "SELECT id FROM uf_idp_task WHERE plan_id = ? AND period_id = ? AND sort = 1",
+                Long.class, planId, periodId(1));
+        for (IdpReviewVO.ResponsibleTaskRow r : after) {
+            if (r.getTaskId().equals(firstTaskId)) {
+                assertTrue(r.getEvaluated(), "评过的任务置已评");
+            } else {
+                assertFalse(r.getEvaluated(), "没评的任务仍可补评");
+            }
+        }
+
+        // 补评另一条：同区间第二次提交合法；再评已评过的 → 40905
+        Long secondTaskId = jdbc.queryForObject(
+                "SELECT id FROM uf_idp_task WHERE plan_id = ? AND period_id = ? AND sort = 2",
+                Long.class, planId, periodId(1));
+        IdpReviewDTO.ResponsibleReviewRequest second = new IdpReviewDTO.ResponsibleReviewRequest();
+        second.setPlanId(planId);
+        second.setPeriodId(periodId(1));
+        IdpReviewDTO.ResponsibleReviewItem secondItem = new IdpReviewDTO.ResponsibleReviewItem();
+        secondItem.setTaskId(secondTaskId);
+        secondItem.setComment("补评");
+        second.setItems(List.of(secondItem));
+        reviewService.submitResponsibleReview(second);
+        List<IdpReviewVO.ResponsibleTaskRow> allDone = reviewService.responsibleTasks();
+        assertTrue(allDone.stream().allMatch(IdpReviewVO.ResponsibleTaskRow::getEvaluated),
+                "两条都评过后全部已评");
+        BusinessException dup = assertThrows(BusinessException.class,
+                () -> reviewService.submitResponsibleReview(second));
+        assertEquals(40901, dup.getCode());
 
         // 非责任人看不到
         PaTestData.loginAs(PaTestData.RATER_B, "zhaoyi");

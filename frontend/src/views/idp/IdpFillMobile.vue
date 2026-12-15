@@ -30,7 +30,8 @@
           </p>
           <button v-if="!draft.withdrawUsed" class="m-idp-action is-plain" :disabled="acting"
                   @click="withdraw">撤回重新编辑</button>
-          <button class="m-idp-action is-plain" @click="router.replace(`/m/idp/plan/${planId}`)">
+          <button class="m-idp-action is-plain"
+                  @click="router.replace(`/m/idp/plan/${planId}${maskSelf ? '?maskSelf=1' : ''}`)">
             返回详情
           </button>
         </div>
@@ -151,6 +152,8 @@ interface EditRow {
 const route = useRoute()
 const router = useRouter()
 const planId = computed(() => Number(route.params.id))
+/** 我的发展链路进来的脱敏口径（2026-12-15）：回详情时原样带回；菜单/推送进来则无 */
+const maskSelf = computed(() => route.query.maskSelf === '1')
 
 const loading = ref(true)
 const draft = ref<IdpMyDraft | null>(null)

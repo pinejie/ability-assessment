@@ -26,24 +26,24 @@
       <button
         v-if="isLeader && detail.status === 0"
         class="m-idp-action is-primary"
-        @click="router.push(`/m/idp/plan/${planId}/part1`)"
+        @click="router.push(`/m/idp/plan/${planId}/part1${maskSelf ? '?maskSelf=1' : ''}`)"
       >填写第一部分</button>
       <button
         v-if="isLeader && detail.status === 2"
         class="m-idp-action is-primary"
-        @click="router.push(`/m/idp/plan/${planId}/merge`)"
+        @click="router.push(`/m/idp/plan/${planId}/merge${maskSelf ? '?maskSelf=1' : ''}`)"
       >去合并</button>
       <!-- 双方填写中：本人/上级各填各的草稿，直达移动填写页 -->
       <button
         v-if="(isLeader || isSelf) && detail.status === 1"
         class="m-idp-action is-primary"
-        @click="router.push(`/m/idp/plan/${planId}/fill`)"
+        @click="router.push(`/m/idp/plan/${planId}/fill${maskSelf ? '?maskSelf=1' : ''}`)"
       >填写发展计划</button>
       <!-- 执行中：本人给主按钮，不带 periodId 自动进当前复盘节点（后端日期+状态实时算） -->
       <button
         v-if="isSelf && detail.status === 3"
         class="m-idp-action is-primary"
-        @click="router.push(`/m/idp/review/${planId}`)"
+        @click="router.push(`/m/idp/review/${planId}${maskSelf ? '?maskSelf=1' : ''}`)"
       >去复盘</button>
 
       <!-- 三个区块：进度监控 / 发展计划 / 复盘记录（内容与 PC 详情页一致，布局重排为移动优先） -->
@@ -226,6 +226,8 @@ const route = useRoute()
 const router = useRouter()
 const userStore = useUserStore()
 const planId = computed(() => Number(route.params.id))
+/** 我的发展口径（2026-12-15）：?maskSelf=1 → 本人视角责任人脱敏；菜单「我的计划」/推送进来则无此参数，看真名 */
+const maskSelf = computed(() => route.query.maskSelf === '1')
 
 const loading = ref(true)
 const detail = ref<IdpPlanDetail | null>(null)
@@ -270,7 +272,7 @@ const load = async () => {
     detail.value = await getIdpPlan(planId.value)
     if (detail.value.status >= 3) {
       try {
-        reviews.value = await getIdpReviews(planId.value)
+        reviews.value = await getIdpReviews(planId.value, maskSelf.value)
       } catch { reviews.value = null }
     }
   } catch {
@@ -325,9 +327,9 @@ const toggleEval = (periodId: number) => {
   }
 }
 
-/** 未复盘区间点「复盘」：去移动复盘填写页（任意未复盘区间均可，页内自身会再判权限与状态） */
+/** 未复盘区间点「复盘」：去移动复盘填写页（任意未复盘区间均可，页内自身会再判权限与状态）；maskSelf 原样带回 */
 const goReview = (periodId: number) =>
-  router.push(`/m/idp/review/${planId.value}?periodId=${periodId}`)
+  router.push(`/m/idp/review/${planId.value}?periodId=${periodId}${maskSelf.value ? '&maskSelf=1' : ''}`)
 
 /** 评价提交：只提留言非空的（整条不评=不调接口，与 PC 弹窗/待我评价页同约定） */
 const doEval = async (p: IdpPeriodReviews) => {
@@ -343,7 +345,7 @@ const doEval = async (p: IdpPeriodReviews) => {
     await submitIdpResponsibleReview({ planId: planId.value, periodId: p.periodId, items })
     ElMessage.success('评价已提交')
     evalPeriodId.value = null
-    reviews.value = await getIdpReviews(planId.value)
+    reviews.value = await getIdpReviews(planId.value, maskSelf.value)
   } finally {
     evaluating.value = false
   }

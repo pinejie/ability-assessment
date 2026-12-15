@@ -169,7 +169,7 @@ class IdpReviewFlowTest {
         PaTestData.loginAs(SELF, "zhangbc");
         // 区间①提交 → 当前节点走到区间②（日期未命中 2026 头三个月，走最老欠账）
         reviewService.submitSelfReview(planId, allInProgress(reviewService.reviewFill(planId, null)));
-        IdpReviewVO.ReviewsView view = reviewService.reviews(planId);
+        IdpReviewVO.ReviewsView view = reviewService.reviews(planId, false);
         IdpReviewVO.PeriodReviews p2 = view.getPeriods().stream()
                 .filter(p -> p.getPeriodNo() == 2).findFirst().orElseThrow();
         assertTrue(p2.getIsCurrent(), "区间②成为当前复盘节点");
@@ -436,7 +436,7 @@ class IdpReviewFlowTest {
 
         // 本人视角
         PaTestData.loginAs(SELF, "zhangbc");
-        IdpReviewVO.ReviewsView view = reviewService.reviews(planId);
+        IdpReviewVO.ReviewsView view = reviewService.reviews(planId, false);
         assertEquals(3, view.getPeriods().size());
         IdpReviewVO.PeriodReviews p1 = view.getPeriods().get(0);
         assertEquals(1, p1.getStatus(), "区间①已复盘（两态）");
@@ -452,18 +452,18 @@ class IdpReviewFlowTest {
 
         // 上级/责任人/HR 都可读
         PaTestData.loginAs(LEADER, "u" + LEADER);
-        assertEquals(3, reviewService.reviews(planId).getPeriods().size());
+        assertEquals(3, reviewService.reviews(planId, false).getPeriods().size());
         PaTestData.loginAs(OWNER, "wangjia");
-        assertEquals(3, reviewService.reviews(planId).getPeriods().size());
+        assertEquals(3, reviewService.reviews(planId, false).getPeriods().size());
         PaTestData.loginAs(HR, "hr-admin");
-        assertEquals(3, reviewService.reviews(planId).getPeriods().size());
+        assertEquals(3, reviewService.reviews(planId, false).getPeriods().size());
 
         // 无关人员不可读（40903）
         jdbc.update("INSERT INTO HrmResource (id, lastname, status, loginid, workcode, departmentid,"
                         + " jobtitle, managerid, subcompanyid1) VALUES (8199, '无关者', 1, 'wuguan', 'W8199', ?, 1, 0, ?)",
                 PaTestData.DEPT, PaTestData.SUBCOMPANY);
         PaTestData.loginAs(8199, "wuguan");
-        BusinessException e = assertThrows(BusinessException.class, () -> reviewService.reviews(planId));
+        BusinessException e = assertThrows(BusinessException.class, () -> reviewService.reviews(planId, false));
         assertEquals(40903, e.getCode());
     }
 
@@ -603,7 +603,7 @@ class IdpReviewFlowTest {
     // ================================================================ 复盘记录脱敏与按钮（2026-12-13）
 
     @Test
-    @DisplayName("复盘记录：本人看责任人评价脱敏为责任人1/责任人2；上级/责任人本人看真名；按钮标志正确")
+    @DisplayName("复盘记录：我的发展口径下本人看责任人脱敏为责任人1/责任人2；上级/责任人本人/HR 恒真名；按钮标志正确")
     void reviewsMaskingAndFlags() {
         advanceToExecuting();
         // 本人先提交区间①复盘（触发通知责任人）
@@ -614,16 +614,27 @@ class IdpReviewFlowTest {
         PaTestData.loginAs(OWNER, "wangjia");
         reviewService.submitResponsibleReview(responsibleReq());
 
-        // 本人：责任人评价脱敏为「责任人1」；自己的复盘给真名
+        // 本人（我的发展口径 maskSelf=true）：责任人评价脱敏为「责任人1」；自己的复盘给真名
         PaTestData.loginAs(SELF, "zhangbc");
-        IdpReviewVO.ReviewsView selfView = reviewService.reviews(planId);
+        IdpReviewVO.ReviewsView selfView = reviewService.reviews(planId, true);
         assertEquals(1, selfView.getViewerRole());
+        assertTrue(selfView.getMaskSelf());
         IdpReviewVO.PeriodReviews selfP1 = selfView.getPeriods().stream()
                 .filter(p -> p.getPeriodNo() == 1).findFirst().orElseThrow();
         assertEquals(1, selfP1.getResponsibleReviews().size());
         assertEquals("责任人1", selfP1.getResponsibleReviews().get(0).getDisplayName());
-        assertNull(selfP1.getResponsibleReviews().get(0).getReviewerName(), "本人视角不应拿到真名");
-        assertNull(selfP1.getResponsibleReviews().get(0).getReviewerId(), "本人视角不应拿到 reviewerId");
+        assertNull(selfP1.getResponsibleReviews().get(0).getReviewerName(), "我的发展口径下本人不应拿到真名");
+        assertNull(selfP1.getResponsibleReviews().get(0).getReviewerId(), "我的发展口径下本人不应拿到 reviewerId");
+
+        // 本人（菜单「人才发展」口径 maskSelf=false）：责任人真名——2026-12-15 收窄后的默认
+        IdpReviewVO.ReviewsView menuView = reviewService.reviews(planId, false);
+        assertFalse(menuView.getMaskSelf());
+        IdpReviewVO.PeriodReviews menuP1 = menuView.getPeriods().stream()
+                .filter(p -> p.getPeriodNo() == 1).findFirst().orElseThrow();
+        assertEquals("王甲", menuP1.getResponsibleReviews().get(0).getDisplayName(),
+                "菜单入口本人看责任人真名");
+        assertEquals("王甲", menuP1.getResponsibleReviews().get(0).getReviewerName());
+        assertNotNull(menuP1.getResponsibleReviews().get(0).getReviewerId());
         // 区间①已复盘 → canSelfReview=false；区间②未复盘 → true（任意未复盘区间都可提交）
         assertFalse(selfP1.getCanSelfReview());
         IdpReviewVO.PeriodReviews selfP2 = selfView.getPeriods().stream()
@@ -635,7 +646,7 @@ class IdpReviewFlowTest {
 
         // 上级：看真名；canSelfReview=false
         PaTestData.loginAs(LEADER, "u" + LEADER);
-        IdpReviewVO.ReviewsView leaderView = reviewService.reviews(planId);
+        IdpReviewVO.ReviewsView leaderView = reviewService.reviews(planId, false);
         assertEquals(2, leaderView.getViewerRole());
         IdpReviewVO.PeriodReviews leaderP1 = leaderView.getPeriods().stream()
                 .filter(p -> p.getPeriodNo() == 1).findFirst().orElseThrow();
@@ -644,7 +655,7 @@ class IdpReviewFlowTest {
 
         // 责任人：自己的评价给真名；canEvaluate=false（已评过）；区间② canEvaluate=false（未复盘）
         PaTestData.loginAs(OWNER, "wangjia");
-        IdpReviewVO.ReviewsView ownerView = reviewService.reviews(planId);
+        IdpReviewVO.ReviewsView ownerView = reviewService.reviews(planId, false);
         assertEquals(3, ownerView.getViewerRole());
         IdpReviewVO.PeriodReviews ownerP1 = ownerView.getPeriods().stream()
                 .filter(p -> p.getPeriodNo() == 1).findFirst().orElseThrow();
@@ -658,7 +669,7 @@ class IdpReviewFlowTest {
 
         // HR：看真名，按钮都不给
         PaTestData.loginAs(HR, "hr-admin");
-        IdpReviewVO.ReviewsView hrView = reviewService.reviews(planId);
+        IdpReviewVO.ReviewsView hrView = reviewService.reviews(planId, false);
         assertEquals(4, hrView.getViewerRole());
         IdpReviewVO.PeriodReviews hrP2 = hrView.getPeriods().stream()
                 .filter(p -> p.getPeriodNo() == 2).findFirst().orElseThrow();
@@ -692,9 +703,9 @@ class IdpReviewFlowTest {
         req.setItems(List.of(item));
         reviewService.submitResponsibleReview(req);
 
-        // 本人视角：按提交顺序 = 责任人1（OWNER）、责任人2（LEADER）
+        // 本人视角（我的发展口径）：按提交顺序 = 责任人1（OWNER）、责任人2（LEADER）
         PaTestData.loginAs(SELF, "zhangbc");
-        IdpReviewVO.ReviewsView view = reviewService.reviews(planId);
+        IdpReviewVO.ReviewsView view = reviewService.reviews(planId, true);
         IdpReviewVO.PeriodReviews p1 = view.getPeriods().stream()
                 .filter(p -> p.getPeriodNo() == 1).findFirst().orElseThrow();
         assertEquals(2, p1.getResponsibleReviews().size());
@@ -863,7 +874,7 @@ class IdpReviewFlowTest {
             return v;
         }
         // 未落库：走服务读侧实时算（与 reviews 下发的口径一致）
-        IdpReviewVO.ReviewsView view = reviewService.reviews(planId);
+        IdpReviewVO.ReviewsView view = reviewService.reviews(planId, false);
         return view.getPeriods().stream()
                 .filter(p -> p.getPeriodId().equals(periodId))
                 .findFirst()

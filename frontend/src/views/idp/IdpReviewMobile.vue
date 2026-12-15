@@ -70,6 +70,8 @@ const route = useRoute()
 const router = useRouter()
 const planId = computed(() => Number(route.params.id))
 const periodId = computed(() => (route.query.periodId ? Number(route.query.periodId) : undefined))
+/** 我的发展链路进来的脱敏口径（2026-12-15）：回详情时原样带回；菜单/推送进来则无 */
+const maskSelf = computed(() => route.query.maskSelf === '1')
 
 const loading = ref(true)
 const fill = ref<IdpReviewFillView | null>(null)
@@ -132,7 +134,7 @@ const submit = async () => {
       })),
     })
     ElMessage.success('复盘已提交')
-    router.replace(`/m/idp/plan/${planId.value}`)
+    router.replace(`/m/idp/plan/${planId.value}${maskSelf.value ? '?maskSelf=1' : ''}`)
   } finally {
     submitting.value = false
   }

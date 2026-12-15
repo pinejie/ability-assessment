@@ -107,6 +107,8 @@ interface Row {
 const route = useRoute()
 const router = useRouter()
 const planId = computed(() => Number(route.params.id))
+/** 我的发展链路进来的脱敏口径（2026-12-15）：回详情时原样带回；菜单/推送进来则无 */
+const maskSelf = computed(() => route.query.maskSelf === '1')
 
 const loading = ref(true)
 const detail = ref<IdpPlanDetail | null>(null)
@@ -263,7 +265,7 @@ const submit = async () => {
     // 移动端没有第二部分填写页（发展计划填写的 H5 版为后续批次），
     // 交完接详情页；详情页在状态 1 给上级留了「填写发展计划」入口
     ElMessage.success('第一部分已提交，请继续填写发展计划')
-    router.replace(`/m/idp/plan/${planId.value}`)
+    router.replace(`/m/idp/plan/${planId.value}${maskSelf.value ? '?maskSelf=1' : ''}`)
   } finally {
     submitting.value = false
   }

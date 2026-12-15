@@ -442,6 +442,27 @@ public class IdpPlanServiceImpl implements IdpPlanService {
         return list;
     }
 
+    /**
+     * 逾期标记（详情/列表侧）：库里有值直接用；未提交的拿今天 vs 截止实时算 0/1。
+     * 已复盘但 overdue 为空（sql/82 前的存量）走提交时间兜底，与复盘接口同口径——
+     * 本查询每计划至多几条区间，逐条查提交时间可接受。
+     */
+    private Integer periodOverdue(IdpReviewPeriod rp, LocalDate today) {
+        if (rp.getOverdue() != null) {
+            return rp.getOverdue();
+        }
+        if (rp.getStatus() != null && rp.getStatus() == 1 && rp.getReviewDeadline() != null) {
+            LocalDateTime submitTime = jdbc.query(
+                    "SELECT MIN(submit_time) FROM uf_idp_review WHERE period_id = ? AND reviewer_role = 1",
+                    rs -> rs.next() ? rs.getObject(1, LocalDateTime.class) : null,
+                    rp.getId());
+            if (submitTime != null) {
+                return submitTime.toLocalDate().isAfter(rp.getReviewDeadline()) ? 1 : 0;
+            }
+        }
+        return rp.getReviewDeadline() != null && today.isAfter(rp.getReviewDeadline()) ? 1 : 0;
+    }
+
     /** 与 IdpReviewServiceImpl.currentPeriodOf 同一算法的静态版（批量列表用；入参已展开） */
     private static Long currentPeriodIdOf(Integer planStatus, List<IdpReviewPeriod> periods, LocalDate today) {
         if (planStatus == null || planStatus != ST_EXECUTING) {
@@ -570,9 +591,11 @@ public class IdpPlanServiceImpl implements IdpPlanService {
                     return row;
                 }).toList());
 
-        // 区间列表（发起时已生成）
+        // 区间列表（发起时已生成）+ 当前节点/逾期标记（与复盘接口同一算法，前端执行跟踪小点用）
         List<IdpReviewPeriod> periods = periodMapper.selectList(new LambdaQueryWrapper<IdpReviewPeriod>()
                 .eq(IdpReviewPeriod::getPlanId, planId).orderByAsc(IdpReviewPeriod::getPeriodNo));
+        LocalDate today = LocalDate.now();
+        Long currentPeriodId = currentPeriodIdOf(plan.getStatus(), periods, today);
         d.setPeriods(periods.stream().map(rp -> {
             IdpPlanVO.PeriodRow row = new IdpPlanVO.PeriodRow();
             row.setId(rp.getId());
@@ -581,6 +604,8 @@ public class IdpPlanServiceImpl implements IdpPlanService {
             row.setPeriodEnd(rp.getPeriodEnd());
             row.setReviewDeadline(rp.getReviewDeadline());
             row.setStatus(rp.getStatus());
+            row.setOverdue(periodOverdue(rp, today));
+            row.setIsCurrent(rp.getId().equals(currentPeriodId));
             return row;
         }).toList());
 

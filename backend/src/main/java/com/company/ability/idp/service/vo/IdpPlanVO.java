@@ -167,7 +167,7 @@ public final class IdpPlanVO {
         private LocalDateTime createTime;
     }
 
-    /** 复盘区间行（T7；status 0 未开始/1 进行中/2 已提交/3 已逾期） */
+    /** 复盘区间行（T7；两态模型：status 0 未复盘/1 已复盘） */
     @Data
     public static class PeriodRow {
         private Long id;
@@ -176,6 +176,10 @@ public final class IdpPlanVO {
         private LocalDate periodEnd;
         private LocalDate reviewDeadline;
         private Integer status;
+        /** 逾期标记：NULL=从未提交过（读侧实时算）；0/1=提交时判定 */
+        private Integer overdue;
+        /** 是否当前复盘节点（后端日期+状态实时算，与复盘接口同一算法） */
+        private Boolean isCurrent;
         /** 本区间批次任务统计（执行后才有） */
         private Integer taskTotal;
         private Integer taskDone;

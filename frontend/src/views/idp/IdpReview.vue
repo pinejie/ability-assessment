@@ -18,7 +18,7 @@
         sub-title="提交后本区间不能改，下一区间复盘可修正。"
       >
         <template #extra>
-          <el-button @click="router.replace(`/idp/plans/${planId}`)">返回详情</el-button>
+          <el-button @click="router.replace(`/idp/plans/${planId}?bare=1`)">返回详情</el-button>
         </template>
       </el-result>
 
@@ -109,7 +109,7 @@ const submit = async () => {
       })),
     })
     ElMessage.success('复盘已提交')
-    router.replace(`/idp/plans/${planId.value}`)
+    router.replace(`/idp/plans/${planId.value}?bare=1`)
   } finally {
     submitting.value = false
   }

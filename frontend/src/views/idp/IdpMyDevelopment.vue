@@ -94,14 +94,14 @@
               <el-button
                 v-if="row.status === 1"
                 link type="primary"
-                @click="router.push(`/idp/plans/${row.id}/fill`)"
+                @click="router.push(`/idp/plans/${row.id}/fill?bare=1`)"
               >去填写</el-button>
               <el-button
                 v-if="row.status === 3"
                 link type="primary"
-                @click="router.push(`/idp/reviews/${row.id}`)"
+                @click="router.push(`/idp/reviews/${row.id}?bare=1`)"
               >去复盘</el-button>
-              <el-button link type="primary" @click="router.push(`/idp/plans/${row.id}`)">详情</el-button>
+              <el-button link type="primary" @click="router.push(`/idp/plans/${row.id}?bare=1`)">详情</el-button>
             </template>
           </el-table-column>
         </el-table>
@@ -157,19 +157,19 @@
               <el-button
                 v-if="row.status === 0"
                 link type="primary"
-                @click="router.push(`/idp/plans/${row.id}/part1`)"
+                @click="router.push(`/idp/plans/${row.id}/part1?bare=1`)"
               >填第一部分</el-button>
               <el-button
                 v-if="row.status === 1"
                 link type="primary"
-                @click="router.push(`/idp/plans/${row.id}/fill`)"
+                @click="router.push(`/idp/plans/${row.id}/fill?bare=1`)"
               >去填写</el-button>
               <el-button
                 v-if="row.status === 2"
                 link type="primary"
-                @click="router.push(`/idp/plans/${row.id}/merge`)"
+                @click="router.push(`/idp/plans/${row.id}/merge?bare=1`)"
               >去合并</el-button>
-              <el-button link type="primary" @click="router.push(`/idp/plans/${row.id}`)">详情</el-button>
+              <el-button link type="primary" @click="router.push(`/idp/plans/${row.id}?bare=1`)">详情</el-button>
             </template>
           </el-table-column>
         </el-table>
@@ -228,12 +228,13 @@ const badgeCls = (type: IdpTodoType) =>
 const isOverdue = (t: IdpTodoRow) => !!t.dueDate && t.dueDate < new Date().toISOString().slice(0, 10)
 
 const goTodo = (t: IdpTodoRow) => {
+  // 本页是裸页（不带主框架菜单），跳出去的流程页统一 ?bare=1 保持整条链路无菜单
   switch (t.type) {
-    case 1: router.push(`/idp/plans/${t.planId}/part1`); break
-    case 2: router.push(`/idp/plans/${t.planId}/fill`); break
-    case 3: router.push(`/idp/plans/${t.planId}/merge`); break
-    case 4: router.push(`/idp/reviews/${t.planId}`); break
-    case 5: router.push('/idp/responsible'); break
+    case 1: router.push(`/idp/plans/${t.planId}/part1?bare=1`); break
+    case 2: router.push(`/idp/plans/${t.planId}/fill?bare=1`); break
+    case 3: router.push(`/idp/plans/${t.planId}/merge?bare=1`); break
+    case 4: router.push(`/idp/reviews/${t.planId}?bare=1`); break
+    case 5: router.push('/idp/responsible?bare=1'); break
   }
 }
 

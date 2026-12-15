@@ -19,6 +19,15 @@
             结束原因：{{ detail.endReason }}
           </span>
         </div>
+        <!-- 本人/上级操作条（2026-12-15 补齐，与移动端详情页同条件）：
+             状态 0 上级填第一部分；1 双方各填；2 上级合并；3 本人复盘。
+             后端各接口自身有角色校验，按钮只是把已有的移动端入口在 PC 补齐 -->
+        <div v-if="detailActions.length" class="idp-detail-actions is-flow">
+          <el-button
+            v-for="a in detailActions" :key="a.label"
+            type="primary" @click="a.go()"
+          >{{ a.label }}</el-button>
+        </div>
       </div>
 
       <!-- Tab：进度监控 / 发展计划 / 复盘记录 -->
@@ -236,6 +245,32 @@ const isHr = computed(() => userStore.isAdmin)
 
 const planId = computed(() => Number(route.params.id))
 const loading = ref(false)
+
+/**
+ * 本人/上级流程操作按钮（2026-12-15 补齐，条件与移动端 IdpPlanMobile 一致）：
+ * 状态 0 只有上级填第一部分；1 上级或本人各填各的草稿；2 只有上级合并；3 只有本人复盘。
+ * HR 看到的是管理视角（撤回/结束在列表页），这里不出现。
+ */
+const isLeader = computed(() =>
+  !!detail.value && userStore.user?.resourceId === detail.value.leaderResourceId,
+)
+const isSelf = computed(() =>
+  !!detail.value && userStore.user?.resourceId === detail.value.resourceId,
+)
+const detailActions = computed(() => {
+  const d = detail.value
+  if (!d) return []
+  const actions: { label: string; go: () => void }[] = []
+  const to = (path: string) => router.push(`${path}?bare=1`)
+  if (isLeader.value && d.status === 0) actions.push({ label: '填写第一部分', go: () => to(`/idp/plans/${d.id}/part1`) })
+  if (isLeader.value || isSelf.value) {
+    if (d.status === 1) actions.push({ label: '去填写', go: () => to(`/idp/plans/${d.id}/fill`) })
+  }
+  if (isLeader.value && d.status === 2) actions.push({ label: '去合并', go: () => to(`/idp/plans/${d.id}/merge`) })
+  if (isSelf.value && d.status === 3) actions.push({ label: '去复盘', go: () => goReviewFill() })
+  return actions
+})
+
 const detail = ref<IdpPlanDetail | null>(null)
 const reviews = ref<IdpReviewsView | null>(null)
 // 脱敏口径（2026-12-15）：?bare=1 =「我的发展」链路进来 → 本人视角责任人脱敏；
@@ -646,6 +681,10 @@ const confirmDelete = () => {
   margin-top: 20px;
   display: flex;
   gap: 10px;
+}
+/* 头部流程操作条（本人/上级入口，2026-12-15）：贴基本信息行下，与 HR 操作条同款样式 */
+.idp-detail-actions.is-flow {
+  margin-top: 12px;
 }
 .idp-dialog-note {
   margin: 0 0 10px;

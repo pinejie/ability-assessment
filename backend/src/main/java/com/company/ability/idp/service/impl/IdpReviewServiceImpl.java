@@ -272,7 +272,7 @@ public class IdpReviewServiceImpl implements IdpReviewService {
                 track = currentTasksOf(planId, tasksByPeriod);
             }
             row.setTrackTasks(trackTasks(track,
-                    row.getSelfReview(), responsible, nameCache));
+                    row.getSelfReview(), responsible, nameCache, hideRespForSelf));
             result.add(row);
         }
         return result;
@@ -342,13 +342,14 @@ public class IdpReviewServiceImpl implements IdpReviewService {
     /**
      * 执行跟踪块状展示行：区间任务快照全量 + 本人/责任人复盘填写。
      * <p>2026-12-15 定稿：本人（我的发展口径）不下发责任人评价，评语块随之消失；
-     * 责任人评价评语取自传入的评价头（已按口径过滤）；owners（任务负责人=培养
-     * 本人）恒真名。</p>
+     * 责任人评价评语取自传入的评价头（已按口径过滤）；owners（任务责任人栏）
+     * 本人视角显示 ***（2026-12-15 业务方要求），其他角色真名。</p>
      */
     private List<IdpReviewVO.TrackTaskRow> trackTasks(List<IdpTask> tasks,
                                                       IdpReviewVO.ReviewHead selfReview,
                                                       List<IdpReviewVO.ReviewHead> responsible,
-                                                      Map<Long, String> nameCache) {
+                                                      Map<Long, String> nameCache,
+                                                      boolean maskOwners) {
         if (tasks.isEmpty()) {
             return List.of();
         }
@@ -391,10 +392,8 @@ public class IdpReviewServiceImpl implements IdpReviewService {
             row.setFinishDate(task.getFinishDate());
             List<String> owners = new ArrayList<>();
             try {
-                // owners=任务负责人（即培养对象本人），2026-12-15 定稿随责任人评价
-                // 整体隐藏而恢复真名——评价都不可见了，负责人名没有藏的意义
                 for (Long ownerId : IdpOwnerIds.parse(task.getOwnerIds())) {
-                    owners.add(realName(ownerId, nameCache));
+                    owners.add(maskOwners ? "***" : realName(ownerId, nameCache));
                 }
             } catch (Exception e) {
                 // 历史脏数据：责任人栏留空，与读侧宽容一致

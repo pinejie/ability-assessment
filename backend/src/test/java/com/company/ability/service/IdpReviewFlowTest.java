@@ -715,8 +715,9 @@ class IdpReviewFlowTest {
         assertNotNull(selfP1.getSelfReview(), "本人复盘照常下发");
         assertTrue(selfP1.getTrackTasks().stream().allMatch(t -> t.getResponsibleComments().isEmpty()),
                 "本人视角下任务行不应带责任人评语");
-        assertFalse(selfP1.getTrackTasks().stream().allMatch(t -> t.getOwners().contains("***")),
-                "owners=任务负责人（本人自己），恒真名");
+        assertFalse(selfP1.getTrackTasks().isEmpty());
+        assertTrue(selfP1.getTrackTasks().stream().allMatch(t -> t.getOwners().equals(List.of("***"))),
+                "我的发展口径下本人看任务责任人栏显示 ***（2026-12-15 业务方要求）");
 
         // 本人（菜单「人才发展」口径 maskSelf=false）：责任人真名——2026-12-15 收窄后的默认
         IdpReviewVO.ReviewsView menuView = reviewService.reviews(planId, false);

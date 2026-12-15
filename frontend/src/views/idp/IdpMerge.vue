@@ -112,6 +112,7 @@
                 <div class="idp-merge-final-due-row">
                   <el-date-picker v-model="row.finalDueDate" type="date" value-format="YYYY-MM-DD"
                                   placeholder="完成时间" style="width: 220px" :disabled="row.dropped"
+                                  :disabled-date="dueDisabled"
                                   :class="{ 'is-missing': !row.dropped && !row.finalDueDate }" />
                   <el-button v-if="!row.dropped" link type="danger" size="small" @click="toggleDrop(row)">
                     不采用
@@ -219,6 +220,18 @@ let keySeq = 1
 
 const toOwners = (it?: IdpDraftItemRow): IdpOwnerPicked[] =>
   (it?.owners ?? []).map(o => ({ resourceId: o.resourceId, name: o.name }))
+
+/**
+ * 终稿完成时间只能在计划周期内选（2026-12-17，与填写页同口径）；
+ * 周期边界缺失（旧数据）时不限制，交由后端兜底校验。
+ */
+const dueDisabled = (d: Date) => {
+  const s = view.value?.periodStart
+  const e = view.value?.periodEnd
+  if (!s || !e) return false
+  const day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+  return day < s || day > e
+}
 
 /** 两份草稿按（能力项, 类别）聚合；同格内多行按序配对，剩余的单侧行 */
 const build = (v: IdpMergeView) => {

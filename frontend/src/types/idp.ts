@@ -225,6 +225,9 @@ export interface IdpMyDraft {
   /** 能力项清单来自第一部分 */
   planItems: IdpPlanItemRow[]
   planStatus: IdpPlanStatus
+  /** 计划周期边界：完成时间选择器禁选周期外日期用（2026-12-17） */
+  periodStart?: string
+  periodEnd?: string
 }
 
 export interface IdpMergeView {
@@ -238,6 +241,9 @@ export interface IdpMergeView {
   mergedItems: IdpDraftItemRow[]
   /** 能力项级扩展（第一部分存的，按 itemId 对齐带入终稿） */
   planItems: IdpPlanItemRow[]
+  /** 计划周期边界：合并页终稿完成时间禁选周期外日期用（2026-12-17） */
+  periodStart?: string
+  periodEnd?: string
 }
 
 // ------------------------------------------------ 接口 11~14：复盘/评价

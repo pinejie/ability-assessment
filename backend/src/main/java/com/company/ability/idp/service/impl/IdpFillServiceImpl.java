@@ -32,6 +32,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -178,6 +179,9 @@ public class IdpFillServiceImpl implements IdpFillService {
         vo.setPlanId(planId);
         vo.setAuthorRole(role);
         vo.setPlanStatus(plan.getStatus());
+        // 周期边界：前端完成时间选择器禁选周期外日期用（2026-12-17 完成时间必须落在计划周期内）
+        vo.setPeriodStart(plan.getPeriodStart());
+        vo.setPeriodEnd(plan.getPeriodEnd());
 
         IdpDraft draft = draftMapper.selectOne(new LambdaQueryWrapper<IdpDraft>()
                 .eq(IdpDraft::getPlanId, planId)
@@ -258,6 +262,8 @@ public class IdpFillServiceImpl implements IdpFillService {
         requireStatus(plan, IdpPlanServiceImpl.ST_BOTH_FILLING, "发展计划草稿");
 
         validateDraftItems(req.getItems());
+        validateDueDatesInPeriod(plan, req.getItems().stream()
+                .map(IdpFillDTO.DraftItem::getDueDate).toList());
 
         // UNIQUE(plan_id, author_role)：重复提交覆盖更新（最终快照保留）
         String json = toJson(req.getItems());
@@ -327,6 +333,28 @@ public class IdpFillServiceImpl implements IdpFillService {
                 IdpOwnerIds.format(item.getOwnerIds());
             } catch (IdpOwnerIds.OwnerIdsFormatException e) {
                 throw new BusinessException(400, e.getMessage());
+            }
+        }
+    }
+
+    /**
+     * 完成时间必须落在计划周期内（2026-12-17）。
+     *
+     * <p>否则任务截止日早于复盘周期起点时：① 首个复盘期复盘的是一个「截止已过」的任务；
+     * ② 逾期判定（今天 > plan_due_date 即逾期完成）会把周期内任何完成都误判成逾期。
+     * 前端选择器已禁选周期外日期，这里兜底防绕过。</p>
+     */
+    private void validateDueDatesInPeriod(IdpPlan plan, List<java.time.LocalDate> dueDates) {
+        LocalDate start = plan.getPeriodStart();
+        LocalDate end = plan.getPeriodEnd();
+        if (start == null || end == null) {
+            return; // 周期边界缺失（历史脏数据）不拦——交由逾期判定兜底
+        }
+        for (java.time.LocalDate due : dueDates) {
+            if (due != null && (due.isBefore(start) || due.isAfter(end))) {
+                throw new BusinessException(400,
+                        "完成时间 " + due + " 不在计划周期内（" + start + " ~ " + end
+                                + "），请选择周期内的日期");
             }
         }
     }
@@ -410,6 +438,9 @@ public class IdpFillServiceImpl implements IdpFillService {
         IdpFillVO.MergeView vo = new IdpFillVO.MergeView();
         vo.setPlanId(planId);
         vo.setPlanStatus(plan.getStatus());
+        // 周期边界：合并页终稿完成时间禁选周期外日期用（与填写页同口径）
+        vo.setPeriodStart(plan.getPeriodStart());
+        vo.setPeriodEnd(plan.getPeriodEnd());
 
         IdpDraft self = draftMapper.selectOne(new LambdaQueryWrapper<IdpDraft>()
                 .eq(IdpDraft::getPlanId, planId).eq(IdpDraft::getAuthorRole, ROLE_SELF));
@@ -455,6 +486,9 @@ public class IdpFillServiceImpl implements IdpFillService {
         if (req.getItems().isEmpty()) {
             throw new BusinessException(400, "终稿明细至少 1 行");
         }
+        // 完成时间必须落在计划周期内（2026-12-17，与提交草稿同口径；未采用的行不建任务、不校验）
+        validateDueDatesInPeriod(plan, req.getItems().stream()
+                .map(IdpFillDTO.MergeItem::getDueDate).toList());
 
         long dimensionId = plan.getDimensionId();
         // T5：全量重建明细（合并只有一次；R10 调整是后续批次的能力，本接口不提供改）

@@ -41,6 +41,7 @@
       <template v-else>
         <p class="m-idp-note m-7020-tip">
           按 70-20-10 培养法则：<b>在岗历练是主体</b>，他人辅导、课堂学习按需搭配，不要求三类都填。
+          完成时间须在计划周期内。
         </p>
         <div v-for="pi in draft.planItems" :key="pi.id" class="m-idp-card">
           <div class="m-item-head">
@@ -63,7 +64,8 @@
                    maxlength="200" placeholder="衡量标准（必填）">
             <input v-model="row.dueDate" class="m-idp-native-input m-due"
                    :class="{ 'is-missing': isMissing(row, 'dueDate') }"
-                   type="date" aria-label="完成时间">
+                   type="date" aria-label="完成时间"
+                   :min="draft?.periodStart" :max="draft?.periodEnd">
             <!-- 责任人：搜索选人 + 已选标签 -->
             <div class="m-owner-box" :class="{ 'is-missing': isMissing(row, 'owners') }">
               <div class="m-owner-tags" v-if="row.owners.length">

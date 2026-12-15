@@ -30,6 +30,9 @@ public final class IdpFillVO {
         private List<IdpPlanVO.PlanItemRow> planItems;
         /** 计划当前状态（前端判断能不能填） */
         private Integer planStatus;
+        /** 计划周期边界（前端把完成时间选择器禁选周期外日期用，2026-12-17） */
+        private LocalDate periodStart;
+        private LocalDate periodEnd;
     }
 
     /** 草稿明细行（detail_json 反序列化后的元素） */
@@ -67,5 +70,8 @@ public final class IdpFillVO {
         private List<DraftItemRow> mergedItems;
         /** 能力项级扩展（第一部分存的能力项行，合并终稿按 itemId 对齐带入） */
         private List<IdpPlanVO.PlanItemRow> planItems;
+        /** 计划周期边界（合并页完成时间选择器禁选周期外日期用，2026-12-17） */
+        private LocalDate periodStart;
+        private LocalDate periodEnd;
     }
 }

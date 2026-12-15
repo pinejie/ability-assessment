@@ -221,6 +221,36 @@ class IdpFillFlowTest {
         assertEquals(1, statusOf(planId));
     }
 
+    @Test
+    @DisplayName("草稿：完成时间不在计划周期内被拒（2026-12-17，防复盘期外截止日误判逾期）")
+    void draftRejectsDueDateOutOfPeriod() {
+        advanceToBothFilling();
+        PaTestData.loginAs(SELF, "zhangbc");
+        IdpFillDTO.DraftRequest req = selfDraftReq();
+        req.getItems().get(0).setDueDate(LocalDate.of(2025, 12, 31)); // 周期 2026 全年
+        BusinessException e = assertThrows(BusinessException.class,
+                () -> fillService.submitDraft(planId, req));
+        assertEquals(400, e.getCode());
+        assertTrue(e.getMessage().contains("计划周期"));
+        // 快照未落
+        assertEquals(0, count("SELECT COUNT(*) FROM uf_idp_draft WHERE plan_id = " + planId
+                + " AND author_role = 1"));
+    }
+
+    @Test
+    @DisplayName("合并：终稿完成时间不在周期内被拒，不留明细行")
+    void mergeRejectsDueDateOutOfPeriod() {
+        advanceToMerging();
+        PaTestData.loginAs(LEADER, "u" + LEADER);
+        IdpFillDTO.MergeRequest req = mergeReq();
+        req.getItems().get(0).setDueDate(LocalDate.of(2027, 1, 31)); // 周期 2026 全年
+        BusinessException e = assertThrows(BusinessException.class, () -> fillService.merge(planId, req));
+        assertEquals(400, e.getCode());
+        assertTrue(e.getMessage().contains("计划周期"));
+        assertEquals(0, count("SELECT COUNT(*) FROM uf_idp_detail WHERE plan_id = " + planId),
+                "校验失败不留半个明细行");
+    }
+
     // ================================================================ 接口 5：互不可见
 
     @Test

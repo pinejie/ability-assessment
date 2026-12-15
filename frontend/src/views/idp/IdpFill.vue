@@ -73,6 +73,7 @@
                               :class="{ 'is-missing': isMissing(row, 'owners') }" />
               <el-date-picker v-model="row.dueDate" type="date" value-format="YYYY-MM-DD"
                               :class="{ 'is-missing': isMissing(row, 'dueDate') }"
+                              :disabled-date="dueDisabled"
                               placeholder="完成时间" style="width: 150px" />
             </div>
             <!-- 推行注释：grid 内搜索框固定宽靠左，tag 自然排在中间，完成时间靠最右 -->
@@ -88,7 +89,7 @@
         <div class="idp-fill-actions">
           <el-button type="primary" :loading="submitting" @click="submit">提交发展计划</el-button>
           <span class="idp-fill-note">
-            培养类别按需选用；双方提交后自动进入合并。
+            培养类别按需选用；完成时间须在计划周期内；双方提交后自动进入合并。
           </span>
         </div>
       </template>
@@ -148,6 +149,18 @@ const planName = computed(() => `计划 #${planId.value}`)
 
 const rowsFor = (itemId: number) =>
   rows.value.filter(r => r.itemId === itemId)
+
+/**
+ * 完成时间只能在计划周期内选（2026-12-17）：周期外的日期在选择器里置灰。
+ * 周期边界缺失（旧数据）时不限制，交由后端兜底校验。
+ */
+const dueDisabled = (d: Date) => {
+  const s = draft.value?.periodStart
+  const e = draft.value?.periodEnd
+  if (!s || !e) return false
+  const day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+  return day < s || day > e
+}
 
 /** 校验高亮：该行在缺格名单里且对应字段当前仍为空（填上即灭） */
 const isMissing = (row: EditRow, field: 'content' | 'measure' | 'dueDate' | 'owners') => {

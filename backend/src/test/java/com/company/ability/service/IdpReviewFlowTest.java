@@ -65,6 +65,8 @@ class IdpReviewFlowTest {
     /** 复盘按钮测试专用：区间全在未来（未到期未复盘）——验证「复盘」按钮不出现 */
     private Long futurePlanId;
     private long paItemId;
+    /** futurePlanId 的明细完成时间：周期翻年时同步翻年（周期校验要求落在计划周期内） */
+    private LocalDate futureDueDate = LocalDate.of(2026, 6, 30);
 
     /** 发起 HR（系统管理员），与 LEADER 分开 */
     private static final long HR = PaTestData.RATER_B;
@@ -880,6 +882,8 @@ class IdpReviewFlowTest {
         if (m == 12) {
             req.setPeriodYear(LocalDate.now().getYear() + 1);
             req.setMonthNos(List.of(1, 2, 3));
+            // 完成时间随周期翻年（周期校验要求落在计划周期内）
+            futureDueDate = LocalDate.of(LocalDate.now().getYear() + 1, 6, 30);
         } else {
             req.setMonthNos(List.of(m + 1, Math.min(m + 2, 12), Math.min(m + 3, 12)));
         }
@@ -931,10 +935,21 @@ class IdpReviewFlowTest {
         PaTestData.loginAs(LEADER, "u" + LEADER);
         fillService.submitPart1(pid, part1Req());
         PaTestData.loginAs(SELF, "zhangbc");
-        fillService.submitDraft(pid, selfDraftReq());
+        // futurePlanId（周期翻年）的完成时间也要落在其周期内
+        IdpFillDTO.DraftRequest selfDraft = selfDraftReq();
+        IdpFillDTO.DraftRequest leaderDraft = leaderDraftReq();
+        if (pid.equals(futurePlanId)) {
+            selfDraft.getItems().forEach(i -> i.setDueDate(futureDueDate));
+            leaderDraft.getItems().forEach(i -> i.setDueDate(futureDueDate));
+        }
+        fillService.submitDraft(pid, selfDraft);
         PaTestData.loginAs(LEADER, "u" + LEADER);
-        fillService.submitDraft(pid, leaderDraftReq());
-        fillService.merge(pid, mergeReq());
+        fillService.submitDraft(pid, leaderDraft);
+        IdpFillDTO.MergeRequest merge = mergeReq();
+        if (pid.equals(futurePlanId)) {
+            merge.getItems().forEach(i -> i.setDueDate(futureDueDate));
+        }
+        fillService.merge(pid, merge);
         assertEquals(3, statusOf(pid));
     }
 

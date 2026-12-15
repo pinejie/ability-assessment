@@ -81,7 +81,8 @@
                 <IdpOwnerSearch v-model="row.finalOwners" :disabled="row.dropped" />
               </div>
               <input v-model="row.finalDueDate" class="m-idp-native-input" type="date" placeholder="完成时间"
-                     :disabled="row.dropped" />
+                     :disabled="row.dropped"
+                     :min="view?.periodStart" :max="view?.periodEnd" />
               <p v-if="row.dropped" class="m-merge-dropped-note">不采用——终稿不含此行，两份稿记录保留</p>
             </div>
             <div class="m-merge-row-actions">

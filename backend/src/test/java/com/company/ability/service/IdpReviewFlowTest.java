@@ -213,6 +213,71 @@ class IdpReviewFlowTest {
     }
 
     @Test
+    @DisplayName("结转副本去重：同明细多份未完成副本只出一条（留最新）；老副本不再阻塞提前完成")
+    void duplicateCarryOverRowsDeduped() {
+        advanceToExecuting();
+
+        PaTestData.loginAs(SELF, "zhangbc");
+        // 复盘区间①：下发的任务按 sort 排序，任务 A（第 1 条）完成、任务 B（第 2 条）进行中
+        IdpReviewVO.ReviewFillView fill = reviewService.reviewFill(planId, null);
+        assertEquals(2, fill.getTasks().size());
+        IdpReviewDTO.SelfReviewRequest req = new IdpReviewDTO.SelfReviewRequest();
+        req.setPeriodId(fill.getPeriodId());
+        List<IdpReviewDTO.SelfReviewItem> items = new ArrayList<>();
+        for (int i = 0; i < fill.getTasks().size(); i++) {
+            IdpReviewVO.ReviewTaskRow task = fill.getTasks().get(i);
+            IdpReviewDTO.SelfReviewItem item = new IdpReviewDTO.SelfReviewItem();
+            item.setTaskId(task.getTaskId());
+            item.setResult(i == 0 ? 1 : 0);
+            item.setComment(i == 0 ? "已达成" : null);
+            items.add(item);
+        }
+        req.setItems(items);
+        reviewService.submitSelfReview(planId, req);
+
+        // 模拟 sql/82 前的结转遗留：任务 B 被复制到区间②，老原件留在区间①——
+        // 两个未完成副本共存（detail_id 相同，副本 id 更大）
+        Long copyId = jdbc.queryForObject(
+                "SELECT MAX(id) FROM uf_idp_task", Long.class) + 1;
+        jdbc.update("INSERT INTO uf_idp_task (id, dimension_id, plan_id, period_id, detail_id,"
+                        + " item_name, category, content, measure, owner_ids, plan_due_date, status,"
+                        + " status_source, sort)"
+                        + " SELECT ?, dimension_id, plan_id, ?, detail_id, item_name, category,"
+                        + " content, measure, owner_ids, plan_due_date, status, status_source, sort"
+                        + " FROM uf_idp_task WHERE plan_id = ? AND period_id = ? AND sort = 2",
+                copyId, periodId(2), planId, periodId(1));
+
+        // 填写页（区间②无自己的批次 → 回退当前任务集）：只出副本一条，老原件不出现
+        IdpReviewVO.ReviewFillView fill2 = reviewService.reviewFill(planId, periodId(2));
+        assertEquals(1, fill2.getTasks().size(), "同明细双副本只出一条");
+        assertEquals(copyId, fill2.getTasks().get(0).getTaskId(), "留的是最新副本");
+        // 复盘记录的执行跟踪同样去重：区间②（未复盘）的跟踪只出最新副本一条
+        IdpReviewVO.ReviewsView view = reviewService.reviews(planId, false);
+        IdpReviewVO.PeriodReviews row2 = view.getPeriods().stream()
+                .filter(p -> p.getPeriodNo() == 2).findFirst().orElseThrow();
+        long openRows = row2.getTrackTasks().stream()
+                .filter(t -> t.getStatus() == null || t.getStatus() == 0 || t.getStatus() == 2)
+                .count();
+        assertEquals(1, openRows, "执行跟踪未完成行只剩最新副本一条");
+
+        // 剩余任务标完成 → 不被老副本（未完成）卡住，提前完成结束计划
+        IdpReviewVO.ReviewFillView fill2b = reviewService.reviewFill(planId, periodId(2));
+        IdpReviewDTO.SelfReviewRequest done2 = new IdpReviewDTO.SelfReviewRequest();
+        done2.setPeriodId(fill2b.getPeriodId());
+        List<IdpReviewDTO.SelfReviewItem> items2 = new ArrayList<>();
+        for (IdpReviewVO.ReviewTaskRow task : fill2b.getTasks()) {
+            IdpReviewDTO.SelfReviewItem item = new IdpReviewDTO.SelfReviewItem();
+            item.setTaskId(task.getTaskId());
+            item.setResult(1);
+            items2.add(item);
+        }
+        done2.setItems(items2);
+        reviewService.submitSelfReview(planId, done2);
+        assertEquals(4, statusOf(planId), "全部批次任务完成 → 计划提前结束");
+        assertEquals(2, intOf("SELECT end_type FROM uf_idp_plan WHERE id = " + planId));
+    }
+
+    @Test
     @DisplayName("任意未复盘区间可提交：跳过当前节点直接补填区间②也行（逾期状态各自落账）")
     void anyUnreviewedPeriodSubmittable() {
         advanceToExecuting();

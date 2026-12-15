@@ -37,6 +37,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -312,10 +313,7 @@ public class IdpReviewServiceImpl implements IdpReviewService {
                 .eq(IdpTask::getPeriodId, periodId)
                 .orderByAsc(IdpTask::getSort));
         if (tasks.isEmpty()) {
-            tasks = jdbc.query(
-                    "SELECT * FROM uf_idp_task WHERE plan_id = ? AND status IN (?, ?) ORDER BY sort",
-                    new org.springframework.jdbc.core.BeanPropertyRowMapper<>(IdpTask.class),
-                    planId, T_IN_PROGRESS, T_OVERDUE);
+            tasks = currentTaskSetBySql(planId);
         }
         return tasks.stream()
                 .filter(t -> {
@@ -439,13 +437,43 @@ public class IdpReviewServiceImpl implements IdpReviewService {
      * 当前任务集（任务不结转，2026-12-15）：全计划一份任务集挂初始区间，未完成（0/2）即当前任务。
      * 复盘填写页与执行跟踪的「接下来要做什么」同源；按区间查批次时（区间②③无自己的批次）
      * 回退到这份当前任务集。
+     * <p>2026-12-15 去重：sql/82 前的结转副本与原件共存时（如明细 id=11 有挂区间①的
+     * 原件和挂区间②的结转副本），同一明细的未完成行只留最新的那条——按 detail_id
+     * 分组取 id 最大（= 最近一次结转出来的副本），避免填写页/执行跟踪同一能力项出两行。</p>
      */
     private List<IdpTask> currentTasksOf(Long planId, Map<Long, List<IdpTask>> tasksByPeriod) {
-        return tasksByPeriod.values().stream().flatMap(List::stream)
+        List<IdpTask> open = tasksByPeriod.values().stream().flatMap(List::stream)
                 .filter(t -> t.getStatus() == null
                         || t.getStatus() == T_IN_PROGRESS || t.getStatus() == T_OVERDUE)
                 .sorted(java.util.Comparator.comparing(IdpTask::getSort))
                 .toList();
+        return dedupeByDetail(open);
+    }
+
+    /** 同明细多行只留 id 最大的一条（结转副本 id 总比原件大，取最大=最新），输入须已按 sort 排序 */
+    private List<IdpTask> dedupeByDetail(List<IdpTask> tasks) {
+        Map<Long, IdpTask> latestByDetail = new LinkedHashMap<>();
+        for (IdpTask t : tasks) {
+            if (t.getDetailId() == null) {
+                latestByDetail.put(t.getId(), t); // 无明细归属的孤儿行各自独立
+            } else {
+                latestByDetail.merge(t.getDetailId(), t,
+                        (old, cur) -> cur.getId() > old.getId() ? cur : old);
+            }
+        }
+        return new ArrayList<>(latestByDetail.values());
+    }
+
+    /**
+     * SQL 侧取当前任务集（提交校验/评价路由等不能走 mapper 缓存的场景），与
+     * {@link #currentTasksOf} 同口径：未完成 + 同明细去重（留最新副本）。
+     */
+    private List<IdpTask> currentTaskSetBySql(Long planId) {
+        List<IdpTask> open = jdbc.query(
+                "SELECT * FROM uf_idp_task WHERE plan_id = ? AND status IN (?, ?) ORDER BY sort",
+                new org.springframework.jdbc.core.BeanPropertyRowMapper<>(IdpTask.class),
+                planId, T_IN_PROGRESS, T_OVERDUE);
+        return dedupeByDetail(open);
     }
 
     // ================================================================ 当前复盘节点（日期+状态）
@@ -535,10 +563,7 @@ public class IdpReviewServiceImpl implements IdpReviewService {
                 .eq(IdpTask::getPeriodId, period.getId())
                 .orderByAsc(IdpTask::getSort));
         if (fillTasks.isEmpty() && period.getStatus() == P_NOT_REVIEWED) {
-            fillTasks = jdbc.query(
-                    "SELECT * FROM uf_idp_task WHERE plan_id = ? AND status IN (?, ?) ORDER BY sort",
-                    new org.springframework.jdbc.core.BeanPropertyRowMapper<>(IdpTask.class),
-                    planId, T_IN_PROGRESS, T_OVERDUE);
+            fillTasks = currentTaskSetBySql(planId);
         }
         vo.setTasks(fillTasks.stream().map(t -> {
                     IdpReviewVO.ReviewTaskRow row = new IdpReviewVO.ReviewTaskRow();
@@ -591,10 +616,7 @@ public class IdpReviewServiceImpl implements IdpReviewService {
                 new org.springframework.jdbc.core.BeanPropertyRowMapper<>(IdpTask.class),
                 planId, period.getId());
         if (tasks.isEmpty()) {
-            tasks = jdbc.query(
-                    "SELECT * FROM uf_idp_task WHERE plan_id = ? AND status IN (?, ?) ORDER BY sort",
-                    new org.springframework.jdbc.core.BeanPropertyRowMapper<>(IdpTask.class),
-                    planId, T_IN_PROGRESS, T_OVERDUE);
+            tasks = currentTaskSetBySql(planId);
         }
         if (tasks.isEmpty()) {
             throw new BusinessException(IdpPlanServiceImpl.ERR_STATE_ILLEGAL, "该计划没有待跟进的任务");
@@ -711,10 +733,16 @@ public class IdpReviewServiceImpl implements IdpReviewService {
         }
     }
 
-    /** 执行中计划的全库未完成任务数（提前完成判据的「全部批次任务完成」） */
+    /**
+     * 执行中计划的全库未完成任务数（提前完成判据的「全部批次任务完成」）。
+     * 与当前任务集同口径：同明细多副本时只看最新副本，老副本未完成不阻塞提前完成。
+     */
     private int countOpenTasks(Long planId) {
         Integer open = jdbc.queryForObject(
-                "SELECT COUNT(*) FROM uf_idp_task WHERE plan_id = ? AND status NOT IN (?, ?)",
+                "SELECT COUNT(*) FROM uf_idp_task t WHERE t.plan_id = ? AND t.status NOT IN (?, ?)"
+                        + " AND NOT EXISTS (SELECT 1 FROM uf_idp_task t2 WHERE t2.plan_id = t.plan_id"
+                        + " AND ((t.detail_id IS NOT NULL AND t2.detail_id = t.detail_id)"
+                        + " OR (t.detail_id IS NULL AND t2.detail_id IS NULL)) AND t2.id > t.id)",
                 Integer.class, planId, T_DONE, T_DONE_LATE);
         return open == null ? 0 : open;
     }

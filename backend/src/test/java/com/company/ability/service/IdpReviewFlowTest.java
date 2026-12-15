@@ -635,6 +635,9 @@ class IdpReviewFlowTest {
                 "菜单入口本人看责任人真名");
         assertEquals("王甲", menuP1.getResponsibleReviews().get(0).getReviewerName());
         assertNotNull(menuP1.getResponsibleReviews().get(0).getReviewerId());
+        // 菜单口径按钮标志恒 false（2026-12-15：动作去我的发展做，详情只读）
+        assertFalse(menuP1.getCanSelfReview());
+        assertFalse(menuP1.getCanEvaluate());
         // 区间①已复盘 → canSelfReview=false；区间②未复盘 → true（任意未复盘区间都可提交）
         assertFalse(selfP1.getCanSelfReview());
         IdpReviewVO.PeriodReviews selfP2 = selfView.getPeriods().stream()
@@ -653,9 +656,9 @@ class IdpReviewFlowTest {
         assertEquals("王甲", leaderP1.getResponsibleReviews().get(0).getDisplayName(),
                 "上级看责任人真名");
 
-        // 责任人：自己的评价给真名；canEvaluate=false（已评过）；区间② canEvaluate=false（未复盘）
+        // 责任人：自己的评价给真名；我的发展口径下已评过 → canEvaluate=false、区间②未复盘 → false
         PaTestData.loginAs(OWNER, "wangjia");
-        IdpReviewVO.ReviewsView ownerView = reviewService.reviews(planId, false);
+        IdpReviewVO.ReviewsView ownerView = reviewService.reviews(planId, true);
         assertEquals(3, ownerView.getViewerRole());
         IdpReviewVO.PeriodReviews ownerP1 = ownerView.getPeriods().stream()
                 .filter(p -> p.getPeriodNo() == 1).findFirst().orElseThrow();
@@ -666,6 +669,12 @@ class IdpReviewFlowTest {
         IdpReviewVO.PeriodReviews ownerP2 = ownerView.getPeriods().stream()
                 .filter(p -> p.getPeriodNo() == 2).findFirst().orElseThrow();
         assertFalse(ownerP2.getCanEvaluate(), "区间②未复盘，评价不开放（两态模型）");
+
+        // 责任人菜单口径：按钮标志恒 false（动作去个人工作台做，详情只读）
+        IdpReviewVO.ReviewsView ownerMenu = reviewService.reviews(planId, false);
+        IdpReviewVO.PeriodReviews ownerMenuP2 = ownerMenu.getPeriods().stream()
+                .filter(p -> p.getPeriodNo() == 2).findFirst().orElseThrow();
+        assertFalse(ownerMenuP2.getCanEvaluate(), "菜单口径下按钮标志恒 false（未复盘区间本也不可评）");
 
         // HR：看真名，按钮都不给
         PaTestData.loginAs(HR, "hr-admin");

@@ -17,8 +17,16 @@ IF COL_LENGTH('dbo.uf_idp_review_period', 'overdue') IS NULL
 GO
 
 -- ② 状态归并：已提交(2) → 1；未开始(0)/进行中(1)/已逾期(3) → 0
+-- 修复（2026-12-15）：原第二行漏了旧「进行中(1)」，导致 3 条进行中区间迁移后
+-- 误标为已复盘（如王国栋 2月、唐浩天 1月）。现按「从未提交过本人复盘」判定复位：
+-- 旧状态 1 中真正提交过的仍应保持 1，其余复位为 0。
 UPDATE dbo.uf_idp_review_period SET status = 1 WHERE status = 2;
-UPDATE dbo.uf_idp_review_period SET status = 0 WHERE status IN (0, 3);
+UPDATE rp SET rp.status = 0
+FROM dbo.uf_idp_review_period rp
+WHERE rp.status IN (0, 3)
+   OR (rp.status = 1
+       AND NOT EXISTS (SELECT 1 FROM dbo.uf_idp_review r
+                       WHERE r.period_id = rp.id AND r.reviewer_role = 1));
 GO
 
 -- ③ 存量已复盘区间回填 overdue：本人复盘（reviewer_role=1）提交时间 > 截止 → 1，否则 0

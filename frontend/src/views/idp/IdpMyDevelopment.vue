@@ -4,10 +4,6 @@
       <div class="idp-my-head-row">
         <h1 class="idp-my-title">我的发展</h1>
       </div>
-      <p class="idp-my-desc">
-        这里收拢所有与您有关的人才发展内容：待办、您的培养计划、下属的培养计划。
-        消息中心发过提醒的事都在待办里，处理完待办自动消失。
-      </p>
     </div>
 
     <el-tabs v-model="activeTab" class="idp-my-tabs">
@@ -273,12 +269,6 @@ onMounted(load)
   font-size: 20px;
   font-weight: 600;
   margin: 0;
-}
-.idp-my-desc {
-  font-size: 13px;
-  color: var(--color-text-secondary, #4e5969);
-  margin: 6px 0 0;
-  line-height: 1.7;
 }
 .idp-my-tabs {
   margin-top: 16px;

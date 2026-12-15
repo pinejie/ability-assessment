@@ -872,7 +872,7 @@ const openPeriodInline = (periodNo: number) => {
   selectedPeriodNo.value = periodNo
 }
 
-/** 执行跟踪内容头部「复盘」按钮：跳复盘填写页，?periodId= 精确补填该区间（canSelfReview 已含本人+未复盘判定） */
+/** 执行跟踪内容头部「复盘」按钮：跳复盘填写页，?periodId= 精确补填该区间（canSelfReview 已含本人+当前节点/逾期未复盘判定） */
 const router = useRouter()
 const goReview = (r: IdpPeriodReviews) => {
   const planId = props.plan?.id

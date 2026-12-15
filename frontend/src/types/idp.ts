@@ -277,7 +277,7 @@ export interface IdpPeriodReviews {
   taskDone: number
   selfReview?: IdpReviewHead
   responsibleReviews: IdpReviewHead[]
-  /** 本人可点「复盘」（任意未复盘区间均可，不限当前节点） */
+  /** 本人可点「复盘」（当前节点或逾期未复盘的区间；菜单口径下恒 false） */
   canSelfReview?: boolean
   /** 查看者可点「评价」（本人是责任人、该区间已复盘且未评过） */
   canEvaluate?: boolean

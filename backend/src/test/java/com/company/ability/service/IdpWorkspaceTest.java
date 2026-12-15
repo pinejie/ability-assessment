@@ -178,10 +178,14 @@ class IdpWorkspaceTest {
         // 未复盘：评价不开放（两态模型）→ 无评价待办
         assertTrue(loginGet(OWNER).getTodos().isEmpty());
 
-        // 本人提交区间①复盘 → 责任人出现评价待办
+        // 本人提交区间①复盘 → 责任人出现评价待办。
+        // 任务不全标完成（2026-12-16 封存定稿：计划结束后不能评价）——
+        // 全部标完成会触发提前结束，责任人就没法评了
         PaTestData.loginAs(SELF, "zhangbc");
         IdpReviewVO.ReviewFillView fill = reviewService.reviewFill(planId, null);
-        reviewService.submitSelfReview(planId, selfReviewReq(fill));
+        IdpReviewDTO.SelfReviewRequest req = selfReviewReq(fill);
+        req.getItems().get(0).setResult(0);
+        reviewService.submitSelfReview(planId, req);
 
         IdpTodoVO.MyView owner = loginGet(OWNER);
         assertTodoTypes(owner, IdpTodoVO.T_EVALUATE);

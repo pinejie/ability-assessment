@@ -249,13 +249,17 @@ public class IdpReviewServiceImpl implements IdpReviewService {
             // 而非 mask（mask 只对本人视角为真，会连带杀掉责任人的评价按钮）。
             // 「复盘」只给本人（培养对象），且只落在当前节点或逾期未复盘的区间
             // （2026-12-15 定稿：未到期的未复盘区间不显示按钮，复盘按节点走）；
-            // 提交接口不拦非当前区间（逾期补填等其它路径仍可用），按钮是展示约束
-            row.setCanSelfReview(maskSelf
+            // 提交接口不拦非当前区间（逾期补填等其它路径仍可用），按钮是展示约束。
+            // 2026-12-16 封存定稿：计划非执行中（已结束/作废）一律不下发按钮——
+            // currentPeriodOf 在非执行中已返回 null，这里显式再拦一道
+            boolean planExecuting = plan.getStatus() != null
+                    && plan.getStatus() == IdpPlanServiceImpl.ST_EXECUTING;
+            row.setCanSelfReview(planExecuting && maskSelf
                     && viewerRole == V_SELF
                     && rp.getStatus() == P_NOT_REVIEWED && !selfSubmitted
                     && (rp.getId().equals(currentPeriodId) || row.getOverdue() != null && row.getOverdue() == 1));
             // 「评价」只给责任人，区间已复盘（本人提交过）且本人尚未评过——与提交接口同判
-            row.setCanEvaluate(maskSelf
+            row.setCanEvaluate(planExecuting && maskSelf
                     && viewerRole == V_OWNER && selfSubmitted && !viewerEvaluated);
             if (Boolean.TRUE.equals(row.getCanEvaluate())) {
                 row.setEvaluableTasks(evaluableTasks(planId, rp.getId(), uid));
@@ -864,15 +868,13 @@ public class IdpReviewServiceImpl implements IdpReviewService {
         if (period == null) {
             throw new BusinessException(IdpPlanServiceImpl.ERR_NOT_FOUND, "复盘区间不存在");
         }
-        // 计划执行中/已结束都可评（迟到评）；区间已复盘才开放（任务不再按区间结转，
-        // 未复盘的区间没有独立的任务批次可评）
+        // 只有执行中的计划可评（2026-12-16 封存定稿：计划结束即只读，迟到评通道关闭）；
+        // 区间已复盘才开放（任务不再按区间结转，未复盘的区间没有独立的任务批次可评）
         Integer planStatus = jdbc.queryForObject(
                 "SELECT status FROM uf_idp_plan WHERE id = ?", Integer.class, plan.getId());
-        if (planStatus == null
-                || (planStatus != IdpPlanServiceImpl.ST_EXECUTING
-                && planStatus != IdpPlanServiceImpl.ST_FINISHED)) {
+        if (planStatus == null || planStatus != IdpPlanServiceImpl.ST_EXECUTING) {
             throw new BusinessException(IdpPlanServiceImpl.ERR_STATE_ILLEGAL,
-                    "计划未进入执行阶段，还不能评价");
+                    "计划已结束，处于封存状态，不能再评价");
         }
         if (period.getStatus() != P_REVIEWED) {
             throw new BusinessException(IdpPlanServiceImpl.ERR_STATE_ILLEGAL,

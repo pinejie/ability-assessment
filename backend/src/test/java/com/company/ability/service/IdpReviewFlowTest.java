@@ -698,6 +698,51 @@ class IdpReviewFlowTest {
     }
 
     @Test
+    @DisplayName("封存：已结束计划不可再评价（40902）；按钮标志不下发")
+    void finishedPlanSealed() {
+        advanceToExecuting();
+        PaTestData.loginAs(SELF, "zhangbc");
+        reviewService.submitSelfReview(planId, selfReviewReq(reviewService.reviewFill(planId, null)));
+        PaTestData.loginAs(OWNER, "wangjia");
+        reviewService.submitResponsibleReview(responsibleReq());
+
+        // 手动结束计划（end_type=3）
+        PaTestData.loginAs(HR, "hr-admin");
+        IdpPlanDTO.FinishRequest finishReq = new IdpPlanDTO.FinishRequest();
+        finishReq.setReason("封存测试");
+        planService.finish(planId, finishReq);
+        assertEquals(4, statusOf(planId));
+
+        // 责任人对区间②（夹具里已复盘？否——区间②未复盘）→ 封存先拦，40902
+        PaTestData.loginAs(OWNER, "wangjia");
+        IdpReviewDTO.ResponsibleReviewRequest late = new IdpReviewDTO.ResponsibleReviewRequest();
+        late.setPlanId(planId);
+        late.setPeriodId(periodId(1));
+        late.setItems(responsibleReq().getItems());
+        BusinessException e = assertThrows(BusinessException.class,
+                () -> reviewService.submitResponsibleReview(late));
+        assertEquals(40902, e.getCode());
+        assertEquals("计划已结束，处于封存状态，不能再评价", e.getMessage());
+
+        // 本人补填区间②也被拦（40902，原有闸门不变）
+        PaTestData.loginAs(SELF, "zhangbc");
+        IdpReviewDTO.SelfReviewRequest selfLate = new IdpReviewDTO.SelfReviewRequest();
+        selfLate.setPeriodId(periodId(2));
+        IdpReviewDTO.SelfReviewRequest req2 = allInProgress(reviewService.reviewFill(planId, periodId(2)));
+        BusinessException e2 = assertThrows(BusinessException.class,
+                () -> reviewService.submitSelfReview(planId, req2));
+        assertEquals(40902, e2.getCode());
+
+        // 按钮标志：封存计划一律 false（本人视角，区间②逾期未复盘也不再给按钮）
+        IdpReviewVO.ReviewsView selfView = reviewService.reviews(planId, true);
+        for (IdpReviewVO.PeriodReviews p : selfView.getPeriods()) {
+            assertFalse(p.getCanSelfReview(), "封存计划不给复盘按钮");
+            assertFalse(p.getCanEvaluate(), "封存计划不给评价按钮");
+        }
+        // 定时任务不碰封存计划的未完成任务（IdpScheduleJobTest.s3SkipsSealedPlans）
+    }
+
+    @Test
     @DisplayName("评价落库：review 头 content 为空，逐任务行 result 为空、comment 落库")
     void responsibleReviewPersists() {
         advanceToExecuting();

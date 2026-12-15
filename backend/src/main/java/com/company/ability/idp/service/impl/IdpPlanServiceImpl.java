@@ -1166,7 +1166,9 @@ public class IdpPlanServiceImpl implements IdpPlanService {
                         + " JOIN uf_idp_review_period r ON r.id = t.period_id"
                         + " WHERE (" + ownerExpr + " LIKE ? OR " + ownerExpr + " LIKE ?"
                         + " OR " + ownerExpr + " LIKE ?)"
-                        + " AND p.status IN (3, 4) AND r.status IN (1, 2, 3)"
+                        // 只扫执行中计划（2026-12-16 封存定稿：已结束计划评价通道关闭，
+                        // 不再产生评价待办；历史已挂的待办随状态不再命中自动消失）
+                        + " AND p.status = 3 AND r.status IN (1, 2, 3)"
                         + " GROUP BY p.id, p.plan_name, r.id, r.period_no, r.review_deadline"
                         + " ORDER BY r.review_deadline",
                 (rs, i) -> new EvalCtx(rs.getLong("plan_id"), rs.getString("plan_name"),

@@ -143,10 +143,12 @@ public class IdpScheduleJob {
 
     void scanTaskOverdue() {
         LocalDate today = LocalDate.now();
-        // §3.3：plan_due_date < 今天 AND status = 0 → 2 已逾期；WHERE 条件即幂等
+        // §3.3：plan_due_date < 今天 AND status = 0 → 2 已逾期；WHERE 条件即幂等。
+        // 只动执行中计划的任务（2026-12-16 封存定稿：已结束计划只读，任务冻结不扫描）
         int updated = jdbc.update(
                 "UPDATE uf_idp_task SET status = 2, status_time = SYSDATETIME()"
-                        + " WHERE status = 0 AND plan_due_date < ?", today);
+                        + " WHERE status = 0 AND plan_due_date < ?"
+                        + " AND plan_id IN (SELECT id FROM uf_idp_plan WHERE status = 3)", today);
         if (updated > 0) {
             log.info("S3 任务逾期判定：{} 条置已逾期", updated);
         }

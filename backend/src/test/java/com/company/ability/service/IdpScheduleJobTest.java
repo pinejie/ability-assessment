@@ -166,6 +166,26 @@ class IdpScheduleJobTest {
                 + " AND period_id = " + periodId(1) + " AND sort = 1"));
     }
 
+    // ================================================================ S3 任务逾期（封存）
+
+    @Test
+    @DisplayName("S3 封存：已结束计划的未完成任务不被置逾期（任务冻结）")
+    void s3SkipsSealedPlans() {
+        advanceToExecuting();
+        jdbc.update("UPDATE uf_idp_task SET plan_due_date = ? WHERE plan_id = ?",
+                LocalDate.now().minusDays(1), planId);
+        PaTestData.loginAs(HR, "hr-admin");
+        IdpPlanDTO.FinishRequest finishReq = new IdpPlanDTO.FinishRequest();
+        finishReq.setReason("封存测试");
+        planService.finish(planId, finishReq);
+        assertEquals(4, intOf("SELECT status FROM uf_idp_plan WHERE id = " + planId));
+
+        job.run();
+        // 封存计划的进行中任务保持 0，不被扫描置 2
+        assertEquals(0, intOf("SELECT status FROM uf_idp_task WHERE plan_id = " + planId
+                + " AND period_id = " + periodId(1) + " AND sort = 2"));
+    }
+
     // ================================================================ S5 组织变动
 
     @Test

@@ -199,8 +199,8 @@
  * <p>取数一个接口（GET /idp/plans/my）一次带回三块；路由标 noDimension：
  * 按登录人取数、跨维度汇总，顶栏维度开关无意义，也不受维度门控挡人。</p>
  */
-import { computed, onMounted, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { computed, onMounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { getIdpMyWorkspace } from '@/api/idp'
 import type { IdpTodoRow, IdpTodoType } from '@/types/idp'
 import type { IdpPlanRow } from '@/types/idp'
@@ -208,10 +208,16 @@ import IdpStatusTag from '@/components/idp/IdpStatusTag.vue'
 import IdpLampBand from '@/components/idp/IdpLampBand.vue'
 
 const router = useRouter()
+const route = useRoute()
 
 const loading = ref(true)
 const loadError = ref(false)
-const activeTab = ref('todo')
+// tab 记忆：初始读 ?tab=，切换时 replace 回写——从详情页返回时落在离开前的 tab
+const VALID_TABS = ['todo', 'mine', 'subs']
+const activeTab = ref(VALID_TABS.includes(String(route.query.tab)) ? String(route.query.tab) : 'todo')
+watch(activeTab, (v) => {
+  if (String(route.query.tab) !== v) router.replace({ query: { ...route.query, tab: v } })
+})
 const todos = ref<IdpTodoRow[]>([])
 const myPlans = ref<IdpPlanRow[]>([])
 const subPlans = ref<IdpPlanRow[]>([])

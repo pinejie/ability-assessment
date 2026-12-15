@@ -238,7 +238,12 @@ const planId = computed(() => Number(route.params.id))
 const loading = ref(false)
 const detail = ref<IdpPlanDetail | null>(null)
 const reviews = ref<IdpReviewsView | null>(null)
-const tab = ref('logs')
+// tab 记忆：初始读 ?tab=，切换时 replace 回写——返回时落在离开前的 tab
+const DETAIL_TABS = ['logs', 'plan', 'reviews']
+const tab = ref(DETAIL_TABS.includes(String(route.query.tab)) ? String(route.query.tab) : 'logs')
+watch(tab, (v) => {
+  if (String(route.query.tab) !== v) router.replace({ query: { ...route.query, tab: v } })
+})
 
 const finishVisible = ref(false)
 const reason = ref('')

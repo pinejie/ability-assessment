@@ -2,6 +2,7 @@
   <div class="idp-page" v-loading="loading">
     <div class="idp-resp">
       <div class="idp-resp-head">
+        <PaBackLink size="pc" @click="router.back()" />
         <h1 class="idp-resp-title">待我评价</h1>
         <p class="idp-resp-sub">您负责的发展计划任务，按区间提交评价（可整条不评）。</p>
       </div>
@@ -59,6 +60,8 @@
  */
 import { onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
+import { useRouter } from 'vue-router'
+import PaBackLink from '@/components/PaBackLink.vue'
 import { listIdpResponsibleTasks, submitIdpResponsibleReview } from '@/api/idp'
 import type { IdpResponsibleTaskRow } from '@/types/idp'
 
@@ -70,6 +73,7 @@ const STATUS: Record<number, { name: string; cls: string }> = {
 }
 
 const loading = ref(false)
+const router = useRouter()
 const rows = ref<IdpResponsibleTaskRow[]>([])
 const writeVisible = ref(false)
 const writeTarget = ref<IdpResponsibleTaskRow | null>(null)

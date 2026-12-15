@@ -203,7 +203,7 @@
  * 发展计划宽表格改明细卡；复盘记录的动作（复盘/评价/查看）内联展开，不弹窗。
  * 本人/上级/责任人共用（推送 mobile_url 都指向 /m/idp/plan/:id）。
  */
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import IdpProgressMonitor from '@/components/idp/IdpProgressMonitor.vue'
@@ -230,7 +230,14 @@ const planId = computed(() => Number(route.params.id))
 const loading = ref(true)
 const detail = ref<IdpPlanDetail | null>(null)
 const reviews = ref<IdpReviewsView | null>(null)
-const tab = ref<'logs' | 'plan' | 'reviews'>('logs')
+// tab 记忆：初始读 ?tab=，切换时 replace 回写——返回时落在离开前的 tab
+const DETAIL_TABS = ['logs', 'plan', 'reviews']
+const tab = ref<'logs' | 'plan' | 'reviews'>(
+  DETAIL_TABS.includes(String(route.query.tab)) ? (String(route.query.tab) as 'logs' | 'plan' | 'reviews') : 'logs',
+)
+watch(tab, (v) => {
+  if (String(route.query.tab) !== v) router.replace({ query: { ...route.query, tab: v } })
+})
 
 const isLeader = computed(() =>
   !!detail.value && userStore.user?.resourceId === detail.value.leaderResourceId,

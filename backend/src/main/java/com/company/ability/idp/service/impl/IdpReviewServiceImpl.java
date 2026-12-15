@@ -249,12 +249,17 @@ public class IdpReviewServiceImpl implements IdpReviewService {
                 responsible.add(vo);
             }
             row.setResponsibleReviews(responsible);
-            // 按钮标志：
+            // 按钮标志：操作动作只在「我的发展」口径下出现（2026-12-15 定稿）——
+            // 菜单「人才发展」/推送进详情是只读管理视角，复盘/评价去个人工作台做，
+            // 所以 maskSelf=false 时恒 false，页面只剩「查看」。闸门用入口信号本身
+            // 而非 mask（mask 只对本人视角为真，会连带杀掉责任人的评价按钮）。
             // 「复盘」只给本人（培养对象），区间未复盘且尚未提交——与提交接口的校验完全同判
-            row.setCanSelfReview(viewerRole == V_SELF
+            row.setCanSelfReview(maskSelf
+                    && viewerRole == V_SELF
                     && rp.getStatus() == P_NOT_REVIEWED && !selfSubmitted);
             // 「评价」只给责任人，区间已复盘（本人提交过）且本人尚未评过——与提交接口同判
-            row.setCanEvaluate(viewerRole == V_OWNER && selfSubmitted && !viewerEvaluated);
+            row.setCanEvaluate(maskSelf
+                    && viewerRole == V_OWNER && selfSubmitted && !viewerEvaluated);
             if (Boolean.TRUE.equals(row.getCanEvaluate())) {
                 row.setEvaluableTasks(evaluableTasks(planId, rp.getId(), uid));
             }
@@ -866,8 +871,10 @@ public class IdpReviewServiceImpl implements IdpReviewService {
         ownedArgs.addAll(ownerLike);
         Integer owned = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM uf_idp_task WHERE plan_id = ?"
-                        + " AND (period_id = ? OR period_id = (SELECT MIN(period_id)"
-                        + "     FROM uf_idp_review_period WHERE plan_id = ?))"
+                        // 子查询必须用 rp.id：uf_idp_review_period 没有 period_id 列，
+                        // 裸写会被 SQL Server 解析到外层任务表的同名列变成关联聚合（error 147）
+                        + " AND (period_id = ? OR period_id = (SELECT MIN(rp.id)"
+                        + "     FROM uf_idp_review_period rp WHERE rp.plan_id = ?))"
                         + " AND id IN (" + joinPlaceholders(distinctTaskIds.size()) + ")"
                         + " AND (" + ownerExpr + " LIKE ? OR " + ownerExpr + " LIKE ?"
                         + " OR " + ownerExpr + " LIKE ?)",

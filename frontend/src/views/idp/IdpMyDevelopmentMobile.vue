@@ -76,8 +76,8 @@
  * 我的发展（移动版 /m/idp/my）：与 PC 版同一接口、同一三块内容。
  * bare 页：无 MainLayout；点计划卡进移动详情 /m/idp/plan/{id}。
  */
-import { computed, onMounted, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { computed, onMounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { getIdpMyWorkspace } from '@/api/idp'
 import type { IdpTodoRow, IdpTodoType } from '@/types/idp'
 import type { IdpPlanRow } from '@/types/idp'
@@ -85,8 +85,16 @@ import IdpStatusTag from '@/components/idp/IdpStatusTag.vue'
 import IdpLampBand from '@/components/idp/IdpLampBand.vue'
 
 const router = useRouter()
+const route = useRoute()
 const loading = ref(true)
-const active = ref<'todo' | 'mine' | 'subs'>('todo')
+// tab 记忆：初始读 ?tab=，切换时 replace 回写——从详情页返回时落在离开前的 tab
+const VALID_TABS = ['todo', 'mine', 'subs']
+const active = ref<'todo' | 'mine' | 'subs'>(
+  VALID_TABS.includes(String(route.query.tab)) ? (String(route.query.tab) as 'todo' | 'mine' | 'subs') : 'todo',
+)
+watch(active, (v) => {
+  if (String(route.query.tab) !== v) router.replace({ query: { ...route.query, tab: v } })
+})
 const todos = ref<IdpTodoRow[]>([])
 const myPlans = ref<IdpPlanRow[]>([])
 const subPlans = ref<IdpPlanRow[]>([])

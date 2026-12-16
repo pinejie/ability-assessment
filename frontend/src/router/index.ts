@@ -213,11 +213,18 @@ const routes: RouteRecordRaw[] = [
     meta: { title: '区间复盘', bare: true },
   },
   {
-    // 责任人待评列表 + 评价弹窗（M4/M5 的 PC 版合一页）
+    // 责任人待评列表（入口页）：批次卡片 → 点「去评价」进批次填写页
     path: '/idp/responsible',
     name: 'IdpResponsible',
     component: () => import('@/views/idp/IdpResponsible.vue'),
     meta: { title: '待我评价', noDimension: true },
+  },
+  {
+    // 责任人评价批次填写页（PC 版 M5，2026-12-18）：一批一页，任务平铺一次评完
+    path: '/idp/responsible/:planId/:triggerId',
+    name: 'IdpResponsibleFill',
+    component: () => import('@/views/idp/IdpResponsibleFill.vue'),
+    meta: { title: '评价任务进展', noDimension: true },
   },
   {
     // 我的发展（个人工作台，2026-12-18）：不挂菜单，待办/我的计划/下属的计划
@@ -350,6 +357,9 @@ router.beforeEach((to) => {
     }
     if (to.name === 'IdpResponsible') {
       return { name: 'IdpResponsibleMobile', query: to.query, replace: true }
+    }
+    if (to.name === 'IdpResponsibleFill') {
+      return { name: 'IdpResponsibleFillMobile', params: to.params, query: to.query, replace: true }
     }
     if (to.name === 'IdpMyDevelopment') {
       // 2026-12-18 我的发展已有移动版，直接同名映射

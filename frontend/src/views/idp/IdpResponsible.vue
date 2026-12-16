@@ -4,7 +4,7 @@
       <div class="idp-resp-head">
         <PaBackLink size="pc" @click="router.back()" />
         <h1 class="idp-resp-title">待我评价</h1>
-        <p class="idp-resp-sub">您负责的发展计划任务，按评价批次提交（可整条不评；提交后不可改）。</p>
+        <p class="idp-resp-sub">您负责的发展计划任务，按评价批次开一轮——点「去评价」进该批次的填写页，同批任务一次评完（整条不评可跳过；提交后不可改）。</p>
       </div>
 
       <div v-for="g in groups" :key="g.key" class="idp-resp-card">
@@ -13,46 +13,25 @@
             <b class="idp-resp-plan">{{ g.planName }}</b>
             <p class="idp-resp-meta">
               培养对象 {{ g.resourceName }}
-              · {{ g.modeLabel }}（{{ g.periodStart }} ~ {{ g.periodEnd }}）
+              · {{ g.modeLabel }}（{{ g.periodStart }} ~ {{ g.periodEnd }})
             </p>
           </div>
           <span class="idp-resp-count">{{ g.pendingCount }}/{{ g.items.length }} 待评</span>
         </div>
-        <el-table :data="g.items" style="width: 100%">
-          <el-table-column prop="itemName" label="能力项" width="140" show-overflow-tooltip />
-          <el-table-column prop="content" label="任务内容" min-width="220" show-overflow-tooltip />
-          <el-table-column label="状态" width="90">
-            <template #default="{ row }">
-              <span :class="statusCls(row.status)">{{ statusName(row.status) }}</span>
-            </template>
-          </el-table-column>
-          <el-table-column label="操作" width="120" fixed="right">
-            <template #default="{ row }">
-              <el-button v-if="!row.evaluated" link type="primary" @click="openWrite(row)">
-                评价
-              </el-button>
-              <span v-else class="idp-resp-done">已评</span>
-            </template>
-          </el-table-column>
-        </el-table>
+        <ul class="idp-resp-items">
+          <li v-for="t in g.items" :key="t.taskId">
+            <span class="idp-resp-item-main">
+              <em>{{ t.itemName }}</em>{{ t.content }}
+            </span>
+            <i :class="{ 'is-done': t.evaluated }">{{ t.evaluated ? '已评' : '待评' }}</i>
+          </li>
+        </ul>
+        <div class="idp-resp-card-foot">
+          <el-button type="primary" plain @click="goFill(g)">
+            {{ g.pendingCount === 0 ? '查看评价' : g.pendingCount < g.items.length ? '继续评价' : '去评价' }}
+          </el-button>
+        </div>
       </div>
-
-      <template v-if="groups.length">
-        <!-- 评价弹窗（一次一个任务；同批次可连续评） -->
-        <el-dialog v-model="writeVisible" :title="`评价 · ${writeTarget?.itemName || ''}`" width="520px">
-          <p class="idp-dialog-note">
-            {{ writeTarget?.planName }} {{ batchLabel(writeTarget) }} ·
-            培养对象 {{ writeTarget?.resourceName }}
-          </p>
-          <p class="idp-dialog-task">{{ writeTarget?.content }}</p>
-          <el-input v-model="writeComment" type="textarea" :rows="4" maxlength="500"
-                    placeholder="评价反馈（可选；提交后不可修改）" />
-          <template #footer>
-            <el-button @click="writeVisible = false">取消</el-button>
-            <el-button type="primary" :loading="submitting" @click="doSubmit">提交评价</el-button>
-          </template>
-        </el-dialog>
-      </template>
 
       <el-empty v-if="!loading && !groups.length" description="暂无待评价任务——被指定为责任人后，对应计划触发评价时会出现在这里。" />
     </div>
@@ -62,30 +41,18 @@
 <script setup lang="ts">
 /**
  * 待我评价列表（接口 13）：跨计划按 owner_ids 路由。落点 = S1 推送 /idp/responsible。
- * 2026-12-17 按评价触发批次（sql/84）归组：一次触发一轮评价，同批任务一次评完；
- * 已评任务只读，跨批次（新触发）可再评。
+ * 2026-12-18 改纯入口页：批次卡片不再弹窗逐条评，点「去评价」进批次填写页
+ * （/idp/responsible/:planId/:triggerId，对齐移动 M4→M5），任务平铺一次评完。
  */
 import { computed, onMounted, ref } from 'vue'
-import { ElMessage } from 'element-plus'
 import { useRouter } from 'vue-router'
 import PaBackLink from '@/components/PaBackLink.vue'
-import { listIdpResponsibleTasks, submitIdpResponsibleReview } from '@/api/idp'
+import { listIdpResponsibleTasks } from '@/api/idp'
 import type { IdpResponsibleTaskRow } from '@/types/idp'
-
-const STATUS: Record<number, { name: string; cls: string }> = {
-  0: { name: '进行中', cls: 'st-blue' },
-  1: { name: '已完成', cls: 'st-green' },
-  2: { name: '已逾期', cls: 'st-orange' },
-  3: { name: '逾期完成', cls: 'st-ink' },
-}
 
 const loading = ref(false)
 const router = useRouter()
 const rows = ref<IdpResponsibleTaskRow[]>([])
-const writeVisible = ref(false)
-const writeTarget = ref<IdpResponsibleTaskRow | null>(null)
-const writeComment = ref('')
-const submitting = ref(false)
 
 interface RespGroup {
   key: string
@@ -94,15 +61,11 @@ interface RespGroup {
   modeLabel: string
   planName: string
   resourceName: string
-  periodNo: number
   periodStart: string
   periodEnd: string
   items: IdpResponsibleTaskRow[]
   pendingCount: number
 }
-
-const batchLabel = (row: IdpResponsibleTaskRow | null) =>
-  row ? (row.evalMode === 2 ? '计划已结束' : `区间${row.periodNo}`) : ''
 
 const groups = computed<RespGroup[]>(() => {
   const map = new Map<number, RespGroup>()
@@ -116,7 +79,6 @@ const groups = computed<RespGroup[]>(() => {
         modeLabel: t.evalMode === 2 ? '计划已结束' : `区间${t.periodNo}`,
         planName: t.planName ?? '',
         resourceName: t.resourceName,
-        periodNo: t.periodNo ?? 0,
         periodStart: t.periodStart ?? '',
         periodEnd: t.periodEnd ?? '',
         items: [],
@@ -132,7 +94,7 @@ const groups = computed<RespGroup[]>(() => {
   }
   // 还有待评的批次在前；同排序下按区间号
   return list.sort((a, b) =>
-    (b.pendingCount - a.pendingCount) || (a.periodNo - b.periodNo))
+    (b.pendingCount - a.pendingCount) || (a.periodStart.localeCompare(b.periodStart)))
 })
 
 const load = async () => {
@@ -146,31 +108,8 @@ const load = async () => {
 
 onMounted(load)
 
-const statusName = (s: number) => STATUS[s]?.name ?? '—'
-const statusCls = (s: number) => STATUS[s]?.cls ?? ''
-
-const openWrite = (row: IdpResponsibleTaskRow) => {
-  writeTarget.value = row
-  writeComment.value = ''
-  writeVisible.value = true
-}
-
-const doSubmit = async () => {
-  if (!writeTarget.value) return
-  submitting.value = true
-  try {
-    await submitIdpResponsibleReview({
-      planId: writeTarget.value.planId,
-      triggerId: writeTarget.value.triggerId,
-      items: [{ taskId: writeTarget.value.taskId, comment: writeComment.value || undefined }],
-    })
-    writeVisible.value = false
-    ElMessage.success('评价已提交')
-    load()
-  } finally {
-    submitting.value = false
-  }
-}
+const goFill = (g: RespGroup) =>
+  router.push(`/idp/responsible/${g.planId}/${g.triggerId}`)
 </script>
 
 <style scoped>
@@ -220,34 +159,40 @@ const doSubmit = async () => {
   color: var(--color-warning, #d25f00);
   white-space: nowrap;
 }
-.idp-resp-done {
-  color: var(--color-text-muted, #86909c);
+.idp-resp-items {
+  list-style: none;
+  margin: 0 0 10px;
+  padding: 0;
+}
+.idp-resp-items li {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 6px 0;
+  border-top: 1px solid var(--color-border-light, #f0f1f3);
   font-size: 13px;
 }
-.st-blue {
-  color: #1d4ed8;
-}
-.st-green {
-  color: #008c1e;
-}
-.st-orange {
-  color: #d25f00;
-}
-.st-ink {
-  color: #1d2129;
-}
-.idp-dialog-note {
-  margin: 0 0 6px;
-  font-size: 13px;
+.idp-resp-item-main {
+  flex: 1;
   color: var(--color-text-secondary, #4e5969);
 }
-.idp-dialog-task {
-  margin: 0 0 10px;
-  font-size: 13px;
+.idp-resp-item-main em {
+  font-style: normal;
   color: var(--color-text, #1d2129);
-  white-space: pre-wrap;
-  background: var(--color-bg, #f5f7fa);
-  border-radius: 6px;
-  padding: 8px 10px;
+  font-weight: 500;
+  margin-right: 6px;
+}
+.idp-resp-items i {
+  font-style: normal;
+  font-size: 12px;
+  color: var(--color-warning, #d25f00);
+  white-space: nowrap;
+  padding-top: 2px;
+}
+.idp-resp-items i.is-done {
+  color: var(--color-success, #008c1e);
+}
+.idp-resp-card-foot {
+  text-align: right;
 }
 </style>

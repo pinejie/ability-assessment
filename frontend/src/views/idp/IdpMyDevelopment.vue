@@ -269,7 +269,9 @@ const goTodo = (t: IdpTodoRow) => {
     case 2: router.push(`/idp/plans/${t.planId}/fill?bare=1`); break
     case 3: router.push(`/idp/plans/${t.planId}/merge?bare=1`); break
     case 4: router.push(`/idp/reviews/${t.planId}?bare=1`); break
-    case 5: router.push('/idp/responsible?bare=1'); break
+    case 5: router.push(t.triggerId
+      ? `/idp/responsible/${t.planId}/${t.triggerId}`
+      : '/idp/responsible'); break
   }
 }
 

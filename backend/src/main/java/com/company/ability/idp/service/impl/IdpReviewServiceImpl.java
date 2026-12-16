@@ -987,9 +987,10 @@ public class IdpReviewServiceImpl implements IdpReviewService {
         //    逾期补填不触发——逾期本身已是惩罚，不再欠责任人一轮评价）
         boolean onTime = period.getReviewDeadline() == null
                 || !now.toLocalDate().isAfter(period.getReviewDeadline());
+        IdpEvalTrigger evalTrigger = null;
         if (onTime && plan.getEvalMode() != null
                 && plan.getEvalMode() == EVAL_MODE_PER_REVIEW) {
-            createEvalTrigger(plan, period.getId(), EVAL_MODE_PER_REVIEW);
+            evalTrigger = createEvalTrigger(plan, period.getId(), EVAL_MODE_PER_REVIEW);
         }
 
         writeLog(planId, "区间复盘", user.resourceId(),
@@ -1004,7 +1005,7 @@ public class IdpReviewServiceImpl implements IdpReviewService {
         // ⑦ 通知责任人：本次复盘开了评价批次才通知；模式 1 逾期提交不开批次也不通知
         if (onTime && plan.getEvalMode() != null
                 && plan.getEvalMode() == EVAL_MODE_PER_REVIEW) {
-            notifyResponsiblesEvalTrigger(plan, period.getId(),
+            notifyResponsiblesEvalTrigger(plan, evalTrigger.getId(),
                     "区间 " + period.getPeriodNo() + "（"
                             + period.getPeriodStart() + " ~ " + period.getPeriodEnd()
                             + "）已复盘");
@@ -1065,8 +1066,9 @@ public class IdpReviewServiceImpl implements IdpReviewService {
                                 + " ORDER BY period_no DESC",
                         rs -> rs.next() ? rs.getLong(1) : null, planId);
                 if (lastPeriodId != null) {
-                    createEvalTrigger(plan, lastPeriodId, EVAL_MODE_AFTER_REVIEW);
-                    notifyResponsiblesEvalTrigger(plan, lastPeriodId, "计划已结束");
+                    IdpEvalTrigger evalTrigger =
+                            createEvalTrigger(plan, lastPeriodId, EVAL_MODE_AFTER_REVIEW);
+                    notifyResponsiblesEvalTrigger(plan, evalTrigger.getId(), "计划已结束");
                 }
             }
         }
@@ -1294,16 +1296,8 @@ public class IdpReviewServiceImpl implements IdpReviewService {
 
     // ================================================================ 通知
 
-    /** 区间复盘提交后通知各责任人（owner 去重；推送失败不回滚主流程） */
-    private void notifyResponsibles(IdpPlan plan, IdpReviewPeriod reviewedPeriod) {
-        notifyResponsiblesEvalTrigger(plan, reviewedPeriod.getId(),
-                "区间 " + reviewedPeriod.getPeriodNo() + "（"
-                        + reviewedPeriod.getPeriodStart() + " ~ " + reviewedPeriod.getPeriodEnd()
-                        + "）已复盘");
-    }
-
-    /** 评价批次开放后通知各责任人（owner 去重；推送失败不回滚主流程） */
-    private void notifyResponsiblesEvalTrigger(IdpPlan plan, Long periodId, String what) {
+    /** 评价批次开放后通知各责任人（owner 去重；推送失败不回滚主流程）。链接直达该批次评价页 */
+    private void notifyResponsiblesEvalTrigger(IdpPlan plan, Long triggerId, String what) {
         // 任务不结转：全计划一份任务集挂初始区间，责任人按全计划任务取（不按区间筛）
         List<Long> ownerIds = jdbc.queryForList(
                 "SELECT DISTINCT owner_ids FROM uf_idp_task WHERE plan_id = ?",
@@ -1318,12 +1312,17 @@ public class IdpReviewServiceImpl implements IdpReviewService {
                 .distinct().toList();
         String content = "「" + plan.getPlanName() + "」" + what
                 + "，您负责的任务待评价。";
+        String pcPath = triggerId == null
+                ? "/idp/responsible"
+                : "/idp/responsible/" + plan.getId() + "/" + triggerId;
+        String mobilePath = triggerId == null
+                ? "/m/idp/responsible"
+                : "/m/idp/responsible/" + plan.getId() + "/" + triggerId;
         for (Long ownerId : ownerIds) {
             try {
                 pushService.writeSingle(ownerId, null, "IDP 责任人待评价",
                         content, null,
-                        new AssessPushService.FillPaths(
-                                "/idp/responsible", "/m/idp/responsible"),
+                        new AssessPushService.FillPaths(pcPath, mobilePath),
                         AssessPushService.Hint.CLICK_AND_ENTRY);
             } catch (Exception e) {
                 log.error("IDP 责任人评价通知失败 planId={}, ownerId={}", plan.getId(), ownerId, e);

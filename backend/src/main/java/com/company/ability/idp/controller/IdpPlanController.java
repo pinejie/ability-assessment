@@ -48,6 +48,7 @@ public class IdpPlanController {
             @RequestParam(required = false) Integer status,
             @RequestParam(required = false) Integer periodYear,
             @RequestParam(required = false) Long departmentId,
+            @RequestParam(required = false) String resourceName,
             @RequestParam(defaultValue = "1") Integer pageNum,
             @RequestParam(defaultValue = "10") Integer pageSize) {
         IdpPlanDTO.ListQuery query = new IdpPlanDTO.ListQuery();
@@ -55,6 +56,7 @@ public class IdpPlanController {
         query.setStatus(status);
         query.setPeriodYear(periodYear);
         query.setDepartmentId(departmentId);
+        query.setResourceName(resourceName);
         query.setPageNum(pageNum);
         query.setPageSize(pageSize);
         return Result.success(planService.list(query));

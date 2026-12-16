@@ -295,6 +295,55 @@ class IdpPlanServiceTest {
     }
 
     @Test
+    @DisplayName("列表筛选：培养对象姓名模糊 + 年度（2026-12-19 移动端人才发展列表补）")
+    void listFiltersByNameAndYear() {
+        IdpPlanDTO.CreateRequest req = baseReq(2, 1);
+        req.setMonthNos(List.of(1, 2, 3));
+        planService.create(req);
+
+        PaTestData.loginAs(HR, "hr-admin");
+
+        // 姓名精确命中
+        IdpPlanDTO.ListQuery byName = new IdpPlanDTO.ListQuery();
+        byName.setScope("all");
+        byName.setResourceName("张被测");
+        assertEquals(1, new PageHolder(planService.list(byName)).total());
+
+        // 姓名模糊（子串）命中
+        IdpPlanDTO.ListQuery byLike = new IdpPlanDTO.ListQuery();
+        byLike.setScope("all");
+        byLike.setResourceName("被测");
+        assertEquals(1, new PageHolder(planService.list(byLike)).total());
+
+        // 姓名不命中 → 空
+        IdpPlanDTO.ListQuery byMiss = new IdpPlanDTO.ListQuery();
+        byMiss.setScope("all");
+        byMiss.setResourceName("王甲");
+        assertEquals(0, new PageHolder(planService.list(byMiss)).total());
+
+        // 空白字符串等同不过滤
+        IdpPlanDTO.ListQuery byBlank = new IdpPlanDTO.ListQuery();
+        byBlank.setScope("all");
+        byBlank.setResourceName("   ");
+        assertEquals(1, new PageHolder(planService.list(byBlank)).total());
+
+        // 年度过滤：计划 periodYear=2026，改查 2025 → 空
+        IdpPlanDTO.ListQuery byYear = new IdpPlanDTO.ListQuery();
+        byYear.setScope("all");
+        byYear.setPeriodYear(2025);
+        assertEquals(0, new PageHolder(planService.list(byYear)).total());
+        byYear.setPeriodYear(2026);
+        assertEquals(1, new PageHolder(planService.list(byYear)).total());
+
+        // 姓名+年度组合过滤仍命中
+        IdpPlanDTO.ListQuery both = new IdpPlanDTO.ListQuery();
+        both.setScope("all");
+        both.setResourceName("张");
+        both.setPeriodYear(2026);
+        assertEquals(1, new PageHolder(planService.list(both)).total());
+    }
+
+    @Test
     @DisplayName("详情：责任人可见、无关人不可见")
     void detailVisibility() {
         IdpPlanDTO.CreateRequest req = baseReq(2, 1);

@@ -26,6 +26,19 @@
     </header>
 
     <div class="m-idp-actions">
+      <!-- 人员/年度筛选（2026-12-19 移动端补齐，与 PC 列表同条件）：姓名模糊、年度下拉 -->
+      <input
+        v-model.trim="mName"
+        class="m-idp-name"
+        type="search"
+        placeholder="按人员姓名查"
+        @keydown.enter="mReload"
+        @search="mReload"
+      >
+      <select v-model.number="mYear" class="m-idp-year" @change="mReload">
+        <option :value="0">全部年度</option>
+        <option v-for="y in yearOptions" :key="y" :value="y">{{ y }}</option>
+      </select>
       <select v-model.number="mStatus" class="m-idp-status" @change="mReload">
         <option :value="-1">全部状态</option>
         <option v-for="(s, i) in STATUS_OPTIONS" :key="i" :value="i">{{ s }}</option>
@@ -87,17 +100,29 @@ const plans = ref<IdpPlanRow[]>([])
 const total = ref(0)
 const mPage = ref(1)
 const mStatus = ref(-1)
+/** 人员姓名（回车/键盘搜索键触发）；0=全部年度 */
+const mName = ref('')
+const mYear = ref(0)
+const yearOptions = ref<number[]>([])
 
 const mLoad = async (append = false) => {
   try {
     const page = await listIdpPlans({
       scope: 'all',
       status: mStatus.value < 0 ? undefined : mStatus.value,
+      periodYear: mYear.value > 0 ? mYear.value : undefined,
+      resourceName: mName.value || undefined,
       pageNum: mPage.value,
       pageSize: 20,
     })
     plans.value = append ? [...plans.value, ...page.list] : page.list
     total.value = page.total
+    // 年度选项从无筛选的结果集收集（姓名筛选会影响可见集，保持「所见即所得」）
+    if (!mName.value && mYear.value === 0) {
+      const years = new Set<number>()
+      for (const p of plans.value) if (p.periodYear) years.add(p.periodYear)
+      if (years.size) yearOptions.value = [...years].sort((a, b) => b - a)
+    }
   } catch {
     // 提示由 request 层统一弹；取数失败按空展示
   } finally {
@@ -194,6 +219,35 @@ onMounted(async () => {
   align-items: center;
   gap: 8px;
   margin-bottom: 10px;
+  flex-wrap: wrap;
+}
+/* 人员姓名搜索框：与状态下拉同高，占满第一行剩余宽度 */
+.m-idp-name {
+  flex: 1 1 100%;
+  height: 36px;
+  border: 1px solid var(--color-border, #e5e6eb);
+  border-radius: 8px;
+  background: var(--color-card, #fff);
+  padding: 0 10px;
+  font-size: 14px;
+  font-family: inherit;
+  color: var(--color-text, #1d2129);
+  box-sizing: border-box;
+  -webkit-appearance: none;
+}
+.m-idp-name::placeholder {
+  color: var(--color-text-muted, #86909c);
+}
+.m-idp-year {
+  height: 36px;
+  border: 1px solid var(--color-border, #e5e6eb);
+  border-radius: 8px;
+  background: var(--color-card, #fff);
+  padding: 0 8px;
+  font-size: 14px;
+  color: var(--color-text, #1d2129);
+  font-family: inherit;
+  max-width: 110px;
 }
 .m-idp-status {
   flex: 1;

@@ -326,6 +326,13 @@ public class IdpPlanServiceImpl implements IdpPlanService {
             where.append(" AND p.period_year = ?");
             args.add(query.getPeriodYear());
         }
+        // 培养对象姓名模糊过滤（2026-12-19 移动端人才发展列表加）：计划表只有人 ID 快照，
+        // 姓名在 HrmResource，EXISTS 连表；LIKE 通配符是用户输入原样拼进参数值（非 SQL 串拼接），安全
+        if (query.getResourceName() != null && !query.getResourceName().isBlank()) {
+            where.append(" AND EXISTS (SELECT 1 FROM HrmResource hr"
+                    + " WHERE hr.id = p.resource_id AND hr.lastname LIKE ?)");
+            args.add("%" + query.getResourceName().trim() + "%");
+        }
         if (query.getDepartmentId() != null) {
             where.append(" AND p.department_id = ?");
             args.add(query.getDepartmentId());

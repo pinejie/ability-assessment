@@ -45,6 +45,7 @@ export const listIdpPlans = (params: {
   status?: number
   periodYear?: number
   departmentId?: number
+  resourceName?: string
   pageNum?: number
   pageSize?: number
 }): Promise<Page<IdpPlanRow>> => {

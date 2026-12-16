@@ -322,10 +322,14 @@ onMounted(load)
 </script>
 
 <style scoped>
+/* 2026-12-19 路由改 bare 整页：原本依赖 MainLayout 的留白背景，现在自己补全屏底色 */
 .idp-my {
   max-width: 1160px;
   margin: 0 auto;
   padding: 20px 24px 48px;
+  min-height: 100vh;
+  background: #f5f7fa;
+  box-sizing: border-box;
 }
 .idp-my-head-row {
   display: flex;

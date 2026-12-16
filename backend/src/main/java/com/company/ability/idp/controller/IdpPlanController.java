@@ -49,6 +49,8 @@ public class IdpPlanController {
             @RequestParam(required = false) Integer periodYear,
             @RequestParam(required = false) Long departmentId,
             @RequestParam(required = false) String resourceName,
+            // 2026-12-19 PC 筛选改选人组件（同发起计划培养对象），选人后按人 ID 精确过滤
+            @RequestParam(required = false) Long resourceId,
             @RequestParam(defaultValue = "1") Integer pageNum,
             @RequestParam(defaultValue = "10") Integer pageSize) {
         IdpPlanDTO.ListQuery query = new IdpPlanDTO.ListQuery();
@@ -57,6 +59,7 @@ public class IdpPlanController {
         query.setPeriodYear(periodYear);
         query.setDepartmentId(departmentId);
         query.setResourceName(resourceName);
+        query.setResourceId(resourceId);
         query.setPageNum(pageNum);
         query.setPageSize(pageSize);
         return Result.success(planService.list(query));

@@ -29,8 +29,16 @@
       </el-button>
     </div>
 
-    <!-- 筛选：部门 / 状态 / 年度（部门树与测评列表页同款：按维度授权分部裁剪） -->
+    <!-- 筛选：人员 / 部门 / 状态 / 年度（部门树与测评列表页同款：按维度授权分部裁剪；
+         2026-12-19 人员筛选改选人组件，与发起计划培养对象同款交互） -->
     <div class="idp-filters">
+      <ResourceAutocomplete
+        v-model="filters.resourceId"
+        placeholder="按培养对象查"
+        dimension-scoped
+        style="width: 220px"
+        @update:model-value="onPersonChange"
+      />
       <el-tree-select
         v-model="filters.departmentId"
         :data="deptTree"
@@ -193,6 +201,7 @@ import type { IdpPlanRow, IdpRelaunchDraft } from '@/types/idp'
 import IdpStatusTag from '@/components/idp/IdpStatusTag.vue'
 import IdpLampBand from '@/components/idp/IdpLampBand.vue'
 import IdpInitiateDialog from '@/components/idp/IdpInitiateDialog.vue'
+import ResourceAutocomplete from '@/components/ResourceAutocomplete.vue'
 import { deptTreeProps, useDepartmentTree } from '@/composables/useDepartmentTree'
 import { useDimensionStore } from '@/stores/dimension'
 
@@ -223,6 +232,7 @@ const total = ref(0)
 const pageNum = ref(1)
 const pageSize = 20
 const filters = ref<{
+  resourceId?: number
   departmentId?: number
   status?: number | ''
   periodYear?: number
@@ -254,6 +264,7 @@ const load = async () => {
   try {
     const page = await listIdpPlans({
       scope: scope.value,
+      resourceId: filters.value.resourceId,
       departmentId: filters.value.departmentId,
       // 「全部」选项值为空串 → 不传状态条件，后端不过滤
       status: filters.value.status === '' ? undefined : filters.value.status,
@@ -275,6 +286,10 @@ const reload = () => {
   pageNum.value = 1
   load()
 }
+
+// 选人组件点 × 清空只发 update:modelValue（change 只在选中时发），
+// 这里统一在 v-model 更新时刷新，避免清空后列表还停在旧过滤结果
+const onPersonChange = () => reload()
 
 const goDetail = (id: number) => router.push(`/idp/plans/${id}`)
 

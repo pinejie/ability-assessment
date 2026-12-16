@@ -344,6 +344,35 @@ class IdpPlanServiceTest {
     }
 
     @Test
+    @DisplayName("列表筛选：培养对象 ID 精确过滤（2026-12-19 PC 筛选改选人组件）")
+    void listFiltersByResourceId() {
+        IdpPlanDTO.CreateRequest req = baseReq(2, 1);
+        req.setMonthNos(List.of(1, 2, 3));
+        planService.create(req);
+
+        PaTestData.loginAs(HR, "hr-admin");
+
+        // 命中：本人 ID → 1
+        IdpPlanDTO.ListQuery hit = new IdpPlanDTO.ListQuery();
+        hit.setScope("all");
+        hit.setResourceId(PaTestData.TARGET);
+        assertEquals(1, new PageHolder(planService.list(hit)).total());
+
+        // 不命中：他人 ID → 0
+        IdpPlanDTO.ListQuery miss = new IdpPlanDTO.ListQuery();
+        miss.setScope("all");
+        miss.setResourceId(PaTestData.RATER_A);
+        assertEquals(0, new PageHolder(planService.list(miss)).total());
+
+        // 人 ID + 年度组合仍命中
+        IdpPlanDTO.ListQuery both = new IdpPlanDTO.ListQuery();
+        both.setScope("all");
+        both.setResourceId(PaTestData.TARGET);
+        both.setPeriodYear(2026);
+        assertEquals(1, new PageHolder(planService.list(both)).total());
+    }
+
+    @Test
     @DisplayName("详情：责任人可见、无关人不可见")
     void detailVisibility() {
         IdpPlanDTO.CreateRequest req = baseReq(2, 1);

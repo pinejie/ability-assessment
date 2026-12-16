@@ -46,6 +46,8 @@ export const listIdpPlans = (params: {
   periodYear?: number
   departmentId?: number
   resourceName?: string
+  /** 2026-12-19 PC 筛选改选人组件：按培养对象 ID 精确过滤 */
+  resourceId?: number
   pageNum?: number
   pageSize?: number
 }): Promise<Page<IdpPlanRow>> => {

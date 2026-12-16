@@ -333,6 +333,11 @@ public class IdpPlanServiceImpl implements IdpPlanService {
                     + " WHERE hr.id = p.resource_id AND hr.lastname LIKE ?)");
             args.add("%" + query.getResourceName().trim() + "%");
         }
+        // 按培养对象 ID 精确过滤（2026-12-19 PC 筛选改选人组件，同发起计划培养对象）
+        if (query.getResourceId() != null) {
+            where.append(" AND p.resource_id = ?");
+            args.add(query.getResourceId());
+        }
         if (query.getDepartmentId() != null) {
             where.append(" AND p.department_id = ?");
             args.add(query.getDepartmentId());

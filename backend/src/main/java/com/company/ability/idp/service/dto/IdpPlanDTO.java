@@ -81,6 +81,8 @@ public final class IdpPlanDTO {
         private Integer periodYear;
         /** 按培养对象姓名模糊过滤（2026-12-19 移动端人才发展列表加）：连 HrmResource.lastname LIKE */
         private String resourceName;
+        /** 按培养对象 ID 精确过滤（2026-12-19 PC 筛选改选人组件，同发起计划培养对象） */
+        private Long resourceId;
         /** 回收站视图：只看软删计划 */
         private Boolean trash;
         /** 1 起 */

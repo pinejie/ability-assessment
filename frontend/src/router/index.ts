@@ -236,7 +236,8 @@ const routes: RouteRecordRaw[] = [
     path: '/idp/my',
     name: 'IdpMyDevelopment',
     component: () => import('@/views/idp/IdpMyDevelopment.vue'),
-    meta: { title: '我的发展', noDimension: true },
+    // 2026-12-19 用户定稿：纯个人页不带左侧菜单，标 bare 整页展示（菜单/门户地址不变）
+    meta: { title: '我的发展', noDimension: true, bare: true },
   },
 
   // 移动端 7 页（H5，全部 bare 整页自绘；落点 = 推送 mobile_url）

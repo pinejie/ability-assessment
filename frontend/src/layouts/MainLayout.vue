@@ -120,11 +120,14 @@ import { ElMessage } from 'element-plus'
 import { useDimensionStore } from '@/stores/dimension'
 import { useUserStore } from '@/stores/user'
 import { fetchCurrentUser, requestLogout } from '@/api/auth'
+import { useHrRole } from '@/composables/useHrRole'
 import { getToken } from '@/utils/auth'
 
 const route = useRoute()
 const dimensionStore = useDimensionStore()
 const userStore = useUserStore()
+// HR 判定（与 /idp/my 页内横向面板同一口径）：决定「人才发展」组是否整组替换侧栏入口
+const { isHr } = useHrRole()
 
 onMounted(() => {
   // 仅在已有登录态时拉取维度列表（SSO 回调页首次挂载无 token，避免 401 触发跳转循环）
@@ -200,6 +203,9 @@ interface MenuGroup {
   title: string
   icon: string
   children: MenuItem[]
+  /** HR 视角整组替换：key 组 HR 登录时用 hrTitle/hrChildren 渲染（2026-12-19 用户定稿：管理员侧栏叫「人才发展」不叫「我的发展」） */
+  hrTitle?: string
+  hrChildren?: MenuItem[]
 }
 
 /**
@@ -258,10 +264,14 @@ const menuGroups: MenuGroup[] = [
     // 2026-12-19 侧栏只留此一个 IDP 入口；「人才发展」改为页内横向面板
     // （/idp/my 顶部「我的发展 | 人才发展」切换，HR 可见），不再占侧栏。
     // 组标题即入口（组内只有同名一项，走 headOf 提升）。
+    // HR 登录时整组替换为「人才发展」（/idp/plans）：管理员侧栏要的是管理入口，
+    // 个人工作台仍可从人才发展面板的横向切换过去，双向互通。
     key: 'idp-my',
     title: '我的发展',
     icon: '🧭',
     children: [{ path: '/idp/my', title: '我的发展', icon: '🧭' }],
+    hrTitle: '人才发展',
+    hrChildren: [{ path: '/idp/plans', title: '人才发展', icon: '🌱' }],
   },
   {
     key: 'admin',
@@ -277,13 +287,19 @@ const menuGroups: MenuGroup[] = [
 /** 管理菜单按身份分级过滤（超管 ⊂ 管理员 ⊂ HR），子项全被过滤掉的组整组隐藏 */
 const visibleMenuGroups = computed(() =>
   menuGroups
-    .map(g => ({
-      ...g,
-      children: g.children.filter(
-        m => (!m.adminOnly || userStore.isAdmin)
-          && (!m.superOnly || userStore.isSuperAdmin),
-      ),
-    }))
+    .map(g => {
+      // HR 登录：带 hrTitle 的组整组换名换指向（我的发展 → 人才发展）
+      if (isHr.value && g.hrTitle && g.hrChildren) {
+        g = { ...g, title: g.hrTitle, children: g.hrChildren }
+      }
+      return {
+        ...g,
+        children: g.children.filter(
+          m => (!m.adminOnly || userStore.isAdmin)
+            && (!m.superOnly || userStore.isSuperAdmin),
+        ),
+      }
+    })
     .filter(g => g.children.length > 0),
 )
 

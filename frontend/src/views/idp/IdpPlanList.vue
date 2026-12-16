@@ -15,7 +15,7 @@
         <el-radio-button value="all">全部计划</el-radio-button>
         <el-radio-button value="trash">回收站</el-radio-button>
       </el-radio-group>
-      <el-button v-if="isHr && scope !== 'trash'" type="primary" @click="dialogVisible = true">
+      <el-button v-if="isHr && scope !== 'trash'" type="primary" @click="goInitiate">
         发起计划
       </el-button>
     </div>
@@ -154,8 +154,6 @@
       @current-change="load"
     />
 
-    <IdpInitiateDialog v-if="isHr" v-model="dialogVisible" :prefill="relaunchDraft"
-                       @created="onCreated" />
 
     <!-- 催办弹窗（D2）：留言可选，1 小时后端幂等 -->
     <el-dialog v-model="urgeVisible" title="催办" width="480px">
@@ -205,16 +203,15 @@
  * 后端幂等是 1h 兜底，前端 24h 是界面节奏；两边口径不同是有意的。
  */
 import { computed, onMounted, ref } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
-  deleteIdpPlan, finishIdpPlan, getRelaunchDraft, listIdpPlans, restoreIdpPlan,
+  deleteIdpPlan, finishIdpPlan, listIdpPlans, restoreIdpPlan,
   trashIdpPlan, urgeIdpPlan, voidIdpPlan,
 } from '@/api/idp'
-import type { IdpPlanRow, IdpRelaunchDraft } from '@/types/idp'
+import type { IdpPlanRow } from '@/types/idp'
 import IdpStatusTag from '@/components/idp/IdpStatusTag.vue'
 import IdpLampBand from '@/components/idp/IdpLampBand.vue'
-import IdpInitiateDialog from '@/components/idp/IdpInitiateDialog.vue'
 import { deptTreeProps, useDepartmentTree } from '@/composables/useDepartmentTree'
 import { useUserStore } from '@/stores/user'
 
@@ -222,7 +219,6 @@ const STATUS_OPTIONS = ['待上级填写', '双方填写中', '待合并', '执�
 const URGE_KEY = 'idp-urge-at'
 
 const router = useRouter()
-const route = useRoute()
 const userStore = useUserStore()
 const isHr = computed(() => userStore.isAdmin)
 
@@ -259,9 +255,6 @@ const urgedIds = ref<Set<number>>(new Set())
 const yearOptions = ref<number[]>([])
 const { treeData: deptTree, load: loadDeptTree } = useDepartmentTree()
 
-const dialogVisible = ref(false)
-/** 重新发起预填：点「重新发起」时从接口 11 取，弹窗打开时由 prefill 回填 */
-const relaunchDraft = ref<IdpRelaunchDraft | null>(null)
 const urgeVisible = ref(false)
 const finishVisible = ref(false)
 const finishPlan = ref<IdpPlanRow | null>(null)
@@ -309,11 +302,8 @@ const reload = () => {
 
 const goDetail = (id: number) => router.push(`/idp/plans/${id}`)
 
-const onCreated = () => {
-  dialogVisible.value = false
-  ElMessage.success('计划已发起')
-  reload()
-}
+/** 发起计划：2026-12-18 起改跳转页（原弹窗退役），提交成功由发起页跳回本页 */
+const goInitiate = () => router.push('/idp/initiate')
 
 // 催办先隐藏（2026-12-16 用户定）：按钮在模板里以 v-if=false 保留，本函数随之停用
 // const openUrge = (row: IdpPlanRow) => {
@@ -365,14 +355,9 @@ const doVoid = async () => {
   }
 }
 
-/** 已作废计划 → 取原配置预填，打开发起弹窗 */
-const openRelaunch = async (row: IdpPlanRow) => {
-  try {
-    relaunchDraft.value = await getRelaunchDraft(row.id)
-  } catch {
-    relaunchDraft.value = null
-  }
-  dialogVisible.value = true
+/** 已作废计划 → 跳发起页按原配置预填（接口 11），提交后由发起页跳回本页 */
+const openRelaunch = (row: IdpPlanRow) => {
+  router.push({ path: '/idp/initiate', query: { relaunch: String(row.id) } })
 }
 
 /** 已作废计划 → 彻底删除（真删，不可恢复） */
@@ -478,17 +463,11 @@ const restoreUrgeState = () => {
   }
 }
 
-/** 详情页「重新发起」跳过来时带 ?relaunch=计划id，取预填并打开弹窗后抹掉参数 */
-const restoreRelaunch = async () => {
-  const id = Number(route.query.relaunch)
+/** 详情页「重新发起」2026-12-18 起直跳发起页（?relaunch= 由发起页接住），列表页不再接管 */
+const restoreRelaunch = () => {
+  const id = Number(new URLSearchParams(window.location.search).get('relaunch'))
   if (!id) return
-  router.replace({ path: route.path })
-  try {
-    relaunchDraft.value = await getRelaunchDraft(id)
-  } catch {
-    relaunchDraft.value = null
-  }
-  dialogVisible.value = true
+  router.replace({ path: '/idp/initiate', query: { relaunch: String(id) } })
 }
 
 onMounted(() => {

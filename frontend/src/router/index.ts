@@ -234,6 +234,14 @@ const routes: RouteRecordRaw[] = [
     component: () => import('@/views/idp/IdpMyDevelopment.vue'),
     meta: { title: '我的发展', bare: true },
   },
+  {
+    // 发起计划页（2026-12-18 由弹窗改跳转）：从人才发展列表页「发起计划」跳进来，
+    // 提交成功回列表页。重新发起经 ?relaunch=计划id 预填（接口 11）。
+    path: '/idp/initiate',
+    name: 'IdpInitiatePage',
+    component: () => import('@/views/idp/IdpInitiatePage.vue'),
+    meta: { title: '发起计划', activeMenu: '/idp/plans' },
+  },
 
   // 移动端 7 页（H5，全部 bare 整页自绘；落点 = 推送 mobile_url）
   {
@@ -306,6 +314,13 @@ const routes: RouteRecordRaw[] = [
     component: () => import('@/views/idp/IdpMyDevelopmentMobile.vue'),
     meta: { title: '我的发展', bare: true },
   },
+  {
+    // 发起计划页（移动版，2026-12-18 由弹窗改跳转）：提交成功回人才发展列表页
+    path: '/m/idp/initiate',
+    name: 'IdpInitiateMobilePage',
+    component: () => import('@/views/idp/IdpInitiateMobilePage.vue'),
+    meta: { title: '发起计划', bare: true },
+  },
 ]
 
 const router = createRouter({
@@ -364,6 +379,10 @@ router.beforeEach((to) => {
     if (to.name === 'IdpMyDevelopment') {
       // 2026-12-18 我的发展已有移动版，直接同名映射
       return { name: 'IdpMyDevelopmentMobile', query: to.query, replace: true }
+    }
+    if (to.name === 'IdpInitiatePage') {
+      // 2026-12-18 发起改跳转页，移动版同名映射（?relaunch= 原样带过去）
+      return { name: 'IdpInitiateMobilePage', query: to.query, replace: true }
     }
   }
   if (to.meta.public || (getToken() && !isAuthExpired())) {

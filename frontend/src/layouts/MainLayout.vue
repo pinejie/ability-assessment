@@ -117,6 +117,7 @@
 import { computed, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
+import { listAuthorizedDimensions } from '@/api/assessDimension'
 import { useDimensionStore } from '@/stores/dimension'
 import { useUserStore } from '@/stores/user'
 import { fetchCurrentUser, requestLogout } from '@/api/auth'
@@ -126,10 +127,26 @@ const route = useRoute()
 const dimensionStore = useDimensionStore()
 const userStore = useUserStore()
 
+/**
+ * HR 身份（与「我的发展」页同口径，2026-12-18 抽到布局）：系统管理员走 /auth/me
+ * 刷新后的 admin 标记；维度管理员改用「维度授权人员名单含本人」判定
+ * （/assess-dimensions/authorized 的 persons 只给 id 不给名字，普通授权人判不出）。
+ */
+const authorizedDims = ref<Awaited<ReturnType<typeof listAuthorizedDimensions>>>([])
+const isHr = computed(() => {
+  if (userStore.isAdmin) return true
+  const uid = userStore.user?.resourceId
+  return !!uid && authorizedDims.value.some(
+    d => (d.persons ?? []).some(p => p.id === uid),
+  )
+})
+
 onMounted(() => {
   // 仅在已有登录态时拉取维度列表（SSO 回调页首次挂载无 token，避免 401 触发跳转循环）
   if (getToken()) {
     dimensionStore.load()
+    // HR 身份判定要用授权名单（维度管理员不走缓存 admin 标记）；失败按非管理员
+    listAuthorizedDimensions().then(dims => { authorizedDims.value = dims }).catch(() => { /* 保持空 */ })
     // 以服务端为准刷新身份（管理员标记实时化：角色变更无需重新登录即可看到/失去菜单）
     fetchCurrentUser()
       .then(info => userStore.refresh(info))
@@ -193,6 +210,8 @@ interface MenuItem {
   adminOnly?: boolean
   /** 仅超级管理员可见（管理员名单维护专属） */
   superOnly?: boolean
+  /** 仅 HR 可见（系统管理员或维度管理员，2026-12-18 人才发展菜单拆出后收紧） */
+  hrOnly?: boolean
 }
 
 interface MenuGroup {
@@ -256,10 +275,12 @@ const menuGroups: MenuGroup[] = [
   {
     // 人才发展管理（IDP，第五批）：入口统一在「人才发展」看板页（P1），
     // 详情/填写/合并/复盘/评价页不占菜单位（从列表与消息链接进入）。
+    // 2026-12-18 从「我的发展」里拆出为独立一级菜单，且仅 HR 可见（hrOnly）：
+    // 普通人在「我的发展」（/idp/my，裸页）看自己相关的内容即可。
     key: 'idp',
     title: '人才发展',
     icon: '🌱',
-    children: [{ path: '/idp/plans', title: '人才发展', icon: '🌱' }],
+    children: [{ path: '/idp/plans', title: '人才发展', icon: '🌱', hrOnly: true }],
   },
   {
     key: 'admin',
@@ -272,12 +293,16 @@ const menuGroups: MenuGroup[] = [
   },
 ]
 
-/** 管理菜单按身份分级过滤（超管 ⊂ 管理员），子项全被过滤掉的组整组隐藏 */
+/** 管理菜单按身份分级过滤（超管 ⊂ 管理员 ⊂ HR），子项全被过滤掉的组整组隐藏 */
 const visibleMenuGroups = computed(() =>
   menuGroups
     .map(g => ({
       ...g,
-      children: g.children.filter(m => (!m.adminOnly || userStore.isAdmin) && (!m.superOnly || userStore.isSuperAdmin)),
+      children: g.children.filter(
+        m => (!m.adminOnly || userStore.isAdmin)
+          && (!m.superOnly || userStore.isSuperAdmin)
+          && (!m.hrOnly || isHr.value),
+      ),
     }))
     .filter(g => g.children.length > 0),
 )

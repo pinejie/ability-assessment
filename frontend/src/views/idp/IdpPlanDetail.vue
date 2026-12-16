@@ -409,9 +409,9 @@ const doFinish = async () => {
   }
 }
 
-/** 已作废 → 跳列表页点同款「重新发起」入口（预填由列表页接口 11 取） */
+/** 已作废 → 跳发起页按原配置预填（接口 11），提交后回列表页 */
 const goRelaunch = () => {
-  router.push({ path: '/idp/plans', query: { relaunch: String(planId.value) } })
+  router.push({ path: '/idp/initiate', query: { relaunch: String(planId.value) } })
 }
 
 /** 已作废 → 彻底删除（真删，不可恢复）；删掉后跳回列表 */

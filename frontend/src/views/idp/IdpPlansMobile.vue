@@ -5,17 +5,37 @@
         <h1>人才发展</h1>
         <p class="m-idp-sub">全部计划（HR 视角）</p>
       </div>
+      <!-- 维度切换（2026-12-18 拆出后本页是维度隔离页，切换即整页刷新） -->
+      <select class="m-idp-dim" :value="dimensionStore.currentId ?? ''" @change="onDimensionChange">
+        <option v-for="d in dimensionStore.dimensions" :key="d.id" :value="d.id">
+          {{ d.dimensionName }}
+        </option>
+      </select>
     </header>
+
+    <div class="m-idp-actions">
+      <select v-model.number="mStatus" class="m-idp-status" @change="mReload">
+        <option :value="-1">全部状态</option>
+        <option v-for="(s, i) in STATUS_OPTIONS" :key="i" :value="i">{{ s }}</option>
+      </select>
+      <button class="m-idp-create" @click="router.push('/m/idp/initiate')">发起计划</button>
+    </div>
 
     <div v-if="loading" class="m-idp-loading">加载中…</div>
 
     <template v-else>
-      <button v-for="p in plans" :key="p.id" class="m-idp-card m-idp-plan" @click="router.push(`/m/idp/plan/${p.id}`)">
+      <button
+        v-for="p in plans"
+        :key="p.id"
+        class="m-idp-card m-idp-plan"
+        @click="router.push(`/m/idp/plan/${p.id}`)"
+      >
         <div class="m-idp-plan-head">
           <b>{{ p.resourceName }}</b>
           <IdpStatusTag :status="p.status" />
         </div>
         <p class="m-idp-sub">{{ p.planName }}</p>
+        <p class="m-idp-meta">{{ p.departmentName }}<template v-if="p.postName"> / {{ p.postName }}</template> · {{ p.periodStart }} ~ {{ p.periodEnd }}</p>
         <div class="m-idp-plan-meta">
           <IdpLampBand :status="p.status" size="mini" />
           <span class="m-idp-progress">{{ p.donePeriodCount }}/{{ p.totalPeriodCount }} · {{ p.totalProgress }}%</span>
@@ -23,40 +43,80 @@
         <p v-if="p.pendingFlag" class="m-idp-pending">⚠ {{ p.pendingFlag }}</p>
       </button>
 
-      <div v-if="!plans.length" class="m-idp-empty">暂无计划。</div>
+      <div v-if="!plans.length" class="m-idp-empty">本维度还没有发展计划，点上方「发起计划」创建。</div>
+      <div v-if="total > plans.length" class="m-idp-more" @click="mPage++; mLoad(true)">加载更多</div>
     </template>
   </div>
 </template>
 
 <script setup lang="ts">
 /**
- * /m/idp/plans：notifyHr（S4 收口/逾期）推送的移动落点，简化列表。
- * 非管理端，不做筛选/分页控件——最新 100 条，点卡片进 M2。
+ * /m/idp/plans：人才发展移动入口页（2026-12-18 从「我的发展」tab 拆出并升级）。
+ * HR 视角全部计划（scope=all，后端 requireHr 把门）：状态筛选 + 分页加载 +
+ * 发起计划（跳 /m/idp/initiate）；维度切换在页头，切完整页刷新按新维度取数。
+ * 仍是 notifyHr（S4 收口/逾期）推送的移动落点。
  */
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { listIdpPlans } from '@/api/idp'
+import { listAuthorizedDimensions } from '@/api/assessDimension'
+import { useDimensionStore } from '@/stores/dimension'
 import type { IdpPlanRow } from '@/types/idp'
 import IdpStatusTag from '@/components/idp/IdpStatusTag.vue'
 import IdpLampBand from '@/components/idp/IdpLampBand.vue'
 
+const STATUS_OPTIONS = ['待上级填写', '双方填写中', '待合并', '执行中', '已结束', '已作废']
+
 const router = useRouter()
+const dimensionStore = useDimensionStore()
+
 const loading = ref(true)
 const plans = ref<IdpPlanRow[]>([])
+const total = ref(0)
+const mPage = ref(1)
+const mStatus = ref(-1)
 
-const load = async () => {
-  loading.value = true
+const mLoad = async (append = false) => {
   try {
-    const page = await listIdpPlans({ scope: 'all', pageNum: 1, pageSize: 100 })
-    plans.value = page.list
+    const page = await listIdpPlans({
+      scope: 'all',
+      status: mStatus.value < 0 ? undefined : mStatus.value,
+      pageNum: mPage.value,
+      pageSize: 20,
+    })
+    plans.value = append ? [...plans.value, ...page.list] : page.list
+    total.value = page.total
   } catch {
-    plans.value = []
+    // 提示由 request 层统一弹；取数失败按空展示
   } finally {
     loading.value = false
   }
 }
 
-onMounted(load)
+const mReload = () => {
+  mPage.value = 1
+  loading.value = true
+  mLoad()
+}
+
+const onDimensionChange = async (e: Event) => {
+  const id = Number((e.target as HTMLSelectElement).value)
+  if (!id || id === dimensionStore.currentId) return
+  dimensionStore.setCurrent(id)
+  window.location.reload()
+}
+
+const dimsLoaded = computed(() => dimensionStore.dimensions.length > 0)
+
+onMounted(async () => {
+  // 裸页不经 MainLayout 的 onMounted，维度列表这里自己拉（失败不挡列表）
+  if (!dimsLoaded.value) {
+    await listAuthorizedDimensions()
+      .then(dims => dimensionStore.dimensions.splice(0, dimensionStore.dimensions.length, ...dims))
+      .catch(() => { /* 维度切换器留空 */ })
+  }
+  mLoad()
+})
 </script>
 
 <style scoped>
@@ -67,7 +127,11 @@ onMounted(load)
   box-sizing: border-box;
 }
 .m-idp-header {
-  margin-bottom: 14px;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+  margin-bottom: 12px;
 }
 .m-idp-header h1 {
   font-size: 18px;
@@ -78,6 +142,47 @@ onMounted(load)
   margin: 4px 0 0;
   font-size: 13px;
   color: var(--color-text-secondary, #4e5969);
+}
+.m-idp-dim {
+  max-width: 140px;
+  height: 34px;
+  border: 1px solid var(--color-border, #e5e6eb);
+  border-radius: 8px;
+  background: var(--color-card, #fff);
+  padding: 0 8px;
+  font-size: 13px;
+  color: var(--color-text, #1d2129);
+  font-family: inherit;
+  flex-shrink: 0;
+}
+.m-idp-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.m-idp-status {
+  flex: 1;
+  height: 36px;
+  border: 1px solid var(--color-border, #e5e6eb);
+  border-radius: 8px;
+  background: var(--color-card, #fff);
+  padding: 0 10px;
+  font-size: 14px;
+  color: var(--color-text, #1d2129);
+  font-family: inherit;
+}
+.m-idp-create {
+  flex-shrink: 0;
+  height: 36px;
+  padding: 0 16px;
+  border: none;
+  border-radius: 8px;
+  background: var(--color-primary, #2563eb);
+  color: #fff;
+  font-size: 14px;
+  font-family: inherit;
+  cursor: pointer;
 }
 .m-idp-loading {
   text-align: center;
@@ -108,6 +213,11 @@ onMounted(load)
   font-size: 15px;
   color: var(--color-text, #1d2129);
 }
+.m-idp-meta {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--color-text-muted, #86909c);
+}
 .m-idp-plan-meta {
   display: flex;
   justify-content: space-between;
@@ -128,5 +238,13 @@ onMounted(load)
   padding: 48px 16px;
   color: var(--color-text-muted, #86909c);
   font-size: 14px;
+  line-height: 1.8;
+}
+.m-idp-more {
+  text-align: center;
+  padding: 12px;
+  color: var(--color-primary, #2563eb);
+  font-size: 13px;
+  cursor: pointer;
 }
 </style>

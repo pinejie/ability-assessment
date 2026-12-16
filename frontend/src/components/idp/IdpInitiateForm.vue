@@ -1,175 +1,156 @@
 <template>
-  <el-dialog v-model="visible" :title="prefill ? '重新发起人才发展计划' : '发起人才发展计划'"
-             :width="isNarrow ? '100%' : '640px'" :close-on-click-modal="false"
-             :class="{ 'idp-initiate-fullscreen': isNarrow }">
-    <!-- 重新发起：原配置带不出来的部分明示，不静默丢 -->
-    <el-alert v-if="prefillWarnings.length" type="warning" :closable="false" class="idp-prefill-warn">
-      <template #title>按已作废计划 #{{ prefill?.planId }} 重新发起，以下内容请确认：</template>
-      <div v-for="(w, i) in prefillWarnings" :key="i">· {{ w }}</div>
-    </el-alert>
-    <!-- 第一步：选人 + 周期 -->
-    <el-form label-width="90px">
-      <el-form-item label="培养对象" required>
-        <ResourceAutocomplete
-          v-model="form.resourceId"
-          style="width: 100%"
-          placeholder="搜索姓名选择培养对象"
-          dimension-scoped
-          @change="onTargetChange"
-        />
-      </el-form-item>
-      <el-form-item label="周期类型" required>
-        <el-radio-group v-model="form.periodType" @change="onPeriodTypeChange">
-          <el-radio :value="1">年度</el-radio>
-          <el-radio :value="2">季度</el-radio>
-          <el-radio :value="3">自定义</el-radio>
-        </el-radio-group>
-      </el-form-item>
-      <el-form-item v-if="form.periodType === 1" label="年度" required>
-        <el-input-number v-model="form.periodYear" :min="2026" :max="2035" controls-position="right" />
-      </el-form-item>
-      <el-form-item v-if="form.periodType === 2" label="季度" required>
-        <el-select v-model="form.periodNo" style="width: 140px">
-          <el-option v-for="q in 4" :key="q" :label="`Q${q}`" :value="q" />
-        </el-select>
-        <el-input-number v-model="form.periodYear" :min="2026" :max="2035"
-                         controls-position="right" style="margin-left: 12px" />
-      </el-form-item>
-      <el-form-item v-if="form.periodType === 3" label="起止日期" required>
-        <el-date-picker v-model="customPeriod" type="daterange" value-format="YYYY-MM-DD"
-                        start-placeholder="开始" end-placeholder="截止" style="width: 100%" />
-      </el-form-item>
+  <!--
+    发起计划表单（原 IdpInitiateDialog 的表体，2026-12-18 发起改跳转页后抽出）：
+    PC /idp/initiate 与移动 /m/idp/initiate 两个独立页面共用，弹窗组件随之退役。
+    页面自己放「取消 / 发起」按钮，通过 ref 调 submit()、读 submitting() 显示加载态。
+  -->
+  <!-- 重新发起：原配置带不出来的部分明示，不静默丢 -->
+  <el-alert v-if="prefillWarnings.length" type="warning" :closable="false" class="idp-prefill-warn">
+    <template #title>按已作废计划 #{{ prefill?.planId }} 重新发起，以下内容请确认：</template>
+    <div v-for="(w, i) in prefillWarnings" :key="i">· {{ w }}</div>
+  </el-alert>
+  <!-- 第一步：选人 + 周期 -->
+  <el-form label-width="90px">
+    <el-form-item label="培养对象" required>
+      <ResourceAutocomplete
+        v-model="form.resourceId"
+        style="width: 100%"
+        placeholder="搜索姓名选择培养对象"
+        dimension-scoped
+        @change="onTargetChange"
+      />
+    </el-form-item>
+    <el-form-item label="周期类型" required>
+      <el-radio-group v-model="form.periodType" @change="onPeriodTypeChange">
+        <el-radio :value="1">年度</el-radio>
+        <el-radio :value="2">季度</el-radio>
+        <el-radio :value="3">自定义</el-radio>
+      </el-radio-group>
+    </el-form-item>
+    <el-form-item v-if="form.periodType === 1" label="年度" required>
+      <el-input-number v-model="form.periodYear" :min="2026" :max="2035" controls-position="right" />
+    </el-form-item>
+    <el-form-item v-if="form.periodType === 2" label="季度" required>
+      <el-select v-model="form.periodNo" style="width: 140px">
+        <el-option v-for="q in 4" :key="q" :label="`Q${q}`" :value="q" />
+      </el-select>
+      <el-input-number v-model="form.periodYear" :min="2026" :max="2035"
+                       controls-position="right" style="margin-left: 12px" />
+    </el-form-item>
+    <el-form-item v-if="form.periodType === 3" label="起止日期" required>
+      <el-date-picker v-model="customPeriod" type="daterange" value-format="YYYY-MM-DD"
+                      start-placeholder="开始" end-placeholder="截止" style="width: 100%" />
+    </el-form-item>
 
-      <!-- 第二步：复盘策略（选项由周期过滤派生，§3.5） -->
-      <el-form-item label="复盘策略" required>
-        <el-radio-group v-model="form.reviewStrategy" @change="onStrategyChange">
-          <el-radio :value="1">按月</el-radio>
-          <el-radio :value="2">按周</el-radio>
-          <el-radio :value="3">自定义区间</el-radio>
-        </el-radio-group>
-      </el-form-item>
+    <!-- 第二步：复盘策略（选项由周期过滤派生，§3.5） -->
+    <el-form-item label="复盘策略" required>
+      <el-radio-group v-model="form.reviewStrategy" @change="onStrategyChange">
+        <el-radio :value="1">按月</el-radio>
+        <el-radio :value="2">按周</el-radio>
+        <el-radio :value="3">自定义区间</el-radio>
+      </el-radio-group>
+    </el-form-item>
 
-      <!-- 按月：只列周期覆盖的月份，全选默认全勾（允许跳选留空窗） -->
-      <el-form-item v-if="form.reviewStrategy === 1 && monthChoices.length" label="复盘月份">
-        <div class="idp-check-grid">
-          <el-checkbox
-            :model-value="allMonthsChecked"
-            @update:model-value="toggleAllMonths"
-          >全选</el-checkbox>
-          <el-checkbox
-            v-for="m in monthChoices"
-            :key="m.key"
-            :label="m.key"
-            :value="m.value"
-            v-model="monthChecked[m.key]"
-          >{{ m.label }}</el-checkbox>
+    <!-- 按月：只列周期覆盖的月份，全选默认全勾（允许跳选留空窗） -->
+    <el-form-item v-if="form.reviewStrategy === 1 && monthChoices.length" label="复盘月份">
+      <div class="idp-check-grid">
+        <el-checkbox
+          :model-value="allMonthsChecked"
+          @update:model-value="toggleAllMonths"
+        >全选</el-checkbox>
+        <el-checkbox
+          v-for="m in monthChoices"
+          :key="m.key"
+          :label="m.key"
+          :value="m.value"
+          v-model="monthChecked[m.key]"
+        >{{ m.label }}</el-checkbox>
+      </div>
+    </el-form-item>
+
+    <!-- 按周：第 1 周 = 起始日起 7 天，依次编号；末周不足 7 天截到截止日 -->
+    <el-form-item v-if="form.reviewStrategy === 2 && weekChoices.length" label="复盘周次">
+      <div class="idp-check-grid">
+        <el-checkbox
+          :model-value="allWeeksChecked"
+          @update:model-value="toggleAllWeeks"
+        >全选</el-checkbox>
+        <el-checkbox
+          v-for="w in weekChoices"
+          :key="w.key"
+          :value="w.value"
+          v-model="weekChecked[w.key]"
+          :title="`${w.start} ~ ${w.end}`"
+        >{{ w.label }}</el-checkbox>
+      </div>
+    </el-form-item>
+
+    <!-- 自定义区间：逐区间起止，锁定在周期内，相邻衔接 -->
+    <el-form-item v-if="form.reviewStrategy === 3" label="复盘区间">
+      <div class="idp-intervals">
+        <div v-for="(it, i) in customIntervals" :key="i" class="idp-interval-row">
+          <el-date-picker v-model="it.start" type="date" value-format="YYYY-MM-DD"
+                          :min="periodBounds.start" :max="periodBounds.end"
+                          placeholder="起始" style="width: 140px" @change="clampInterval(i)" />
+          <span class="idp-interval-sep">~</span>
+          <el-date-picker v-model="it.end" type="date" value-format="YYYY-MM-DD"
+                          :min="periodBounds.start" :max="periodBounds.end"
+                          placeholder="截止" style="width: 140px" @change="clampInterval(i)" />
+          <span v-if="intervalError(i)" class="idp-interval-err">{{ intervalError(i) }}</span>
+          <el-button link type="danger" @click="removeInterval(i)">删除</el-button>
         </div>
-      </el-form-item>
+        <el-button link type="primary" @click="addInterval">+ 添加区间</el-button>
+      </div>
+    </el-form-item>
 
-      <!-- 按周：第 1 周 = 起始日起 7 天，依次编号；末周不足 7 天截到截止日 -->
-      <el-form-item v-if="form.reviewStrategy === 2 && weekChoices.length" label="复盘周次">
-        <div class="idp-check-grid">
-          <el-checkbox
-            :model-value="allWeeksChecked"
-            @update:model-value="toggleAllWeeks"
-          >全选</el-checkbox>
-          <el-checkbox
-            v-for="w in weekChoices"
-            :key="w.key"
-            :value="w.value"
-            v-model="weekChecked[w.key]"
-            :title="`${w.start} ~ ${w.end}`"
-          >{{ w.label }}</el-checkbox>
-        </div>
-      </el-form-item>
+    <!-- 区间预览条：实时反映共 N 个区间 -->
+    <el-form-item label="区间预览">
+      <span class="idp-preview">
+        共 {{ periodCount }} 个区间（每区间验收完成 → 总进度 +{{ periodProgressStep }}%）
+      </span>
+    </el-form-item>
 
-      <!-- 自定义区间：逐区间起止，锁定在周期内，相邻衔接 -->
-      <el-form-item v-if="form.reviewStrategy === 3" label="复盘区间">
-        <div class="idp-intervals">
-          <div v-for="(it, i) in customIntervals" :key="i" class="idp-interval-row">
-            <el-date-picker v-model="it.start" type="date" value-format="YYYY-MM-DD"
-                            :min="periodBounds.start" :max="periodBounds.end"
-                            placeholder="起始" style="width: 140px" @change="clampInterval(i)" />
-            <span class="idp-interval-sep">~</span>
-            <el-date-picker v-model="it.end" type="date" value-format="YYYY-MM-DD"
-                            :min="periodBounds.start" :max="periodBounds.end"
-                            placeholder="截止" style="width: 140px" @change="clampInterval(i)" />
-            <span v-if="intervalError(i)" class="idp-interval-err">{{ intervalError(i) }}</span>
-            <el-button link type="danger" @click="removeInterval(i)">删除</el-button>
-          </div>
-          <el-button link type="primary" @click="addInterval">+ 添加区间</el-button>
-        </div>
-      </el-form-item>
+    <el-form-item label="评价方式">
+      <el-radio-group v-model="form.evalMode">
+        <el-radio :value="1">每次复盘</el-radio>
+        <el-radio :value="2">复盘结束后评价</el-radio>
+      </el-radio-group>
+      <div class="idp-leader-hint">
+        {{ form.evalMode === 2 ? '全部区间复盘完成（或手动强制结束）后，责任人对全部任务一次性评价' : '每个区间按时复盘后，责任人即收到一轮评价（逾期补填不触发）' }}
+      </div>
+    </el-form-item>
 
-      <!-- 区间预览条：实时反映共 N 个区间 -->
-      <el-form-item label="区间预览">
-        <span class="idp-preview">
-          共 {{ periodCount }} 个区间（每区间验收完成 → 总进度 +{{ periodProgressStep }}%）
-        </span>
-      </el-form-item>
-
-      <el-form-item label="评价方式">
-        <el-radio-group v-model="form.evalMode">
-          <el-radio :value="1">每次复盘</el-radio>
-          <el-radio :value="2">复盘结束后评价</el-radio>
-        </el-radio-group>
-        <div class="idp-leader-hint">
-          {{ form.evalMode === 2 ? '全部区间复盘完成（或手动强制结束）后，责任人对全部任务一次性评价' : '每个区间按时复盘后，责任人即收到一轮评价（逾期补填不触发）' }}
-        </div>
-      </el-form-item>
-
-      <el-form-item label="直接上级">
-        <ResourceAutocomplete
-          v-model="form.leaderResourceId"
-          style="width: 100%"
-          placeholder="选择培养对象后自动带出，可修改"
-        />
-        <div v-if="leaderHint" class="idp-leader-hint">{{ leaderHint }}</div>
-      </el-form-item>
-      <el-form-item label="发起说明">
-        <el-input v-model="form.remark" type="textarea" :rows="2" maxlength="200"
-                  placeholder="可选，随通知展示给上级/本人" />
-      </el-form-item>
-    </el-form>
-
-    <template #footer>
-      <el-button @click="visible = false">取消</el-button>
-      <el-button type="primary" :loading="submitting" @click="submit">
-        {{ prefill ? '重新发起' : '发起' }}
-      </el-button>
-    </template>
-  </el-dialog>
+    <el-form-item label="直接上级">
+      <ResourceAutocomplete
+        v-model="form.leaderResourceId"
+        style="width: 100%"
+        placeholder="选择培养对象后自动带出，可修改"
+      />
+      <div v-if="leaderHint" class="idp-leader-hint">{{ leaderHint }}</div>
+    </el-form-item>
+    <el-form-item label="发起说明">
+      <el-input v-model="form.remark" type="textarea" :rows="2" maxlength="200"
+                placeholder="可选，随通知展示给上级/本人" />
+    </el-form-item>
+  </el-form>
 </template>
 
 <script setup lang="ts">
 /**
- * D1 发起弹窗（F1）：选人 + 周期 + 复盘策略（§3.5 周期驱动）+ 发起说明。
+ * D1 发起表单（F1）：选人 + 周期 + 复盘策略（§3.5 周期驱动）+ 发起说明。
  *
  * 关键口径（04 §3.5）：可选项全部由所填周期过滤派生——改周期即重算，
  * 界面上不出现超出周期的选项（不是先选后报错）；自定义改周期后超界已填日期直接清空。
  */
-import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
+import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import ResourceAutocomplete from '@/components/ResourceAutocomplete.vue'
 import { createIdpPlan, getIdpPaItems } from '@/api/idp'
 import type { IdpRelaunchDraft } from '@/types/idp'
 
-const visible = defineModel<boolean>({ required: true })
 const emit = defineEmits<{ created: [planId: number] }>()
 
-/**
- * 窄屏（手机）铺满：640px 定宽在 390px 屏上会从左缘溢出约 250px，
- * footer 右对齐的「取消/发起」按钮正好整体在屏幕外——用户填完表单
- * 没法提交（2026-12-18 390px 实测）。窄屏改全屏 + 底部按钮区可见。
- */
-const isNarrow = ref(false)
-const onResize = () => { isNarrow.value = window.innerWidth < 640 }
-onResize()
-watch(visible, open => { if (open) onResize() })
-window.addEventListener('resize', onResize)
-onBeforeUnmount(() => window.removeEventListener('resize', onResize))
-
-/** 重新发起预填：父组件传已作废计划的 RelaunchDraft（接口 11） */
+/** 重新发起预填：父页面从接口 11 取已作废计划的 RelaunchDraft 传进来 */
 const props = defineProps<{ prefill?: IdpRelaunchDraft | null }>()
 const prefill = computed(() => props.prefill ?? null)
 const prefillWarnings = computed(() => prefill.value?.warnings ?? [])
@@ -193,13 +174,9 @@ const form = reactive<{
 const customPeriod = ref<[string, string] | null>(null)
 const submitting = ref(false)
 
-// ------------------------------------------------ 重新发起预填
+// ------------------------------------------------ 预填（重新发起）
 
-// 打开弹窗时若有预填：先清后填。周期类型/年度/季度赋值会触发 monthChoices/
-// weekChoices 重算并默认全勾，所以要 nextTick 等勾选表重建完再按原配置覆写
-// （否则会被默认全勾盖掉跳选的月份/周次）。
-watch(visible, async open => {
-  if (!open) return
+const resetForm = () => {
   form.resourceId = undefined
   form.leaderResourceId = undefined
   leaderHint.value = ''
@@ -211,7 +188,16 @@ watch(visible, async open => {
   form.periodNo = undefined
   form.reviewStrategy = 1
   form.evalMode = 1
-  const p = prefill.value
+}
+
+/**
+ * 预填流程：先清后填。周期类型/年度/季度赋值会触发 monthChoices/
+ * weekChoices 重算并默认全勾，所以要 nextTick 等勾选表重建完再按原配置覆写
+ * （否则会被默认全勾盖掉跳选的月份/周次）。
+ * 弹窗时代由 open 触发；改页面后由父组件异步取回 draft 触发（无值=按默认表单起）。
+ */
+watch(() => props.prefill, async p => {
+  resetForm()
   if (!p) return
   await nextTick()
   form.resourceId = p.resourceId ?? undefined
@@ -290,7 +276,7 @@ const monthChecked = reactive<Record<string, boolean>>({})
 
 watch(monthChoices, choices => {
   // 改周期即重算：按新周期重建勾选表，默认全勾。
-  // immediate：弹窗初开时年度默认 2027、monthChoices 一次成型且不再变，
+  // immediate：进页时年度默认 2027、monthChoices 一次成型且不再变，
   // 不加 immediate 这条 watch 永不触发，勾选表是空 → 提交被「至少勾一个月份」拦死
   // （2026-12-10 浏览器实测踩中：截图里 12 个复选框全部未勾）。
   for (const k of Object.keys(monthChecked)) delete monthChecked[k]
@@ -515,38 +501,9 @@ const submit = async () => {
     submitting.value = false
   }
 }
-</script>
 
-<style scoped>
-/* 窄屏全屏：弹窗铺满视口，footer 常驻可见（scoped 作用不到挂 body 的
-   el-dialog，须用非 scoped 全局块按 class 精确命中本弹窗） */
-<style>
-.idp-initiate-fullscreen.el-dialog {
-  width: 100% !important;
-  max-width: 100vw;
-  margin: 0 !important;
-  top: 0;
-  position: fixed;
-  height: 100%;
-  max-height: 100vh;
-  display: flex;
-  flex-direction: column;
-  border-radius: 0;
-}
-.idp-initiate-fullscreen .el-dialog__body {
-  flex: 1;
-  overflow-y: auto;
-}
-.idp-initiate-fullscreen .el-dialog__footer {
-  flex-shrink: 0;
-  border-top: 1px solid var(--color-border, #e5e6eb);
-  padding: 10px 16px;
-}
-.idp-initiate-fullscreen .el-dialog__footer .el-button {
-  min-width: 96px;
-  height: 40px;
-}
-</style>
+defineExpose({ submit, submitting: () => submitting.value })
+</script>
 
 <style scoped>
 .idp-prefill-warn {

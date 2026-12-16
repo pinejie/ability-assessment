@@ -173,19 +173,6 @@
 
         <el-empty v-else-if="!loading" description="暂无由您担任上级的计划" />
       </el-tab-pane>
-
-      <!-- 人才发展（HR 管理视角，2026-12-18 新增）：仅系统管理员/维度管理员可见。
-           内容按管理员列表重写（不复用列表页组件），数据按当前维度隔离，
-           跟随入口所选维度联动 -->
-      <el-tab-pane v-if="isHr" name="admin">
-        <template #label>
-          <span class="tab-label">
-            人才发展
-            <span v-if="adminCount" class="tab-count">{{ adminCount }}</span>
-          </span>
-        </template>
-        <IdpAdminPlanPanel @loaded="adminCount = $event" />
-      </el-tab-pane>
     </el-tabs>
 
     <!-- 加载失败整页重试 -->
@@ -205,48 +192,28 @@
  *
  * <p>三个标签：待办（消息提醒的镜像：发过提醒的事都在，办完消失）/
  * 我的计划 / 下属的计划（下属 tab 仅在有下属计划时出现——
- * 没有下属常驻一个空 tab 等于提醒人「你没有下属」，与「我的测评」同款处理）。</p>
+ * 没有下属常驻一个空 tab 等于提醒人「你没有下属」，与「我的测评」同款处理）。
+ * 2026-12-18 HR 的「人才发展」tab 拆出为独立一级菜单（/idp/plans），本页不再有。</p>
  *
- * <p>取数一个接口（GET /idp/plans/my）一次带回三块；路由标 noDimension：
- * 按登录人取数、跨维度汇总，顶栏维度开关无意义，也不受维度门控挡人。</p>
+ * <p>取数一个接口（GET /idp/plans/my）一次带回三块；裸页按登录人取数、跨维度汇总。</p>
  */
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { getIdpMyWorkspace, ignoreIdpEvalTodo } from '@/api/idp'
-import { listAuthorizedDimensions } from '@/api/assessDimension'
-import type { IdpTodoRow, IdpTodoType } from '@/types/idp'
-import type { IdpPlanRow } from '@/types/idp'
+import type { IdpTodoRow, IdpTodoType, IdpPlanRow } from '@/types/idp'
 import IdpStatusTag from '@/components/idp/IdpStatusTag.vue'
 import IdpLampBand from '@/components/idp/IdpLampBand.vue'
-import IdpAdminPlanPanel from '@/components/idp/IdpAdminPlanPanel.vue'
-import { useUserStore } from '@/stores/user'
 
 const router = useRouter()
 const route = useRoute()
-const userStore = useUserStore()
-// HR 身份（与移动端同口径，2026-12-18 补齐维度管理员）：系统管理员走缓存里的
-// admin 标记；维度管理员改用「维度授权人员名单含本人」判定（/assess-dimensions/
-// authorized 的 persons 只给 id 不给名字，普通授权人判不出）。裸页不挂布局，
-// 不经 /auth/me 刷新，缓存标记就是本页拿到的唯一系统管理员信号。
-const authorizedDims = ref<Awaited<ReturnType<typeof listAuthorizedDimensions>>>([])
-const isHr = computed(() => {
-  if (userStore.isAdmin) return true
-  const uid = userStore.user?.resourceId
-  return !!uid && authorizedDims.value.some(
-    d => (d.persons ?? []).some(p => p.id === uid),
-  )
-})
-const adminCount = ref(0)
 
 const loading = ref(true)
 const loadError = ref(false)
 // tab 记忆：初始读 ?tab=，切换时 replace 回写——从详情页返回时落在离开前的 tab
-const VALID_TABS = ['todo', 'mine', 'subs', 'admin']
+const VALID_TABS = ['todo', 'mine', 'subs']
 const activeTab = ref(
-  VALID_TABS.includes(String(route.query.tab))
-    ? (String(route.query.tab) === 'admin' && !userStore.isAdmin ? 'todo' : String(route.query.tab))
-    : 'todo',
+  VALID_TABS.includes(String(route.query.tab)) ? String(route.query.tab) : 'todo',
 )
 watch(activeTab, (v) => {
   if (String(route.query.tab) !== v) router.replace({ query: { ...route.query, tab: v } })
@@ -300,8 +267,6 @@ const load = async () => {
   loading.value = true
   loadError.value = false
   try {
-    // 维度授权名单先取（HR 身份判定要用），失败不当拦截——拿不到就按非管理员
-    authorizedDims.value = await listAuthorizedDimensions().catch(() => [])
     const view = await getIdpMyWorkspace()
     todos.value = view.todos
     myPlans.value = view.myPlans

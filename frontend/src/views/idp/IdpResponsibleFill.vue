@@ -124,8 +124,8 @@ const submit = async () => {
       planId: planId.value, triggerId: triggerId.value, items,
     })
     ElMessage.success('评价已提交')
-    // 评完回「待我评价」列表：剩下的批次（如还有）在那边继续
-    await router.replace('/idp/responsible')
+    // 评完直接回「我的发展」：中间列表页不再留在流程里
+    await router.replace('/idp/my')
     window.scrollTo(0, 0)
   } finally {
     submitting.value = false

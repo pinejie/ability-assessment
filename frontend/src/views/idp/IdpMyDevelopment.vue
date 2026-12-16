@@ -278,7 +278,7 @@ const goTodo = (t: IdpTodoRow) => {
 /** 忽略评价待办（sql/84）：该批次不再出现在待办；新触发照常出新待办 */
 const ignoreEvalTodo = async (t: IdpTodoRow) => {
   try {
-    await ElMessageBox.confirm('忽略后该条评价待办不再显示，仍可在「待我评价」页主动评价。新触发的评价会重新出现待办。', '忽略评价待办', {
+    await ElMessageBox.confirm('忽略后该条评价待办不再显示，仍可在「待评价」页主动评价。新触发的评价会重新出现待办。', '忽略评价待办', {
       confirmButtonText: '忽略',
       cancelButtonText: '取消',
       type: 'warning',

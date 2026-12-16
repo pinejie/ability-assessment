@@ -217,7 +217,7 @@ const routes: RouteRecordRaw[] = [
     path: '/idp/responsible',
     name: 'IdpResponsible',
     component: () => import('@/views/idp/IdpResponsible.vue'),
-    meta: { title: '待我评价', noDimension: true },
+    meta: { title: '待评价', noDimension: true },
   },
   {
     // 责任人评价批次填写页（PC 版 M5，2026-12-18）：一批一页，任务平铺一次评完
@@ -285,7 +285,7 @@ const routes: RouteRecordRaw[] = [
     path: '/m/idp/responsible',
     name: 'IdpResponsibleMobile',
     component: () => import('@/views/idp/IdpResponsibleMobile.vue'),
-    meta: { title: '待我评价', bare: true },
+    meta: { title: '待评价', bare: true },
   },
   {
     path: '/m/idp/responsible/:planId/:triggerId',

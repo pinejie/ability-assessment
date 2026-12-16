@@ -3,7 +3,7 @@
     <div class="idp-resp">
       <div class="idp-resp-head">
         <PaBackLink size="pc" @click="router.back()" />
-        <h1 class="idp-resp-title">待我评价</h1>
+        <h1 class="idp-resp-title">待评价</h1>
         <p class="idp-resp-sub">您负责的发展计划任务，按评价批次开一轮——点「去评价」进该批次的填写页，同批任务一次评完（整条不评可跳过；提交后不可改）。</p>
       </div>
 
@@ -40,7 +40,7 @@
 
 <script setup lang="ts">
 /**
- * 待我评价列表（接口 13）：跨计划按 owner_ids 路由。落点 = S1 推送 /idp/responsible。
+ * 待评价列表（接口 13）：跨计划按 owner_ids 路由。落点 = S1 推送 /idp/responsible。
  * 2026-12-18 改纯入口页：批次卡片不再弹窗逐条评，点「去评价」进批次填写页
  * （/idp/responsible/:planId/:triggerId，对齐移动 M4→M5），任务平铺一次评完。
  */

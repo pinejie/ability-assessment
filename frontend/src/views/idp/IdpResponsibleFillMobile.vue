@@ -109,7 +109,7 @@ const submit = async () => {
   try {
     await submitIdpResponsibleReview({ planId: planId.value, triggerId: triggerId.value, items })
     ElMessage.success('评价已提交')
-    router.replace('/m/idp/responsible')
+    router.replace('/m/idp/my')
   } finally {
     submitting.value = false
   }

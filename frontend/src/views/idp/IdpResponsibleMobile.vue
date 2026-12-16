@@ -3,7 +3,7 @@
     <header class="m-idp-header">
       <button class="m-back" aria-label="返回" @click="router.back()">‹</button>
       <div class="m-idp-head-main">
-        <h1>待我评价</h1>
+        <h1>待评价</h1>
         <p class="m-idp-sub">作为责任人，对培养对象的任务进展做评价</p>
       </div>
     </header>
@@ -41,7 +41,7 @@
 
 <script setup lang="ts">
 /**
- * M4 待我评价（移动列表）：责任人视角，按 评价触发批次 归组（sql/84）。
+ * M4 待评价（移动列表）：责任人视角，按 评价触发批次 归组（sql/84）。
  * 落点 = notifyResponsible 推送 mobile_url /idp/responsible；评价动作进 M5。
  */
 import { computed, onMounted, ref } from 'vue'

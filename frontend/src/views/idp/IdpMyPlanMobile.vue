@@ -37,7 +37,7 @@
 
       <!-- 责任人待评入口（也兼上级待办，跨身份列表） -->
       <button class="m-idp-entry" @click="goResponsible">
-        待我评价的任务
+        待评价的任务
         <span v-if="respCount" class="m-idp-entry-count">{{ respCount }}</span>
       </button>
     </template>

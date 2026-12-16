@@ -5,7 +5,8 @@
       <div class="m-idp-head-main">
         <h1>对比合并</h1>
         <p class="m-idp-sub">
-          本人提交于 {{ fmt(view?.selfSubmitTime) }} · 上级提交于 {{ fmt(view?.leaderSubmitTime) }}
+          {{ planTitle }} · 本人提交于 {{ fmt(view?.selfSubmitTime) }} ·
+          上级提交于 {{ fmt(view?.leaderSubmitTime) }}
         </p>
       </div>
     </header>
@@ -167,6 +168,18 @@ interface CatBlock {
 
 const loading = ref(true)
 const view = ref<IdpMergeView | null>(null)
+
+/** 页头（2026-12-16 体验补）：计划名 · 培养对象 · 周期 */
+const planTitle = computed(() => {
+  const d = view.value
+  if (!d) return ''
+  const parts: string[] = []
+  if (d.planName) parts.push(d.planName)
+  if (d.resourceName) parts.push(`培养对象 ${d.resourceName}`)
+  const period = d.periodStart && d.periodEnd ? `${d.periodStart}~${d.periodEnd}` : ''
+  if (period) parts.push(period)
+  return parts.join(' · ')
+})
 const catBlocks = ref<CatBlock[]>([])
 const rejectVisible = ref(false)
 const rejectReason = ref('')

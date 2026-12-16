@@ -33,6 +33,12 @@ public final class IdpFillVO {
         /** 计划周期边界（前端把完成时间选择器禁选周期外日期用，2026-12-17） */
         private LocalDate periodStart;
         private LocalDate periodEnd;
+        /** 页头基础信息（2026-12-16 体验补：填写时看得见给谁填） */
+        private String planName;
+        private String resourceName;
+        private String leaderName;
+        private String departmentName;
+        private String postName;
     }
 
     /** 草稿明细行（detail_json 反序列化后的元素） */
@@ -73,5 +79,11 @@ public final class IdpFillVO {
         /** 计划周期边界（合并页完成时间选择器禁选周期外日期用，2026-12-17） */
         private LocalDate periodStart;
         private LocalDate periodEnd;
+        /** 页头基础信息（2026-12-16 体验补：合并时看得见给谁合并） */
+        private String planName;
+        private String resourceName;
+        private String leaderName;
+        private String departmentName;
+        private String postName;
     }
 }

@@ -228,6 +228,12 @@ export interface IdpMyDraft {
   /** 计划周期边界：完成时间选择器禁选周期外日期用（2026-12-17） */
   periodStart?: string
   periodEnd?: string
+  /** 页头基础信息（2026-12-16 体验补） */
+  planName?: string
+  resourceName?: string
+  leaderName?: string
+  departmentName?: string
+  postName?: string
 }
 
 export interface IdpMergeView {
@@ -235,6 +241,12 @@ export interface IdpMergeView {
   planStatus: IdpPlanStatus
   selfSubmitTime?: string
   leaderSubmitTime?: string
+  /** 页头基础信息（2026-12-16 体验补） */
+  planName?: string
+  resourceName?: string
+  leaderName?: string
+  departmentName?: string
+  postName?: string
   selfItems: IdpDraftItemRow[]
   leaderItems: IdpDraftItemRow[]
   /** 终稿基底：默认双方并集 */

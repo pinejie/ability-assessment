@@ -558,6 +558,33 @@ class IdpReviewFlowTest {
         assertEquals(40903, e.getCode());
     }
 
+    @Test
+    @DisplayName("已复盘区间执行跟踪按复盘明细引用的任务取数：回填区间（名下无批次）也能看到复盘内容")
+    void reviewedPeriodTrackFallsBackToReviewedTaskRefs() {
+        advanceToExecuting();
+        PaTestData.loginAs(SELF, "zhangbc");
+        // 区间①正常复盘（批次任务挂初始区间）
+        reviewService.submitSelfReview(planId, allInProgress(reviewService.reviewFill(planId, periodId(1))));
+        // 区间②名下没有批次任务 → reviewFill 回退当前任务集；提交后复盘明细引用的是初始区间的任务
+        IdpReviewVO.ReviewFillView fill2 = reviewService.reviewFill(planId, periodId(2));
+        assertEquals(2, fill2.getTasks().size(), "区间②回退当前任务集可填");
+        reviewService.submitSelfReview(planId, allInProgress(fill2));
+
+        IdpReviewVO.ReviewsView view = reviewService.reviews(planId, false);
+        IdpReviewVO.PeriodReviews p2 = view.getPeriods().stream()
+                .filter(p -> p.getPeriodNo() == 2).findFirst().orElseThrow();
+        assertNotNull(p2.getSelfReview(), "区间②已复盘");
+        assertEquals(2, p2.getTrackTasks().size(),
+                "已复盘区间的执行跟踪按复盘明细引用的任务取，不因批次挂在区间①而过滤成空");
+        for (IdpReviewVO.TrackTaskRow row : p2.getTrackTasks()) {
+            assertNotNull(row.getSelfResult(), "本人逐条填写（两态结果）随之展示");
+        }
+        // 区间①不受影响：仍然显示自己的批次任务
+        IdpReviewVO.PeriodReviews p1 = view.getPeriods().stream()
+                .filter(p -> p.getPeriodNo() == 1).findFirst().orElseThrow();
+        assertEquals(2, p1.getTrackTasks().size());
+    }
+
     // ================================================================ 归档总览（2026-12-17）
 
     @Test

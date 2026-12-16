@@ -182,6 +182,13 @@ public class IdpFillServiceImpl implements IdpFillService {
         // 周期边界：前端完成时间选择器禁选周期外日期用（2026-12-17 完成时间必须落在计划周期内）
         vo.setPeriodStart(plan.getPeriodStart());
         vo.setPeriodEnd(plan.getPeriodEnd());
+        // 页头基础信息（2026-12-16 体验补）：计划名 + 培养对象/上级姓名（姓名现查泛微，部门/岗位是计划快照）
+        vo.setPlanName(plan.getPlanName());
+        vo.setDepartmentName(plan.getDepartmentName());
+        vo.setPostName(plan.getPostName());
+        Map<Long, String> names = namesOf(java.util.List.of(plan.getResourceId(), plan.getLeaderResourceId()));
+        vo.setResourceName(names.get(plan.getResourceId()));
+        vo.setLeaderName(names.get(plan.getLeaderResourceId()));
 
         IdpDraft draft = draftMapper.selectOne(new LambdaQueryWrapper<IdpDraft>()
                 .eq(IdpDraft::getPlanId, planId)
@@ -441,6 +448,13 @@ public class IdpFillServiceImpl implements IdpFillService {
         // 周期边界：合并页终稿完成时间禁选周期外日期用（与填写页同口径）
         vo.setPeriodStart(plan.getPeriodStart());
         vo.setPeriodEnd(plan.getPeriodEnd());
+        // 页头基础信息（2026-12-16 体验补）：与填写页同口径
+        vo.setPlanName(plan.getPlanName());
+        vo.setDepartmentName(plan.getDepartmentName());
+        vo.setPostName(plan.getPostName());
+        Map<Long, String> names = namesOf(java.util.List.of(plan.getResourceId(), plan.getLeaderResourceId()));
+        vo.setResourceName(names.get(plan.getResourceId()));
+        vo.setLeaderName(names.get(plan.getLeaderResourceId()));
 
         IdpDraft self = draftMapper.selectOne(new LambdaQueryWrapper<IdpDraft>()
                 .eq(IdpDraft::getPlanId, planId).eq(IdpDraft::getAuthorRole, ROLE_SELF));
@@ -640,6 +654,19 @@ public class IdpFillServiceImpl implements IdpFillService {
 
     private static String joinPlaceholders(int n) {
         return String.join(",", java.util.Collections.nCopies(n, "?"));
+    }
+
+    /** 批量查姓名（页头基础信息用，与 IdpPlanServiceImpl.namesOf 同式） */
+    private Map<Long, String> namesOf(List<Long> ids) {
+        List<Long> distinct = ids.stream().filter(java.util.Objects::nonNull).distinct().toList();
+        if (distinct.isEmpty()) {
+            return Map.of();
+        }
+        String in = distinct.stream().map(String::valueOf).collect(java.util.stream.Collectors.joining(","));
+        return jdbc.queryForList("SELECT id, lastname FROM HrmResource WHERE id IN (" + in + ")")
+                .stream().collect(java.util.stream.Collectors.toMap(
+                        m -> ((Number) m.get("id")).longValue(),
+                        m -> (String) m.get("lastname")));
     }
 
     private static String statusName(Integer status) {

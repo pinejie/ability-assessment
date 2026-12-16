@@ -414,8 +414,9 @@ public class IdpReviewServiceImpl implements IdpReviewService {
 
         // 批次任务快照：区间 → 任务列表（执行跟踪块状展示数据源；任务不结转，全计划一份按 initial period 归组）
         Map<Long, List<IdpTask>> tasksByPeriod = new HashMap<>();
-        for (IdpTask task : taskMapper.selectList(new LambdaQueryWrapper<IdpTask>()
-                .eq(IdpTask::getPlanId, planId).orderByAsc(IdpTask::getSort))) {
+        List<IdpTask> allTasks = taskMapper.selectList(new LambdaQueryWrapper<IdpTask>()
+                .eq(IdpTask::getPlanId, planId).orderByAsc(IdpTask::getSort));
+        for (IdpTask task : allTasks) {
             tasksByPeriod.computeIfAbsent(task.getPeriodId(), k -> new ArrayList<>()).add(task);
         }
 
@@ -489,14 +490,19 @@ public class IdpReviewServiceImpl implements IdpReviewService {
             if (Boolean.TRUE.equals(row.getCanEvaluate())) {
                 row.setEvaluableTasks(evaluableTasks(planId, rp.getId(), uid));
             }
-            // 执行跟踪 = 本区间复盘涉及的批次（该区间复盘头里的任务；区间未复盘且全计划
-            // 只一份任务集挂初始区间 → 未复盘区间展示当前任务集，让「接下来要做什么」有落点）
+            // 执行跟踪 = 本区间复盘涉及的批次。2026-12-16 修正：已复盘区间不再按
+            // 「本区间名下的任务」过滤——任务不结转、全计划一份挂初始区间，回填区间
+            // 名下没任务会过滤成空（生产计划 22 区间②③看不见复盘内容）。改为按复盘
+            // 明细里实际引用的任务编号去全计划任务里取（仍走同明细去重口径）；未复盘
+            // 区间维持展示当前任务集，让「接下来要做什么」有落点
             List<IdpTask> track;
             if (row.getSelfReview() != null) {
                 Set<Long> reviewedTaskIds = row.getSelfReview().getItems().stream()
                         .map(IdpReviewVO.ReviewItemRow::getTaskId).collect(java.util.stream.Collectors.toSet());
-                track = tasksByPeriod.getOrDefault(rp.getId(), List.of()).stream()
-                        .filter(t -> reviewedTaskIds.contains(t.getId())).toList();
+                track = allTasks.stream()
+                        .filter(t -> reviewedTaskIds.contains(t.getId()))
+                        .collect(java.util.stream.Collectors.collectingAndThen(
+                                java.util.stream.Collectors.toList(), this::dedupeByDetail));
             } else {
                 track = currentTasksOf(planId, tasksByPeriod);
             }

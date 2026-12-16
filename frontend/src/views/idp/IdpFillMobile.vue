@@ -167,7 +167,17 @@ const acting = ref(false)
 const missingFields = ref<Set<number>>(new Set())
 let keySeq = 1
 
-const planTitle = computed(() => `计划 #${planId.value}`)
+/** 页头（2026-12-16 体验补）：计划名 · 培养对象 · 周期 */
+const planTitle = computed(() => {
+  const d = draft.value
+  if (!d) return `计划 #${planId.value}`
+  const parts: string[] = []
+  if (d.planName) parts.push(d.planName)
+  if (d.resourceName && d.authorRole === 2) parts.push(`培养对象 ${d.resourceName}`)
+  const period = d.periodStart && d.periodEnd ? `${d.periodStart}~${d.periodEnd}` : ''
+  if (period) parts.push(period)
+  return parts.join(' · ')
+})
 
 /** 培养类别选择弹层的目标能力项（null = 关闭） */
 const catPickFor = ref<IdpMyDraft['planItems'][number] | null>(null)

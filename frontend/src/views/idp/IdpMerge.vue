@@ -5,8 +5,11 @@
         <PaBackLink size="pc" @click="router.back()" />
         <h1 class="idp-merge-title">对比合并</h1>
         <p class="idp-merge-sub">
-          {{ `计划 #${planId}` }} — 本人提交于 {{ fmt(view.selfSubmitTime) }} ·
+          {{ planInfo }} — 本人提交于 {{ fmt(view.selfSubmitTime) }} ·
           上级提交于 {{ fmt(view.leaderSubmitTime) }}
+        </p>
+        <p class="idp-merge-meta" v-if="view?.periodStart && view?.periodEnd">
+          计划周期：{{ view.periodStart }} ~ {{ view.periodEnd }}
         </p>
       </div>
 
@@ -211,6 +214,19 @@ const planId = computed(() => Number(route.params.id))
 
 const loading = ref(false)
 const view = ref<IdpMergeView | null>(null)
+
+/** 页头基础信息（2026-12-16 体验补）：计划名 · 培养对象 × 直接上级 · 部门/岗位 */
+const planInfo = computed(() => {
+  const d = view.value
+  const parts: string[] = []
+  if (d?.planName) parts.push(d.planName)
+  if (d?.resourceName) {
+    parts.push(d.leaderName ? `培养对象 ${d.resourceName} × 直接上级 ${d.leaderName}` : d.resourceName)
+  }
+  const dept = [d?.departmentName, d?.postName].filter(Boolean).join(' / ')
+  if (dept) parts.push(dept)
+  return parts.length ? parts.join(' · ') : `计划 #${planId.value}`
+})
 const catBlocks = ref<CatBlock[]>([])
 const rejectVisible = ref(false)
 const rejectReason = ref('')
@@ -454,6 +470,11 @@ const fmt = (s?: string) => (s ? s.replace('T', ' ').slice(0, 16) : '—')
   font-size: 13px;
   color: var(--color-text-secondary, #4e5969);
   margin: 0;
+}
+.idp-merge-meta {
+  font-size: 12px;
+  color: var(--color-text-tertiary, #86909c);
+  margin: 2px 0 0;
 }
 .idp-merge-summary {
   margin-bottom: 16px;

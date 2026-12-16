@@ -402,6 +402,12 @@ class IdpFillFlowTest {
         assertEquals(2, view.getSelfItems().size() + view.getLeaderItems().size());
         assertNotNull(view.getSelfSubmitTime());
         assertNotNull(view.getLeaderSubmitTime());
+        // 页头基础信息（2026-12-16 体验补）：姓名现查、部门/岗位快照、周期原样
+        assertNotNull(view.getPlanName());
+        assertEquals("张被测", view.getResourceName());
+        assertEquals("李上级", view.getLeaderName());
+        assertNotNull(view.getDepartmentName());
+        assertNotNull(view.getPeriodStart());
     }
 
     // ================================================================ 接口 8：合并

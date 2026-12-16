@@ -5,8 +5,11 @@
         <PaBackLink size="pc" @click="router.back()" />
         <h1 class="idp-fill-title">发展计划填写</h1>
         <p class="idp-fill-sub">
-          {{ planName }} —
+          {{ planInfo }} —
           <span class="idp-fill-role">{{ roleLabel }}</span>
+        </p>
+        <p class="idp-fill-meta" v-if="draft?.periodStart && draft?.periodEnd">
+          计划周期：{{ draft.periodStart }} ~ {{ draft.periodEnd }}
         </p>
         <!-- 互不可见规则的交互表达（04 文档 §五） -->
         <p class="idp-fill-hint">
@@ -145,7 +148,18 @@ const missingFields = ref<Set<number>>(new Set())
 let keySeq = 1
 
 const roleLabel = computed(() => (draft.value?.authorRole === 1 ? '本人视角' : '上级视角'))
-const planName = computed(() => `计划 #${planId.value}`)
+/** 页头基础信息（2026-12-16 体验补）：计划名 · 培养对象 × 直接上级 · 部门/岗位 */
+const planInfo = computed(() => {
+  const d = draft.value
+  const parts: string[] = []
+  if (d?.planName) parts.push(d.planName)
+  if (d?.resourceName) {
+    parts.push(d.leaderName ? `培养对象 ${d.resourceName} × 直接上级 ${d.leaderName}` : d.resourceName)
+  }
+  const dept = [d?.departmentName, d?.postName].filter(Boolean).join(' / ')
+  if (dept) parts.push(dept)
+  return parts.length ? parts.join(' · ') : `计划 #${planId.value}`
+})
 
 const rowsFor = (itemId: number) =>
   rows.value.filter(r => r.itemId === itemId)
@@ -320,6 +334,11 @@ const fmt = (s?: string) => (s ? s.replace('T', ' ').slice(0, 16) : '')
   font-size: 13px;
   color: var(--color-text-secondary, #4e5969);
   margin: 0;
+}
+.idp-fill-meta {
+  font-size: 12px;
+  color: var(--color-text-tertiary, #86909c);
+  margin: 2px 0 0;
 }
 .idp-fill-role {
   color: var(--color-primary, #2563eb);

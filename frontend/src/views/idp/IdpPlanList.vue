@@ -6,7 +6,18 @@
         <el-radio-button value="subordinate">我下属的</el-radio-button>
         <el-radio-button value="mine">我的</el-radio-button>
       </el-radio-group>
-      <el-button v-if="isHr" type="primary" @click="dialogVisible = true">发起计划</el-button>
+      <el-radio-group
+        v-if="isHr"
+        v-model="scope"
+        class="idp-scope"
+        @change="onScopeChange"
+      >
+        <el-radio-button value="all">全部计划</el-radio-button>
+        <el-radio-button value="trash">回收站</el-radio-button>
+      </el-radio-group>
+      <el-button v-if="isHr && scope !== 'trash'" type="primary" @click="dialogVisible = true">
+        发起计划
+      </el-button>
     </div>
 
     <!-- 筛选：部门 / 状态 / 年度（部门树与测评列表页同款：按维度授权分部裁剪） -->
@@ -110,10 +121,27 @@
           <el-button v-if="isHr && row.status === 5" link type="danger" @click="confirmDelete(row)">
             删除
           </el-button>
+          <!-- 已结束 → 移入回收站（逻辑删除，可恢复；2026-12-16） -->
+          <el-button v-if="isHr && row.status === 4 && scope !== 'trash'" link type="danger"
+                     @click="confirmTrash(row)">
+            移入回收站
+          </el-button>
+          <!-- 回收站内：恢复 / 彻底删除 -->
+          <el-button v-if="isHr && scope === 'trash'" link type="primary"
+                     @click="confirmRestore(row)">
+            恢复
+          </el-button>
+          <el-button v-if="isHr && scope === 'trash'" link type="danger" @click="confirmPurge(row)">
+            彻底删除
+          </el-button>
         </template>
       </el-table-column>
       <template #empty>
-        <el-empty :description="isHr ? '还没有发展计划，由 HR 发起后出现在这里' : '没有符合条件的发展计划'" />
+        <el-empty
+          :description="isHr
+            ? (scope === 'trash' ? '回收站是空的' : '还没有发展计划，由 HR 发起后出现在这里')
+            : '没有符合条件的发展计划'"
+        />
       </template>
     </el-table>
 
@@ -179,7 +207,10 @@
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { deleteIdpPlan, finishIdpPlan, getRelaunchDraft, listIdpPlans, urgeIdpPlan, voidIdpPlan } from '@/api/idp'
+import {
+  deleteIdpPlan, finishIdpPlan, getRelaunchDraft, listIdpPlans, restoreIdpPlan,
+  trashIdpPlan, urgeIdpPlan, voidIdpPlan,
+} from '@/api/idp'
 import type { IdpPlanRow, IdpRelaunchDraft } from '@/types/idp'
 import IdpStatusTag from '@/components/idp/IdpStatusTag.vue'
 import IdpLampBand from '@/components/idp/IdpLampBand.vue'
@@ -197,10 +228,10 @@ const isHr = computed(() => userStore.isAdmin)
 
 /**
  * 列表视角（2026-12-16 补）：HR 固定 all；本人/上级二选一切换。
- * 后端口径：mine=我是培养对象，subordinate=我是直接上级，all 仅 HR。
+ * 后端口径：mine=我是培养对象，subordinate=我是直接上级，all/trash 仅 HR。
  * 上级默认「我下属的」——待填/待合并的 actionable 计划都在这边。
  */
-const scope = ref<'mine' | 'subordinate' | 'all'>('subordinate')
+const scope = ref<'mine' | 'subordinate' | 'all' | 'trash'>('subordinate')
 const myResourceId = computed(() => userStore.user?.resourceId)
 
 const isLeaderOf = (row: IdpPlanRow) => myResourceId.value === row.leaderResourceId
@@ -250,9 +281,9 @@ const urging = ref(false)
 const load = async () => {
   loading.value = true
   try {
-    // HR 固定看全部；视角切换只对非 HR 生效（HR 没有「我下属的/我的」概念）
+    // HR 看全部或回收站；非 HR 用自己的视角
     const page = await listIdpPlans({
-      scope: isHr.value ? 'all' : scope.value,
+      scope: scope.value,
       departmentId: filters.value.departmentId,
       // 「全部」选项值为空串 → 不传状态条件，后端不过滤
       status: filters.value.status === '' ? undefined : filters.value.status,
@@ -353,6 +384,56 @@ const confirmDelete = (row: IdpPlanRow) => {
     .then(async () => {
       await deleteIdpPlan(row.id)
       ElMessage.success('计划已删除')
+      reload()
+    })
+    .catch(() => { /* 用户取消 */ })
+}
+
+/** 已结束计划 → 移入回收站（逻辑删除，可恢复；回收站不限量不限时） */
+const confirmTrash = (row: IdpPlanRow) => {
+  ElMessageBox.confirm(
+    `确定把已结束的计划「${row.planName}」移入回收站吗？数据原样保留，可随时恢复。`,
+    '移入回收站',
+    { confirmButtonText: '移入', cancelButtonText: '取消', type: 'warning' },
+  )
+    .then(async () => {
+      await trashIdpPlan(row.id)
+      ElMessage.success('已移入回收站')
+      reload()
+    })
+    .catch(() => { /* 用户取消 */ })
+}
+
+/** 回收站恢复：同培养对象同期已建新计划时后端会阻断（40901） */
+const confirmRestore = (row: IdpPlanRow) => {
+  ElMessageBox.confirm(
+    `确定恢复计划「${row.planName}」吗？若该培养对象同期已重新发起计划，恢复将被阻断。`,
+    '恢复计划',
+    { confirmButtonText: '恢复', cancelButtonText: '取消', type: 'info' },
+  )
+    .then(async () => {
+      await restoreIdpPlan(row.id)
+      ElMessage.success('已恢复，回到全部计划列表')
+      reload()
+    })
+    .catch(() => { /* 用户取消 */ })
+}
+
+/** 回收站物理删除：真删含全部填写内容，不可恢复 */
+const confirmPurge = (row: IdpPlanRow) => {
+  ElMessageBox.confirm(
+    `确定彻底删除计划「${row.planName}」吗？双方已填的全部内容（含复盘、评价、填写记录）将永久清除，不可恢复。`,
+    '彻底删除',
+    {
+      confirmButtonText: '永久删除',
+      cancelButtonText: '取消',
+      type: 'warning',
+      confirmButtonClass: 'el-button--danger',
+    },
+  )
+    .then(async () => {
+      await deleteIdpPlan(row.id)
+      ElMessage.success('计划已彻底删除')
       reload()
     })
     .catch(() => { /* 用户取消 */ })

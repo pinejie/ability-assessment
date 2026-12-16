@@ -100,4 +100,10 @@ public class IdpPlan {
     private LocalDateTime createTime;
 
     private LocalDateTime updateTime;
+
+    /** 软删（回收站）：0 正常 / 1 已入回收站（2026-12-16） */
+    private Integer deleted;
+
+    /** 入回收站时间 */
+    private LocalDateTime deletedTime;
 }

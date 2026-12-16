@@ -430,6 +430,8 @@ CREATE TABLE IF NOT EXISTS uf_idp_plan (
     end_reason VARCHAR(500),
     merged_time TIMESTAMP,
     finish_time TIMESTAMP,
+    deleted INT DEFAULT 0 NOT NULL,
+    deleted_time TIMESTAMP,
     create_by BIGINT NOT NULL,
     create_time TIMESTAMP DEFAULT SYSDATETIME() NOT NULL,
     update_time TIMESTAMP DEFAULT SYSDATETIME() NOT NULL

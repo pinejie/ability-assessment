@@ -147,10 +147,12 @@ public class IdpPlanServiceImpl implements IdpPlanService {
         // 4. 复盘区间生成（三种策略，允许跳选留空窗）
         List<IdpPeriodGenerator.Interval> intervals = generateIntervals(req, periodStart, periodEnd);
 
-        // 5. 查重：同人同期重叠（§4.2 T1 唯一性）
+        // 5. 查重：同人同期重叠（§4.2 T1 唯一性）。
+        //    回收站中的计划视为无效，不占名额（2026-12-16：deleted=0 才算有效计划）；
+        //    已结束的计划不挡发起（历史计划允许同周期翻新，业务方 2026-12-16 定稿）
         Integer dup = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM uf_idp_plan"
-                        + " WHERE resource_id = ? AND status IN (0,1,2,3)"
+                        + " WHERE resource_id = ? AND status IN (0,1,2,3) AND deleted = 0"
                         + " AND period_start <= ? AND period_end >= ?",
                 Integer.class, req.getResourceId(), periodEnd, periodStart);
         if (dup != null && dup > 0) {
@@ -272,6 +274,8 @@ public class IdpPlanServiceImpl implements IdpPlanService {
         long dimensionId = DimensionContext.getOrDefault();
 
         String scope = query.getScope() == null ? "mine" : query.getScope();
+        // trash 视图由 scope 推导（2026-12-16）：scope=trash 即回收站
+        query.setTrash("trash".equals(scope));
         StringBuilder where = new StringBuilder(" WHERE 1=1");
         List<Object> args = new ArrayList<>();
         switch (scope) {
@@ -286,8 +290,16 @@ public class IdpPlanServiceImpl implements IdpPlanService {
             case "all" -> {
                 requireHr(dimensionId);
             }
-            default -> throw new BusinessException(400, "scope 非法（mine / subordinate / all）");
+            case "trash" -> {
+                // 回收站（2026-12-16）：仅 HR，只看软删计划
+                requireHr(dimensionId);
+                where.append(" AND p.deleted = 1");
+            }
+            default -> throw new BusinessException(400, "scope 非法（mine / subordinate / all / trash）");
         }
+        // 回收站之外的一切读法都排除已删计划；回收站只看已删
+        where.append(Boolean.TRUE.equals(query.getTrash())
+                ? " AND p.deleted = 1" : " AND p.deleted = 0");
         if (query.getStatus() != null) {
             where.append(" AND p.status = ?");
             args.add(query.getStatus());
@@ -960,7 +972,7 @@ public class IdpPlanServiceImpl implements IdpPlanService {
 
         // 同期是否已建了新计划：有就提示一句，不拦 —— 由 create 的查重最终拒绝
         Integer dup = jdbc.queryForObject(
-                "SELECT COUNT(*) FROM uf_idp_plan WHERE resource_id = ? AND status IN (0,1,2,3)",
+                "SELECT COUNT(*) FROM uf_idp_plan WHERE resource_id = ? AND status IN (0,1,2,3) AND deleted = 0",
                 Integer.class, plan.getResourceId());
         if (dup != null && dup > 0) {
             warnings.add("该人员当前已有进行中的发展计划，重新发起前需先处理在途计划");
@@ -973,13 +985,56 @@ public class IdpPlanServiceImpl implements IdpPlanService {
     /**
      * 删除（F15，仅已作废计划）：真删计划及全部关联数据，不可恢复。
      *
-     * <p>删前计划必须先作废（status=5）——撤回给了当事人「再想想」的缓冲，
-     * 删除是缓冲之后 HR 的最终清理。同事务删完，计划本身也没了，log 无处可写、
-     * 不留痕（这条删除动作只存在于数据库日志和操作人自己的操作记录里）。</p>
+     * <p>删前计划必须先作废（status=5）或已结束（status=4，2026-12-16 用户定稿：
+     * 已结束计划可物理删除；回收站中的计划也可从这里彻底清除）。撤回给了当事人
+     * 「再想想」的缓冲，删除是缓冲之后 HR 的最终清理。同事务删完，计划本身也没了，
+     * log 无处可写、不留痕（这条删除动作只存在于数据库日志和操作人自己的操作记录里）。</p>
      */
     @Override
     @Transactional(rollbackFor = Exception.class)
     public void deletePlan(Long planId) {
+        LoginUser user = requireLogin();
+        requireHr(DimensionContext.getOrDefault());
+        Integer status;
+        Integer deleted;
+        try {
+            Map<String, Object> row = jdbc.queryForMap(
+                    "SELECT status, deleted FROM uf_idp_plan WHERE id = ?", planId);
+            // SQL Server 把 TINYINT 回成 Short（生产 40902→500 实测），统一走 Number
+            status = row.get("status") == null ? null : ((Number) row.get("status")).intValue();
+            deleted = row.get("deleted") == null ? null : ((Number) row.get("deleted")).intValue();
+        } catch (org.springframework.dao.EmptyResultDataAccessException e) {
+            status = null;
+            deleted = null;
+        }
+        if (status == null) {
+            throw new BusinessException(ERR_NOT_FOUND, "计划不存在");
+        }
+        boolean fromTrash = deleted != null && deleted == 1;
+        if (status != ST_CANCELLED && status != ST_FINISHED) {
+            throw new BusinessException(ERR_STATE_ILLEGAL, "仅已作废或已结束的计划可删除");
+        }
+        // uf_idp_review_item 挂在任务（task_id）下，先取任务号再删；
+        // 其余各表都有 plan_id 列，直接按计划删。
+        jdbc.update("DELETE FROM uf_idp_review_item WHERE task_id IN"
+                + " (SELECT id FROM uf_idp_task WHERE plan_id = ?)", planId);
+        for (String table : new String[]{"uf_idp_detail", "uf_idp_draft", "uf_idp_goal",
+                "uf_idp_log", "uf_idp_plan_item", "uf_idp_review", "uf_idp_review_period",
+                "uf_idp_task"}) {
+            jdbc.update("DELETE FROM " + table + " WHERE plan_id = ?", planId);
+        }
+        jdbc.update("DELETE FROM uf_idp_plan WHERE id = ?", planId);
+        log.info("IDP 计划已物理删除 planId={}, fromTrash={}, actor={}",
+                planId, fromTrash, user.resourceId());
+    }
+
+    /**
+     * 软删除进回收站（2026-12-16，仅已结束计划）：只打 deleted=1 标记，数据原样保留。
+     * 回收站中的计划视为无效——不占「同人同期唯一」名额，同周期可重新发起。
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void trashPlan(Long planId) {
         LoginUser user = requireLogin();
         requireHr(DimensionContext.getOrDefault());
         Integer status;
@@ -992,20 +1047,55 @@ public class IdpPlanServiceImpl implements IdpPlanService {
         if (status == null) {
             throw new BusinessException(ERR_NOT_FOUND, "计划不存在");
         }
-        if (status != ST_CANCELLED) {
-            throw new BusinessException(ERR_STATE_ILLEGAL, "仅已作废的计划可删除，请先撤回");
+        if (status != ST_FINISHED) {
+            throw new BusinessException(ERR_STATE_ILLEGAL, "仅已结束的计划可移入回收站");
         }
-        // uf_idp_review_item 挂在任务（task_id）下，先取任务号再删；
-        // 其余各表都有 plan_id 列，直接按计划删。
-        jdbc.update("DELETE FROM uf_idp_review_item WHERE task_id IN"
-                + " (SELECT id FROM uf_idp_task WHERE plan_id = ?)", planId);
-        for (String table : new String[]{"uf_idp_detail", "uf_idp_draft", "uf_idp_goal",
-                "uf_idp_log", "uf_idp_plan_item", "uf_idp_review", "uf_idp_review_period",
-                "uf_idp_task"}) {
-            jdbc.update("DELETE FROM " + table + " WHERE plan_id = ?", planId);
+        int updated = jdbc.update(
+                "UPDATE uf_idp_plan SET deleted = 1, deleted_time = SYSDATETIME(),"
+                        + " update_time = SYSDATETIME() WHERE id = ? AND status = 4 AND deleted = 0",
+                planId);
+        if (updated == 0) {
+            throw new BusinessException(ERR_STATE_ILLEGAL, "计划状态已变化，请刷新后重试");
         }
-        jdbc.update("DELETE FROM uf_idp_plan WHERE id = ?", planId);
-        log.info("IDP 计划已删除 planId={}, actor={}", planId, user.resourceId());
+        writeLog(planId, "移入回收站", user.resourceId(), "计划移入回收站（可恢复）");
+    }
+
+    /**
+     * 从回收站恢复（2026-12-16）：同人同期已建新计划（未删、在途 0~3）时阻断——
+     * 恢复回去会与新计划撞车。已删标记清零回到已结束态。
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void restorePlan(Long planId) {
+        LoginUser user = requireLogin();
+        requireHr(DimensionContext.getOrDefault());
+        Map<String, Object> plan;
+        try {
+            plan = jdbc.queryForMap(
+                    "SELECT status, resource_id FROM uf_idp_plan WHERE id = ? AND deleted = 1", planId);
+        } catch (org.springframework.dao.EmptyResultDataAccessException e) {
+            throw new BusinessException(ERR_NOT_FOUND, "计划不在回收站中");
+        }
+        int status = ((Number) plan.get("status")).intValue();
+        if (status != ST_FINISHED) {
+            throw new BusinessException(ERR_STATE_ILLEGAL, "仅已结束的计划可恢复");
+        }
+        long resourceId = ((Number) plan.get("resource_id")).longValue();
+        // 撞车校验：同人同期存在未删的在途计划（0~3）即阻断（重叠判定与发起查重同式）
+        Integer conflict = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM uf_idp_plan p"
+                        + " WHERE p.resource_id = ? AND p.id <> ? AND p.deleted = 0"
+                        + " AND p.status IN (0,1,2,3)"
+                        + " AND p.period_start <= (SELECT period_end FROM uf_idp_plan WHERE id = ?)"
+                        + " AND p.period_end >= (SELECT period_start FROM uf_idp_plan WHERE id = ?)",
+                Integer.class, resourceId, planId, planId, planId);
+        if (conflict != null && conflict > 0) {
+            throw new BusinessException(ERR_DUPLICATE,
+                    "该培养对象在该时间段已有新的发展计划，无法恢复；如需保留请先处理新计划");
+        }
+        jdbc.update("UPDATE uf_idp_plan SET deleted = 0, deleted_time = NULL,"
+                        + " update_time = SYSDATETIME() WHERE id = ? AND deleted = 1", planId);
+        writeLog(planId, "回收站恢复", user.resourceId(), "计划从回收站恢复为已结束");
     }
 
     /**
@@ -1391,6 +1481,11 @@ public class IdpPlanServiceImpl implements IdpPlanService {
     private IdpPlan requirePlan(Long planId) {
         IdpPlan plan = planMapper.selectById(planId);
         if (plan == null) {
+            throw new BusinessException(ERR_NOT_FOUND, "计划不存在");
+        }
+        // 回收站中的计划对外不可见（2026-12-16）：详情/复盘记录/归档全被拦，
+        // 恢复/物理删除走专用接口不经此（restore/trash 用 jdbc 现查）
+        if (plan.getDeleted() != null && plan.getDeleted() == 1) {
             throw new BusinessException(ERR_NOT_FOUND, "计划不存在");
         }
         return plan;

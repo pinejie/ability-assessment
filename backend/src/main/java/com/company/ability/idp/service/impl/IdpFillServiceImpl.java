@@ -617,6 +617,10 @@ public class IdpFillServiceImpl implements IdpFillService {
         if (plan == null) {
             throw new BusinessException(IdpPlanServiceImpl.ERR_NOT_FOUND, "计划不存在");
         }
+        // 回收站中的计划对外不可见（2026-12-16）：填写/合并/撤回/驳回全被拦
+        if (plan.getDeleted() != null && plan.getDeleted() == 1) {
+            throw new BusinessException(IdpPlanServiceImpl.ERR_NOT_FOUND, "计划不存在");
+        }
         return plan;
     }
 

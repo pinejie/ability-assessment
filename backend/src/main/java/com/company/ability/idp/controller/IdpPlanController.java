@@ -99,10 +99,24 @@ public class IdpPlanController {
         return Result.success(planService.relaunchDraft(id));
     }
 
-    @Operation(summary = "删除（仅已作废计划，真删含全部填写内容，不可恢复）")
+    @Operation(summary = "删除（已作废/已结束计划，真删含全部填写内容，不可恢复）")
     @DeleteMapping("/{id}")
     public Result<Void> delete(@PathVariable Long id) {
         planService.deletePlan(id);
-        return Result.success("计划已删除", null);
+        return Result.success("计划已彻底删除", null);
+    }
+
+    @Operation(summary = "移入回收站（仅已结束计划，逻辑删除可恢复，HR）")
+    @PostMapping("/{id}/trash")
+    public Result<Void> trash(@PathVariable Long id) {
+        planService.trashPlan(id);
+        return Result.success("已移入回收站", null);
+    }
+
+    @Operation(summary = "从回收站恢复（同人同期撞车时阻断，HR）")
+    @PostMapping("/{id}/restore")
+    public Result<Void> restore(@PathVariable Long id) {
+        planService.restorePlan(id);
+        return Result.success("已恢复", null);
     }
 }

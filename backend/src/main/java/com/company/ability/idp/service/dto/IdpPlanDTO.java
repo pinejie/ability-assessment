@@ -70,11 +70,13 @@ public final class IdpPlanDTO {
     /** 接口 2 列表查询：scope=mine|subordinate|all（all 仅 HR/管理员） */
     @Data
     public static class ListQuery {
-        /** mine / subordinate / all */
+        /** mine / subordinate / all / trash（trash=回收站，2026-12-16） */
         private String scope;
         private Long departmentId;
         private Integer status;
         private Integer periodYear;
+        /** 回收站视图：只看软删计划 */
+        private Boolean trash;
         /** 1 起 */
         private Integer pageNum = 1;
         /** 10，上限 100 */

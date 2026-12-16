@@ -39,9 +39,9 @@ export const createIdpPlan = (data: IdpCreateRequest): Promise<IdpPlanDetail> =>
   return request.post('/idp/plans', data)
 }
 
-/** 列表（接口 2）：scope=mine|subordinate|all（all 仅 HR），分页 {list,total} */
+/** 列表（接口 2）：scope=mine|subordinate|all|trash（all/trash 仅 HR），分页 {list,total} */
 export const listIdpPlans = (params: {
-  scope?: 'mine' | 'subordinate' | 'all'
+  scope?: 'mine' | 'subordinate' | 'all' | 'trash'
   status?: number
   periodYear?: number
   departmentId?: number
@@ -71,9 +71,19 @@ export const getRelaunchDraft = (id: number): Promise<IdpRelaunchDraft> => {
   return request.get(`/idp/plans/${id}/relaunch-draft`)
 }
 
-/** 删除（接口 12）：仅已作废计划，真删含全部填写内容，不可恢复 */
+/** 删除（接口 12）：已作废/已结束/回收站中的计划，真删含全部填写内容，不可恢复 */
 export const deleteIdpPlan = (id: number): Promise<void> => {
   return request.delete(`/idp/plans/${id}`)
+}
+
+/** 移入回收站（2026-12-16）：仅已结束计划，逻辑删除，可恢复 */
+export const trashIdpPlan = (id: number): Promise<void> => {
+  return request.post(`/idp/plans/${id}/trash`)
+}
+
+/** 从回收站恢复：同培养对象同期已建新计划时被后端阻断（40901） */
+export const restoreIdpPlan = (id: number): Promise<void> => {
+  return request.post(`/idp/plans/${id}/restore`)
 }
 
 /** 催办（F9）：推本人+上级，1 小时幂等（后端），前端按钮置灰 24h（本页记忆） */

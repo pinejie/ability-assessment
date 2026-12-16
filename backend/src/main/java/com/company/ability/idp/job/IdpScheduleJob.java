@@ -83,7 +83,7 @@ public class IdpScheduleJob {
                         + " rp.id AS period_id, rp.period_no, rp.period_start, rp.period_end"
                         + " FROM uf_idp_plan p"
                         + " JOIN uf_idp_review_period rp ON rp.plan_id = p.id AND rp.status = 0"
-                        + " WHERE p.status = 3 AND rp.period_start <= ?"
+                        + " WHERE p.status = 3 AND p.deleted = 0 AND rp.period_start <= ?"
                         + " AND rp.period_no = (SELECT MIN(rp2.period_no) FROM uf_idp_review_period rp2"
                         + "     WHERE rp2.plan_id = p.id AND rp2.status = 0)",
                 today);
@@ -148,7 +148,7 @@ public class IdpScheduleJob {
         int updated = jdbc.update(
                 "UPDATE uf_idp_task SET status = 2, status_time = SYSDATETIME()"
                         + " WHERE status = 0 AND plan_due_date < ?"
-                        + " AND plan_id IN (SELECT id FROM uf_idp_plan WHERE status = 3)", today);
+                        + " AND plan_id IN (SELECT id FROM uf_idp_plan WHERE status = 3 AND deleted = 0)", today);
         if (updated > 0) {
             log.info("S3 任务逾期判定：{} 条置已逾期", updated);
         }

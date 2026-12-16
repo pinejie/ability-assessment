@@ -588,7 +588,7 @@ class IdpPlanServiceTest {
     }
 
     @Test
-    @DisplayName("删除：未作废/已结束的计划拒绝，不存在的拒绝，非 HR 拒绝")
+    @DisplayName("删除：未作废未结束的计划拒绝，已结束/回收站中可删，非 HR 拒绝")
     void deleteGuards() {
         IdpPlanDTO.CreateRequest req = baseReq(2, 1);
         req.setMonthNos(List.of(1, 2, 3));
@@ -596,12 +596,6 @@ class IdpPlanServiceTest {
 
         // 执行中的不能直接删，要先撤回
         BusinessException e = assertThrows(BusinessException.class,
-                () -> planService.deletePlan(d.getId()));
-        assertEquals(40902, e.getCode());
-
-        // 已结束的也不能删
-        jdbc.update("UPDATE uf_idp_plan SET status = 4 WHERE id = ?", d.getId());
-        e = assertThrows(BusinessException.class,
                 () -> planService.deletePlan(d.getId()));
         assertEquals(40902, e.getCode());
 
@@ -620,6 +614,80 @@ class IdpPlanServiceTest {
         BusinessException e2 = assertThrows(BusinessException.class,
                 () -> planService.deletePlan(99999L));
         assertEquals(40904, e2.getCode());
+    }
+
+    @Test
+    @DisplayName("回收站：已结束可软删（数据保留、列表消失）、可恢复；执行中拒绝")
+    void trashAndRestore() {
+        IdpPlanDTO.CreateRequest req = baseReq(2, 1);
+        req.setMonthNos(List.of(1, 2, 3));
+        IdpPlanVO.Detail d = planService.create(req);
+
+        // 执行中的不能进回收站
+        BusinessException e = assertThrows(BusinessException.class,
+                () -> planService.trashPlan(d.getId()));
+        assertEquals(40902, e.getCode());
+
+        // 结束后进回收站（手动结束仅执行中可用，先模拟到执行中）
+        PaTestData.loginAs(HR, "hr-admin");
+        jdbc.update("UPDATE uf_idp_plan SET status = 3 WHERE id = ?", d.getId());
+        planService.finish(d.getId(), finishReq("周期完成"));
+        planService.trashPlan(d.getId());
+        assertEquals(1, intOf("SELECT deleted FROM uf_idp_plan WHERE id = " + d.getId()));
+        // 数据原样保留（区间行还在）
+        assertEquals(3L, countOf("SELECT COUNT(*) FROM uf_idp_review_period WHERE plan_id = "
+                + d.getId()));
+        // 默认列表看不见、回收站看得见
+        IdpPlanDTO.ListQuery normal = new IdpPlanDTO.ListQuery();
+        normal.setScope("all");
+        assertEquals(0, planService.list(normal).getList().stream()
+                .filter(r -> r.getId().equals(d.getId())).count());
+        IdpPlanDTO.ListQuery trashQ = new IdpPlanDTO.ListQuery();
+        trashQ.setScope("trash");
+        assertEquals(1, planService.list(trashQ).getList().stream()
+                .filter(r -> r.getId().equals(d.getId())).count());
+        // 对外读口被拦（详情 40904）
+        PaTestData.loginAs(HR, "hr-admin");
+        BusinessException e2 = assertThrows(BusinessException.class,
+                () -> planService.detail(d.getId()));
+        assertEquals(40904, e2.getCode());
+
+        // 回收站中的计划不占名额：同周期可重新发起
+        IdpPlanDTO.CreateRequest again = baseReq(2, 1);
+        again.setMonthNos(List.of(1, 2, 3));
+        IdpPlanVO.Detail d2 = assertDoesNotThrow(() -> planService.create(again));
+        assertTrue(d2.getId() > d.getId());
+
+        // 恢复：新计划在途且同周期 → 撞车阻断（40901）
+        PaTestData.loginAs(HR, "hr-admin");
+        BusinessException e3 = assertThrows(BusinessException.class,
+                () -> planService.restorePlan(d.getId()));
+        assertEquals(40901, e3.getCode());
+        assertTrue(e3.getMessage().contains("已有新的发展计划"));
+
+        // 删掉新计划后可恢复（作废 + 物理删除，走原删除链路）
+        planService.voidPlan(d2.getId(), voidReq("让位给旧计划"));
+        planService.deletePlan(d2.getId());
+        planService.restorePlan(d.getId());
+        assertEquals(0, intOf("SELECT deleted FROM uf_idp_plan WHERE id = " + d.getId()));
+        assertEquals(4, intOf("SELECT status FROM uf_idp_plan WHERE id = " + d.getId()));
+    }
+
+    @Test
+    @DisplayName("回收站：物理删除清空全部数据（含复盘评价），不限量不限时")
+    void trashPhysicalDelete() {
+        IdpPlanDTO.CreateRequest req = baseReq(2, 1);
+        req.setMonthNos(List.of(1, 2, 3));
+        IdpPlanVO.Detail d = planService.create(req);
+        PaTestData.loginAs(HR, "hr-admin");
+        jdbc.update("UPDATE uf_idp_plan SET status = 3 WHERE id = ?", d.getId());
+        planService.finish(d.getId(), finishReq("周期完成"));
+        planService.trashPlan(d.getId());
+
+        planService.deletePlan(d.getId());
+        assertEquals(0L, countPlans());
+        assertEquals(0L, countOf("SELECT COUNT(*) FROM uf_idp_review_period WHERE plan_id = "
+                + d.getId()));
     }
 
     // ================================================================ 发起选人：上级带出
@@ -676,6 +744,11 @@ class IdpPlanServiceTest {
         return req;
     }
 
+    private long countOf(String sql) {
+        Long n = jdbc.queryForObject(sql, Long.class);
+        return n == null ? 0 : n;
+    }
+
     private IdpPlanDTO.VoidRequest voidReq(String reason) {
         IdpPlanDTO.VoidRequest req = new IdpPlanDTO.VoidRequest();
         req.setReason(reason);
@@ -684,6 +757,11 @@ class IdpPlanServiceTest {
 
     private long countPlans() {
         Long n = jdbc.queryForObject("SELECT COUNT(*) FROM uf_idp_plan", Long.class);
+        return n == null ? 0 : n;
+    }
+
+    private int intOf(String sql) {
+        Integer n = jdbc.queryForObject(sql, Integer.class);
         return n == null ? 0 : n;
     }
 

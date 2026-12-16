@@ -1012,7 +1012,7 @@ public class IdpReviewServiceImpl implements IdpReviewService {
                         + " JOIN uf_idp_review_period r ON r.id = t.period_id"
                         + " WHERE (" + ownerExpr + " LIKE ? OR " + ownerExpr + " LIKE ?"
                         + " OR " + ownerExpr + " LIKE ?)"
-                        + " AND p.status IN (3, 4)"
+                        + " AND p.status IN (3, 4) AND p.deleted = 0"
                         + " AND r.status = 1"
                         + " ORDER BY p.id, r.period_no, t.sort",
                 (rs, i) -> new TaskCtx(rs.getLong("task_id"), rs.getLong("plan_id"),
@@ -1215,6 +1215,10 @@ public class IdpReviewServiceImpl implements IdpReviewService {
     private IdpPlan requirePlan(Long planId) {
         IdpPlan plan = planMapper.selectById(planId);
         if (plan == null) {
+            throw new BusinessException(IdpPlanServiceImpl.ERR_NOT_FOUND, "计划不存在");
+        }
+        // 回收站中的计划对外不可见（2026-12-16）：复盘记录/填写/提交全被拦
+        if (plan.getDeleted() != null && plan.getDeleted() == 1) {
             throw new BusinessException(IdpPlanServiceImpl.ERR_NOT_FOUND, "计划不存在");
         }
         return plan;

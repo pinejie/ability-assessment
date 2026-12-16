@@ -38,6 +38,12 @@ public interface IdpPlanService {
     /** 删除（F15）：仅已作废计划，真删计划及全部关联数据，不可恢复。 */
     void deletePlan(Long planId);
 
+    /** 软删除进回收站（2026-12-16）：仅已结束计划；数据原样保留，可恢复。 */
+    void trashPlan(Long planId);
+
+    /** 从回收站恢复：同人同期已建新计划（未删）时阻断（40901）。 */
+    void restorePlan(Long planId);
+
     /** 催办（F9）：HR 对未结束计划推本人+上级各一条，log 留痕；幂等 1h 一次。 */
     void urge(Long planId, IdpPlanDTO.UrgeRequest req);
 

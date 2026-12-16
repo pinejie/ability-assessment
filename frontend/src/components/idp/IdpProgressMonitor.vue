@@ -525,22 +525,58 @@
           </div>
         </template>
 
-        <!-- ③ 各复盘节点的复盘情况：区间行可点，跳「执行跟踪」节点看该区间完整填写 -->
+        <!-- ③ 各复盘节点的复盘情况：区间行点开就地展开该区间复盘内容（再点收起），不再跳节点 -->
         <template v-if="showPeriods">
           <div class="idp-nd-card">
             <h4 class="idp-nd-card-title">各复盘节点情况</h4>
-            <div v-for="p in periodDots" :key="p.periodNo"
-                 class="idp-nd-end-period"
-                 :class="{ 'is-clickable': p.state !== 'todo' }"
-                 @click="openPeriodInline(p.periodNo)">
-              <b class="idp-nd-end-period-label">{{ p.label }}</b>
-              <span class="idp-nd-end-period-dates">{{ p.start }} ~ {{ p.end }}</span>
-              <span :class="endPeriodCls(p.state)" class="idp-nd-end-period-state">{{ endPeriodStateName(p.state) }}</span>
-              <span class="idp-nd-end-period-summary">
-                {{ periodSummary(p) || '本人未提交总结' }}
-              </span>
-              <span v-if="p.state !== 'todo'" class="idp-nd-end-period-more">查看 ›</span>
-            </div>
+            <template v-for="p in periodDots" :key="p.periodNo">
+              <div class="idp-nd-end-period"
+                   :class="{ 'is-clickable': p.state !== 'todo', 'is-open': isPeriodExpanded(p.periodNo) }"
+                   @click="togglePeriodExpand(p.periodNo)">
+                <b class="idp-nd-end-period-label">{{ p.label }}</b>
+                <span class="idp-nd-end-period-dates">{{ p.start }} ~ {{ p.end }}</span>
+                <span :class="endPeriodCls(p.state)" class="idp-nd-end-period-state">{{ endPeriodStateName(p.state) }}</span>
+                <span class="idp-nd-end-period-summary">
+                  {{ periodSummary(p) || '本人未提交总结' }}
+                </span>
+                <span v-if="p.state !== 'todo'" class="idp-nd-end-period-more">{{ isPeriodExpanded(p.periodNo) ? '收起 ˄' : '展开 ˅' }}</span>
+              </div>
+              <!-- 展开面板：与执行跟踪节点里该区间看到的一致（任务卡 + 整体总结） -->
+              <div v-if="isPeriodExpanded(p.periodNo)" class="idp-nd-end-panel">
+                <template v-if="expandedReview(p.periodNo)">
+                  <div v-if="trackTasks(expandedReview(p.periodNo)!).length" class="idp-nd-track-cards">
+                    <div v-for="t in trackTasks(expandedReview(p.periodNo)!)" :key="t.taskId" class="idp-nd-track-card">
+                      <div class="idp-nd-track-card-top">
+                        <span class="idp-nd-track-item">{{ t.itemName }}</span>
+                        <span class="idp-nd-track-status" :class="taskCls(t.status)">{{ taskName(t.status) }}</span>
+                      </div>
+                      <p class="idp-nd-track-content">{{ t.content }}</p>
+                      <div class="idp-nd-track-meta">
+                        <span>衡量标准：{{ t.measure || '—' }}</span>
+                        <span>计划完成时间：{{ t.planDueDate || '—' }}</span>
+                        <span>责任人：{{ t.owners?.length ? t.owners.join('、') : '—' }}</span>
+                      </div>
+                      <div v-if="t.selfResult != null || t.selfComment" class="idp-nd-track-fill">
+                        <span class="idp-nd-track-fill-tag">本人</span>
+                        <b :class="t.selfResult === 1 ? 'is-green' : 'is-blue'">{{ t.selfResult === 1 ? '✓ 已完成' : '○ 进行中' }}</b>
+                        <span v-if="t.selfComment">{{ t.selfComment }}</span>
+                      </div>
+                      <div v-for="c in respFills(expandedReview(p.periodNo)!, t)" :key="c.reviewId" class="idp-nd-track-fill is-resp">
+                        <span class="idp-nd-track-fill-tag is-resp">责任人</span>
+                        <span>{{ c.name }}</span>
+                        <span v-if="c.comment">{{ c.comment }}</span>
+                      </div>
+                    </div>
+                  </div>
+                  <p v-else class="idp-nd-empty">本区间暂无任务</p>
+                  <div v-if="expandedReview(p.periodNo)?.selfReview?.content?.trim()" class="idp-nd-overall">
+                    <h5 class="idp-nd-overall-title">整体总结</h5>
+                    <p class="idp-nd-overall-text">{{ expandedReview(p.periodNo)?.selfReview?.content }}</p>
+                  </div>
+                </template>
+                <p v-else class="idp-nd-empty">该区间暂无复盘数据</p>
+              </div>
+            </template>
           </div>
         </template>
       </template>
@@ -932,6 +968,21 @@ const openPeriodInline = (periodNo: number) => {
   }
   selectedPeriodNo.value = periodNo
 }
+
+/** 计划结束节点「各复盘节点情况」：区间行就地展开（不再跳节点）；未复盘区间不可展开 */
+const expandedPeriodNos = ref<Set<number>>(new Set())
+const isPeriodExpanded = (periodNo: number) => expandedPeriodNos.value.has(periodNo)
+const togglePeriodExpand = (periodNo: number) => {
+  const dot = periodDots.value.find((p) => p.periodNo === periodNo)
+  if (!dot || dot.state === 'todo') return
+  const next = new Set(expandedPeriodNos.value)
+  if (next.has(periodNo)) next.delete(periodNo)
+  else next.add(periodNo)
+  expandedPeriodNos.value = next
+}
+/** 展开面板的复盘数据：同一口径取 reviews prop */
+const expandedReview = (periodNo: number) =>
+  props.reviews?.find((r) => r.periodNo === periodNo) ?? null
 
 /** 执行跟踪内容头部「复盘」按钮：跳复盘填写页，?periodId= 精确补填该区间（canSelfReview 已含本人+当前节点/逾期未复盘判定） */
 const router = useRouter()
@@ -1834,6 +1885,21 @@ const periodSummary = (p: PeriodDot) => {
 }
 .idp-nd-end-period.is-clickable:hover {
   background: var(--color-bg-secondary, #f7f8fa);
+}
+.idp-nd-end-period.is-open {
+  background: var(--color-bg-secondary, #f7f8fa);
+}
+/* 展开面板：区间行下方的就地展开区，承接任务卡与整体总结 */
+.idp-nd-end-panel {
+  margin: 0 6px 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--color-border, #e5e6eb);
+  border-top: none;
+  border-radius: 0 0 8px 8px;
+  background: #fff;
+}
+.idp-nd-end-panel .idp-nd-track-cards {
+  margin-top: 0;
 }
 .idp-nd-end-period-label {
   color: var(--color-text, #1d2129);

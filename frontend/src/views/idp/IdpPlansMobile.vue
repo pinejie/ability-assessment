@@ -26,15 +26,15 @@
     </header>
 
     <div class="m-idp-actions">
-      <!-- 人员/年度筛选（2026-12-19 移动端补齐，与 PC 列表同条件）：姓名模糊、年度下拉 -->
-      <input
-        v-model.trim="mName"
+      <!-- 人员/年度筛选（2026-12-19 移动端补齐；同日改选人组件与 PC 对齐）：
+           选人下拉（同发起计划培养对象，输入即搜、点选即查、× 清空恢复）+ 年度下拉 -->
+      <ResourceAutocomplete
+        v-model="mResourceId"
         class="m-idp-name"
-        type="search"
-        placeholder="按人员姓名查"
-        @keydown.enter="mReload"
-        @search="mReload"
-      >
+        placeholder="按培养对象查"
+        dimension-scoped
+        @update:model-value="mReload"
+      />
       <select v-model.number="mYear" class="m-idp-year" @change="mReload">
         <option :value="0">全部年度</option>
         <option v-for="y in yearOptions" :key="y" :value="y">{{ y }}</option>
@@ -89,6 +89,7 @@ import { useDimensionStore } from '@/stores/dimension'
 import type { IdpPlanRow } from '@/types/idp'
 import IdpStatusTag from '@/components/idp/IdpStatusTag.vue'
 import IdpLampBand from '@/components/idp/IdpLampBand.vue'
+import ResourceAutocomplete from '@/components/ResourceAutocomplete.vue'
 
 const STATUS_OPTIONS = ['待上级填写', '双方填写中', '待合并', '执行中', '已结束', '已作废']
 
@@ -100,8 +101,8 @@ const plans = ref<IdpPlanRow[]>([])
 const total = ref(0)
 const mPage = ref(1)
 const mStatus = ref(-1)
-/** 人员姓名（回车/键盘搜索键触发）；0=全部年度 */
-const mName = ref('')
+/** 选人组件（同发起计划培养对象）：选中按人 ID 精确过滤，× 清空恢复全部 */
+const mResourceId = ref<number>()
 const mYear = ref(0)
 const yearOptions = ref<number[]>([])
 
@@ -111,14 +112,14 @@ const mLoad = async (append = false) => {
       scope: 'all',
       status: mStatus.value < 0 ? undefined : mStatus.value,
       periodYear: mYear.value > 0 ? mYear.value : undefined,
-      resourceName: mName.value || undefined,
+      resourceId: mResourceId.value || undefined,
       pageNum: mPage.value,
       pageSize: 20,
     })
     plans.value = append ? [...plans.value, ...page.list] : page.list
     total.value = page.total
-    // 年度选项从无筛选的结果集收集（姓名筛选会影响可见集，保持「所见即所得」）
-    if (!mName.value && mYear.value === 0) {
+    // 年度选项从无筛选的结果集收集（人员/年度筛选会影响可见集，保持「所见即所得」）
+    if (!mResourceId.value && mYear.value === 0) {
       const years = new Set<number>()
       for (const p of plans.value) if (p.periodYear) years.add(p.periodYear)
       if (years.size) yearOptions.value = [...years].sort((a, b) => b - a)
@@ -221,9 +222,12 @@ onMounted(async () => {
   margin-bottom: 10px;
   flex-wrap: wrap;
 }
-/* 人员姓名搜索框：与状态下拉同高，占满第一行剩余宽度 */
+/* 选人组件占满第一行剩余宽度；内部输入框与状态下拉同高 */
 .m-idp-name {
   flex: 1 1 100%;
+  width: 100%;
+}
+.m-idp-name :deep(input) {
   height: 36px;
   border: 1px solid var(--color-border, #e5e6eb);
   border-radius: 8px;
@@ -235,7 +239,7 @@ onMounted(async () => {
   box-sizing: border-box;
   -webkit-appearance: none;
 }
-.m-idp-name::placeholder {
+.m-idp-name :deep(input::placeholder) {
   color: var(--color-text-muted, #86909c);
 }
 .m-idp-year {

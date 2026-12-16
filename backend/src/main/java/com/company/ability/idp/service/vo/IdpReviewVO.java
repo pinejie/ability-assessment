@@ -160,5 +160,7 @@ public final class IdpReviewVO {
         private Integer status;
         /** 待评 / 已评：本人（责任人）在该区间是否已提交过评价 */
         private Boolean evaluated;
+        /** 已评时本人当时的评语（只读展示；未评为 null） */
+        private String myComment;
     }
 }

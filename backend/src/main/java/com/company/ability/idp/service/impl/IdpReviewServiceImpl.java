@@ -1026,17 +1026,19 @@ public class IdpReviewServiceImpl implements IdpReviewService {
         }
 
         // 已评判定（2026-12-15 改任务粒度）：本人在这些计划里提交过的评价明细行
-        // ——行存在=该任务真的评过；区间里提交过评价头但没给这条任务写行的仍可评
-        Set<String> evaluated = new HashSet<>();
+        // ——行存在=该任务真的评过；区间里提交过评价头但没给这条任务写行的仍可评。
+        // 2026-12-16 已评只读：顺带取回本人评语，供手机端已评卡片只读展示
+        Map<String, String> evaluatedComments = new HashMap<>();
         List<Long> planIds = rows.stream().map(TaskCtx::planId).distinct().toList();
         List<Object> evalArgs = new ArrayList<>(List.of(ROLE_RESPONSIBLE, uid));
         evalArgs.addAll(planIds);
-        jdbc.query("SELECT r.plan_id, i.task_id FROM uf_idp_review r"
+        jdbc.query("SELECT r.plan_id, i.task_id, i.comment FROM uf_idp_review r"
                         + " JOIN uf_idp_review_item i ON i.review_id = r.id"
                         + " WHERE r.reviewer_role = ? AND r.reviewer_id = ? AND r.plan_id IN ("
                         + joinPlaceholders(planIds.size()) + ")",
                 rs -> {
-                    evaluated.add(rs.getLong("plan_id") + ":" + rs.getLong("task_id"));
+                    evaluatedComments.put(rs.getLong("plan_id") + ":" + rs.getLong("task_id"),
+                            rs.getString("comment"));
                 },
                 evalArgs.toArray());
 
@@ -1072,7 +1074,9 @@ public class IdpReviewServiceImpl implements IdpReviewService {
             row.setPlanDueDate(task.getPlanDueDate());
             row.setFinishDate(task.getFinishDate());
             row.setStatus(task.getStatus());
-            row.setEvaluated(evaluated.contains(ctx.planId() + ":" + ctx.taskId()));
+            String key = ctx.planId() + ":" + ctx.taskId();
+            row.setEvaluated(evaluatedComments.containsKey(key));
+            row.setMyComment(evaluatedComments.get(key));
             result.add(row);
         }
         return result;

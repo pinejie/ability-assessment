@@ -28,7 +28,7 @@
           </li>
         </ul>
         <button class="m-idp-action is-plain" @click="openFill(g)">
-          {{ g.items.every(t => t.evaluated) ? '查看/修改评价' : '去评价' }}
+          {{ g.items.every(t => t.evaluated) ? '查看评价' : g.items.some(t => t.evaluated) ? '继续评价' : '去评价' }}
         </button>
       </div>
 

@@ -21,7 +21,10 @@
         </div>
         <p class="m-idp-task-cat">{{ catName(t.category) }} · 计划完成 {{ t.planDueDate || '—' }}</p>
         <p class="m-idp-task-content">{{ t.content }}</p>
+        <!-- 已评只读：展示本人当时的评语，不可再改 -->
+        <div v-if="t.evaluated" class="m-idp-readonly-comment">{{ t.myComment || '（无文字评语）' }}</div>
         <textarea
+          v-else
           v-model="comments[t.taskId]"
           class="m-idp-native-textarea"
           rows="2"
@@ -30,9 +33,10 @@
         />
       </div>
 
-      <button class="m-idp-action is-primary" :disabled="submitting" @click="submit">
+      <button v-if="hasPending" class="m-idp-action is-primary" :disabled="submitting" @click="submit">
         {{ submitting ? '提交中…' : '提交评价' }}
       </button>
+      <p v-else class="m-idp-tip">本区间任务已全部评价。</p>
     </template>
 
     <div v-else class="m-idp-empty">没有需要评价的任务。</div>
@@ -71,6 +75,8 @@ const head = computed(() => {
     periodEnd: t.periodEnd,
   }
 })
+
+const hasPending = computed(() => tasks.value.some(t => !t.evaluated))
 
 const catName = (c: number) => ({ 1: '在岗历练', 2: '他人辅导', 3: '课堂学习' })[c] ?? ''
 
@@ -187,6 +193,16 @@ const submit = async () => {
   margin: 4px 0 10px;
   font-size: 13px;
   color: var(--color-text-secondary, #4e5969);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.m-idp-readonly-comment {
+  border: 1px dashed var(--color-border, #e5e6eb);
+  border-radius: 8px;
+  padding: 10px;
+  font-size: 14px;
+  color: var(--color-text-secondary, #4e5969);
+  background: var(--color-bg, #f5f7fa);
   white-space: pre-wrap;
   word-break: break-word;
 }

@@ -727,8 +727,10 @@ class IdpReviewFlowTest {
         for (IdpReviewVO.ResponsibleTaskRow r : after) {
             if (r.getTaskId().equals(firstTaskId)) {
                 assertTrue(r.getEvaluated(), "评过的任务置已评");
+                assertEquals("干得不错，继续保持", r.getMyComment(), "已评任务回传本人评语（只读展示）");
             } else {
                 assertFalse(r.getEvaluated(), "没评的任务仍可补评");
+                assertNull(r.getMyComment(), "未评任务不回传评语");
             }
         }
 

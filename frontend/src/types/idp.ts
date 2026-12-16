@@ -364,6 +364,8 @@ export interface IdpResponsibleTaskRow {
   status: IdpTaskStatus
   /** 待评 / 已评 */
   evaluated: boolean
+  /** 已评时本人当时的评语（只读展示；未评为 null） */
+  myComment?: string | null
 }
 
 // ------------------------------------------------ 接口 15/16/17：选项

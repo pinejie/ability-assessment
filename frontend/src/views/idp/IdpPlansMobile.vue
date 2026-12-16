@@ -2,7 +2,19 @@
   <div class="m-idp">
     <header class="m-idp-header">
       <div class="m-idp-head-main">
-        <h1>人才发展</h1>
+        <div class="m-idp-view" role="tablist">
+          <button
+            class="m-idp-view-btn"
+            role="tab"
+            aria-selected="false"
+            @click="router.push('/m/idp/my')"
+          >我的发展</button>
+          <button
+            class="m-idp-view-btn is-on"
+            role="tab"
+            aria-selected="true"
+          >人才发展</button>
+        </div>
         <p class="m-idp-sub">全部计划（HR 视角）</p>
       </div>
       <!-- 维度切换（2026-12-18 拆出后本页是维度隔离页，切换即整页刷新） -->
@@ -137,6 +149,28 @@ onMounted(async () => {
   font-size: 18px;
   font-weight: 600;
   margin: 0;
+}
+/* 页内横向双入口（我的发展|人才发展），与 /m/idp/my 同构；我发展跳 /m/idp/my */
+.m-idp-view {
+  display: inline-flex;
+  margin-bottom: 4px;
+  border: 1px solid var(--color-border, #e5e6eb);
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--color-card, #fff);
+}
+.m-idp-view-btn {
+  padding: 6px 15px;
+  font-size: 13px;
+  font-family: inherit;
+  border: none;
+  background: transparent;
+  color: var(--color-text-secondary, #4e5969);
+  cursor: pointer;
+}
+.m-idp-view-btn.is-on {
+  background: var(--color-primary, #2563eb);
+  color: #fff;
 }
 .m-idp-sub {
   margin: 4px 0 0;

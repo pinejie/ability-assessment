@@ -1,7 +1,20 @@
 <template>
   <div class="m-idpmy">
     <header class="m-idpmy-header">
-      <h1>我的发展</h1>
+      <div class="m-idpmy-view" role="tablist">
+        <button
+          class="m-idpmy-view-btn is-on"
+          role="tab"
+          aria-selected="true"
+        >我的发展</button>
+        <button
+          v-if="isHr"
+          class="m-idpmy-view-btn"
+          role="tab"
+          aria-selected="false"
+          @click="router.push('/m/idp/plans')"
+        >人才发展</button>
+      </div>
       <p class="m-idpmy-sub">待办 · 我的计划 · 下属的计划</p>
     </header>
 
@@ -84,6 +97,10 @@ import { getIdpMyWorkspace, ignoreIdpEvalTodo } from '@/api/idp'
 import type { IdpTodoRow, IdpTodoType, IdpPlanRow } from '@/types/idp'
 import IdpStatusTag from '@/components/idp/IdpStatusTag.vue'
 import IdpLampBand from '@/components/idp/IdpLampBand.vue'
+import { useHrRole } from '@/composables/useHrRole'
+
+// 人才发展入口仅 HR 可见（系统管理员/维度管理员），与 PC 页内横向面板同一判定
+const { isHr } = useHrRole()
 
 const router = useRouter()
 const route = useRoute()
@@ -165,6 +182,28 @@ onMounted(load)
   font-size: 18px;
   font-weight: 600;
   margin: 0;
+}
+/* 页内横向双入口（我的发展|人才发展），与 PC /idp/my 同构；人才发展跳 /m/idp/plans */
+.m-idpmy-view {
+  display: inline-flex;
+  margin-bottom: 10px;
+  border: 1px solid var(--color-border, #e5e6eb);
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--color-card, #fff);
+}
+.m-idpmy-view-btn {
+  padding: 7px 18px;
+  font-size: 13px;
+  font-family: inherit;
+  border: none;
+  background: transparent;
+  color: var(--color-text-secondary, #4e5969);
+  cursor: pointer;
+}
+.m-idpmy-view-btn.is-on {
+  background: var(--color-primary, #2563eb);
+  color: #fff;
 }
 .m-idpmy-sub {
   margin: 4px 0 0;

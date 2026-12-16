@@ -288,7 +288,7 @@ const submit = async () => {
     ElMessage.success('第一部分已提交，请继续填写发展计划')
     // 0→1 后上级自己的发展计划也要填（与本人同时各填一份）：提交完直接接到下一页，
     // 像表单翻页一样自然；填完回详情页
-    router.replace(`/idp/plans/${planId.value}/fill?bare=1`)
+    router.replace(`/idp/plans/${planId.value}/fill`)
   } finally {
     submitting.value = false
   }

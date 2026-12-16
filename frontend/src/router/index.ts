@@ -182,7 +182,9 @@ const routes: RouteRecordRaw[] = [
     path: '/idp/plans/:id',
     name: 'IdpPlanDetail',
     component: () => import('@/views/idp/IdpPlanDetail.vue'),
-    meta: { title: '计划详情', activeMenu: '/idp/plans' },
+    // 2026-12-18 /idp/my 挂回菜单后，从「我的发展」进详情的高亮应落在「我的发展」；
+    // 从「人才发展」列表进的落「人才发展」。这里不再指回列表页，让详情页归属由入口自然决定
+    meta: { title: '计划详情' },
   },
   {
     // 上级填第一部分（计划目标 + 能力项选定）
@@ -227,20 +229,14 @@ const routes: RouteRecordRaw[] = [
     meta: { title: '评价任务进展', noDimension: true },
   },
   {
-    // 我的发展（个人工作台，2026-12-18）：不挂菜单，待办/我的计划/下属的计划
-    // 按登录人取数，跨维度；2026-12-13 起改裸页（不带主框架菜单），带返回首页链接
+    // 我的发展（个人工作台，2026-12-18）：待办/我的计划/下属的计划按登录人取数，跨维度。
+    // 2026-12-16 曾改裸页；2026-12-18 用户要求与「人才发展」并排为一级菜单，改回挂主框架。
+    // 免维度门控：按登录人取数（同「我参与的测评」），维度头不显示。
+    // ?bare=1 仍可免菜单（泛微门户挂载用，App.vue 的访问级 bare 对所有页面生效）。
     path: '/idp/my',
     name: 'IdpMyDevelopment',
     component: () => import('@/views/idp/IdpMyDevelopment.vue'),
-    meta: { title: '我的发展', bare: true },
-  },
-  {
-    // 发起计划页（2026-12-18 由弹窗改跳转）：从人才发展列表页「发起计划」跳进来，
-    // 提交成功回列表页。重新发起经 ?relaunch=计划id 预填（接口 11）。
-    path: '/idp/initiate',
-    name: 'IdpInitiatePage',
-    component: () => import('@/views/idp/IdpInitiatePage.vue'),
-    meta: { title: '发起计划', activeMenu: '/idp/plans' },
+    meta: { title: '我的发展', noDimension: true },
   },
 
   // 移动端 7 页（H5，全部 bare 整页自绘；落点 = 推送 mobile_url）
@@ -381,10 +377,6 @@ router.beforeEach((to) => {
     if (to.name === 'IdpMyDevelopment') {
       // 2026-12-18 我的发展已有移动版，直接同名映射
       return { name: 'IdpMyDevelopmentMobile', query: to.query, replace: true }
-    }
-    if (to.name === 'IdpInitiatePage') {
-      // 2026-12-18 发起改跳转页，移动版同名映射（?relaunch= 原样带过去）
-      return { name: 'IdpInitiateMobilePage', query: to.query, replace: true }
     }
   }
   if (to.meta.public || (getToken() && !isAuthExpired())) {

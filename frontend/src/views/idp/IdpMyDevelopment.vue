@@ -96,9 +96,9 @@
               <el-button
                 v-if="row.status === 3"
                 link type="primary"
-                @click="router.push(`/idp/reviews/${row.id}?bare=1`)"
+                @click="router.push(`/idp/reviews/${row.id}?maskSelf=1`)"
               >去复盘</el-button>
-              <el-button link type="primary" @click="router.push(`/idp/plans/${row.id}?bare=1`)">详情</el-button>
+              <el-button link type="primary" @click="router.push(`/idp/plans/${row.id}?maskSelf=1`)">详情</el-button>
             </template>
           </el-table-column>
         </el-table>
@@ -166,7 +166,7 @@
                 link type="primary"
                 @click="router.push(`/idp/plans/${row.id}/merge?bare=1`)"
               >去合并</el-button>
-              <el-button link type="primary" @click="router.push(`/idp/plans/${row.id}?bare=1`)">详情</el-button>
+              <el-button link type="primary" @click="router.push(`/idp/plans/${row.id}?maskSelf=1`)">详情</el-button>
             </template>
           </el-table-column>
         </el-table>
@@ -188,14 +188,14 @@
 
 <script setup lang="ts">
 /**
- * 我的发展（个人工作台，PC 版）：不挂菜单、所有人可访问。
+ * 我的发展（个人工作台，PC 版）：全员一级菜单（2026-12-18 用户定稿，与「人才发展」并排）。
  *
  * <p>三个标签：待办（消息提醒的镜像：发过提醒的事都在，办完消失）/
  * 我的计划 / 下属的计划（下属 tab 仅在有下属计划时出现——
  * 没有下属常驻一个空 tab 等于提醒人「你没有下属」，与「我的测评」同款处理）。
  * 2026-12-18 HR 的「人才发展」tab 拆出为独立一级菜单（/idp/plans），本页不再有。</p>
  *
- * <p>取数一个接口（GET /idp/plans/my）一次带回三块；裸页按登录人取数、跨维度汇总。</p>
+ * <p>取数一个接口（GET /idp/plans/my）一次带回三块；按登录人取数、跨维度汇总（noDimension 免维度门控）。</p>
  */
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -230,12 +230,13 @@ const badgeCls = (type: IdpTodoType) =>
 const isOverdue = (t: IdpTodoRow) => !!t.dueDate && t.dueDate < new Date().toISOString().slice(0, 10)
 
 const goTodo = (t: IdpTodoRow) => {
-  // 本页是裸页（不带主框架菜单），跳出去的流程页统一 ?bare=1 保持整条链路无菜单
+  // 流程页（填写/合并/复盘）路由级裸页，无需布局参数；复盘带 maskSelf=1
+  // 串到详情返回链路（与手机端显式 maskSelf 口径一致）
   switch (t.type) {
-    case 1: router.push(`/idp/plans/${t.planId}/part1?bare=1`); break
-    case 2: router.push(`/idp/plans/${t.planId}/fill?bare=1`); break
-    case 3: router.push(`/idp/plans/${t.planId}/merge?bare=1`); break
-    case 4: router.push(`/idp/reviews/${t.planId}?bare=1`); break
+    case 1: router.push(`/idp/plans/${t.planId}/part1`); break
+    case 2: router.push(`/idp/plans/${t.planId}/fill`); break
+    case 3: router.push(`/idp/plans/${t.planId}/merge`); break
+    case 4: router.push(`/idp/reviews/${t.planId}?maskSelf=1`); break
     case 5: router.push(t.triggerId
       ? `/idp/responsible/${t.planId}/${t.triggerId}`
       : '/idp/responsible'); break

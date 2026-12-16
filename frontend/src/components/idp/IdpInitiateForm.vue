@@ -1,8 +1,8 @@
 <template>
   <!--
-    发起计划表单（原 IdpInitiateDialog 的表体，2026-12-18 发起改跳转页后抽出）：
-    PC /idp/initiate 与移动 /m/idp/initiate 两个独立页面共用，弹窗组件随之退役。
-    页面自己放「取消 / 发起」按钮，通过 ref 调 submit()、读 submitting() 显示加载态。
+    发起计划表单（原 IdpInitiateDialog 的表体，2026-12-18 抽出共用）：
+    PC 端由恢复的 IdpInitiateDialog 弹窗壳包裹，移动端由独立页 /m/idp/initiate 承载。
+    壳/页面自己放「取消 / 发起」按钮，通过 ref 调 submit()、读 submitting() 显示加载态。
   -->
   <!-- 重新发起：原配置带不出来的部分明示，不静默丢 -->
   <el-alert v-if="prefillWarnings.length" type="warning" :closable="false" class="idp-prefill-warn">

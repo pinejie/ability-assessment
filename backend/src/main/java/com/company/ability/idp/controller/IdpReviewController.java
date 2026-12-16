@@ -70,11 +70,19 @@ public class IdpReviewController {
         return Result.success(reviewService.responsibleTasks());
     }
 
-    @Operation(summary = "责任人区间评价（每区间每责任人一次；评价可空；整条不评=不调用）")
+    @Operation(summary = "责任人区间评价（按触发批次提交；批次内评过的不可再改）")
     @PostMapping("/responsible/reviews")
     public Result<Void> submitResponsibleReview(
             @Valid @RequestBody IdpReviewDTO.ResponsibleReviewRequest req) {
         reviewService.submitResponsibleReview(req);
         return Result.success("评价已提交", null);
+    }
+
+    @Operation(summary = "忽略评价待办（按人按批次持久；新触发仍会出新待办）")
+    @PostMapping("/responsible/reviews/ignore")
+    public Result<Void> ignoreEvalTodo(
+            @Valid @RequestBody IdpReviewDTO.IgnoreEvalRequest req) {
+        reviewService.ignoreEvalTodo(req);
+        return Result.success("已忽略", null);
     }
 }

@@ -4,19 +4,19 @@
       <button class="m-back" aria-label="返回" @click="router.back()">‹</button>
       <div class="m-idp-head-main">
         <h1>待我评价</h1>
-        <p class="m-idp-sub">作为责任人，对培养对象的区间任务做评价</p>
+        <p class="m-idp-sub">作为责任人，对培养对象的任务进展做评价</p>
       </div>
     </header>
 
     <div v-if="loading" class="m-idp-loading">加载中…</div>
 
     <template v-else>
-      <!-- 按 计划×区间 归组，跳 M5 逐项填写 -->
+      <!-- 按 触发批次 归组（一次触发一轮评价），点开进填写页逐项评 -->
       <div v-for="g in groups" :key="g.key" class="m-idp-card">
         <div class="m-idp-resp-head">
           <div>
             <b>{{ g.resourceName }}</b>
-            <p class="m-idp-sub">{{ g.planName }} · 区间{{ g.periodNo }}</p>
+            <p class="m-idp-sub">{{ g.planName }} · {{ g.modeLabel }}</p>
           </div>
           <span class="m-idp-resp-count">{{ g.items.length }} 项</span>
         </div>
@@ -33,7 +33,7 @@
       </div>
 
       <div v-if="!groups.length" class="m-idp-empty">
-        暂无待评价任务——被指定为责任人后，对应区间的复盘任务会出现在这里。
+        暂无待评价任务——被指定为责任人后，对应计划触发评价时会出现在这里。
       </div>
     </template>
   </div>
@@ -41,7 +41,7 @@
 
 <script setup lang="ts">
 /**
- * M4 待我评价（移动列表）：责任人视角，按 计划×区间 归组。
+ * M4 待我评价（移动列表）：责任人视角，按 评价触发批次 归组（sql/84）。
  * 落点 = notifyResponsible 推送 mobile_url /idp/responsible；评价动作进 M5。
  */
 import { computed, onMounted, ref } from 'vue'
@@ -56,7 +56,8 @@ const tasks = ref<IdpResponsibleTaskRow[]>([])
 interface RespGroup {
   key: string
   planId: number
-  periodId: number
+  triggerId: number
+  modeLabel: string
   planName: string
   resourceName: string
   periodNo: number
@@ -68,13 +69,14 @@ interface RespGroup {
 const groups = computed<RespGroup[]>(() => {
   const map = new Map<string, RespGroup>()
   for (const t of tasks.value) {
-    const key = `${t.planId}|${t.periodId}`
+    const key = String(t.triggerId)
     let g = map.get(key)
     if (!g) {
       g = {
         key,
         planId: t.planId,
-        periodId: t.periodId,
+        triggerId: t.triggerId,
+        modeLabel: t.evalMode === 2 ? '计划已结束' : `区间${t.periodNo}`,
         planName: t.planName ?? '',
         resourceName: t.resourceName,
         periodNo: t.periodNo ?? 0,
@@ -86,7 +88,12 @@ const groups = computed<RespGroup[]>(() => {
     }
     g.items.push(t)
   }
-  return [...map.values()]
+  // 有待评的批次在前，同序按区间号
+  return [...map.values()].sort((a, b) => {
+    const ap = a.items.every(t => t.evaluated) ? 1 : 0
+    const bp = b.items.every(t => t.evaluated) ? 1 : 0
+    return (ap - bp) || (a.periodNo - b.periodNo)
+  })
 })
 
 const load = async () => {
@@ -103,7 +110,7 @@ const load = async () => {
 onMounted(load)
 
 const openFill = (g: RespGroup) => {
-  router.push(`/m/idp/responsible/${g.planId}/${g.periodId}`)
+  router.push(`/m/idp/responsible/${g.planId}/${g.triggerId}`)
 }
 </script>
 

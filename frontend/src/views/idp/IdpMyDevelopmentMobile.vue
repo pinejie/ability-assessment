@@ -39,6 +39,7 @@
           </div>
           <p class="m-idpmy-todo-t1">「{{ t.planName }}」{{ t.summary }}</p>
           <p v-if="t.resourceName" class="m-idpmy-todo-t2">相关人：{{ t.resourceName }}</p>
+          <button v-if="t.type === 5" class="m-idpmy-ignore" @click.stop="ignoreEvalTodo(t)">忽略</button>
         </button>
         <div v-if="!todos.length" class="m-idpmy-empty">没有需要您处理的事项。消息中心发过提醒的事都办完了。</div>
       </template>
@@ -78,7 +79,7 @@
  */
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { getIdpMyWorkspace } from '@/api/idp'
+import { getIdpMyWorkspace, ignoreIdpEvalTodo } from '@/api/idp'
 import type { IdpTodoRow, IdpTodoType } from '@/types/idp'
 import type { IdpPlanRow } from '@/types/idp'
 import IdpStatusTag from '@/components/idp/IdpStatusTag.vue'
@@ -118,6 +119,17 @@ const goTodo = (t: IdpTodoRow) => {
     case 3: router.push(`/m/idp/plan/${t.planId}/merge?maskSelf=1`); break
     case 4: router.push(`/m/idp/review/${t.planId}?maskSelf=1`); break
     case 5: router.push('/m/idp/responsible'); break
+  }
+}
+
+/** 忽略评价待办（sql/84）：该批次不再出现在待办；新触发照常出新待办 */
+const ignoreEvalTodo = async (t: IdpTodoRow) => {
+  if (!t.triggerId) return
+  try {
+    await ignoreIdpEvalTodo(t.planId, t.triggerId)
+    todos.value = todos.value.filter(x => !(x.type === 5 && x.triggerId === t.triggerId))
+  } catch {
+    // 提示由 request 层统一弹
   }
 }
 
@@ -266,6 +278,20 @@ onMounted(load)
   margin: 4px 0 0;
   font-size: 12px;
   color: var(--color-text-muted, #86909c);
+}
+.m-idpmy-ignore {
+  display: block;
+  margin: 8px 0 0;
+  padding: 0;
+  border: none;
+  background: none;
+  font-size: 12px;
+  color: var(--color-text-muted, #86909c);
+  text-decoration: underline;
+  cursor: pointer;
+}
+.m-idpmy-ignore:active {
+  color: var(--color-text-secondary, #4e5969);
 }
 .m-idpmy-plan-head {
   display: flex;

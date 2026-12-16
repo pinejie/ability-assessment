@@ -175,7 +175,8 @@ class IdpWorkspaceTest {
     @DisplayName("执行中：区间复盘后责任人才有待办评价；评完后消失")
     void todoEvaluateForOwner() {
         advanceToExecuting();
-        // 未复盘：评价不开放（两态模型）→ 无评价待办
+        makePeriod1OnTime();
+        // 未复盘：批次还不存在 → 无评价待办
         assertTrue(loginGet(OWNER).getTodos().isEmpty());
 
         // 本人提交区间①复盘 → 责任人出现评价待办。
@@ -253,6 +254,7 @@ class IdpWorkspaceTest {
         req.setPeriodType(1);
         req.setPeriodYear(2026);
         req.setReviewStrategy(1);
+        req.setEvalMode(1);
         req.setMonthNos(List.of(1, 3, 6));
         return req;
     }
@@ -338,9 +340,13 @@ class IdpWorkspaceTest {
         Long taskId = jdbc.queryForObject(
                 "SELECT id FROM uf_idp_task WHERE plan_id = ? AND period_id = ? AND sort = 1",
                 Long.class, planId, periodId(1));
+        Long triggerId = jdbc.queryForObject(
+                "SELECT id FROM uf_idp_eval_trigger WHERE plan_id = ? AND mode = 1"
+                        + " ORDER BY trigger_time DESC LIMIT 1",
+                Long.class, planId);
         IdpReviewDTO.ResponsibleReviewRequest req = new IdpReviewDTO.ResponsibleReviewRequest();
         req.setPlanId(planId);
-        req.setPeriodId(periodId(1));
+        req.setTriggerId(triggerId);
         IdpReviewDTO.ResponsibleReviewItem item = new IdpReviewDTO.ResponsibleReviewItem();
         item.setTaskId(taskId);
         item.setComment("干得不错，继续保持");
@@ -352,6 +358,12 @@ class IdpWorkspaceTest {
         return jdbc.queryForObject(
                 "SELECT id FROM uf_idp_review_period WHERE plan_id = ? AND period_no = ?",
                 Long.class, planId, periodNo);
+    }
+
+    /** 把区间①截止日推到明天：夹具周期是 2026 年初，默认已过截止（逾期）；评价批次只在按时提交时开（模式 1），需要批次的用例先调这个 */
+    private void makePeriod1OnTime() {
+        jdbc.update("UPDATE uf_idp_review_period SET review_deadline = ? WHERE id = ?",
+                LocalDate.now().plusDays(1), periodId(1));
     }
 
     private void seedPaItem() {

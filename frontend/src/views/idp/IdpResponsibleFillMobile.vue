@@ -5,7 +5,7 @@
       <div class="m-idp-head-main">
         <h1>评价任务进展</h1>
         <p v-if="head" class="m-idp-sub">
-          {{ head.resourceName }} · 区间{{ head.periodNo }}（{{ head.periodStart }} ~ {{ head.periodEnd }}）
+          {{ head.resourceName }} · {{ head.modeLabel }}（{{ head.periodStart }} ~ {{ head.periodEnd }}）
         </p>
       </div>
     </header>
@@ -46,7 +46,8 @@
 <script setup lang="ts">
 /**
  * M5 责任人评价填写（移动）：M4 归组后进此页逐条评。
- * 接口 14（POST /idp/responsible/reviews）整条提交；留空=该条不评。
+ * 接口 14（POST /idp/responsible/reviews）按触发批次整条提交；留空=该条不评。
+ * 已评任务只读展示本人当时的评语（提交后不可改，2026-12-17 定稿）。
  */
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -57,7 +58,7 @@ import type { IdpResponsibleTaskRow } from '@/types/idp'
 const route = useRoute()
 const router = useRouter()
 const planId = computed(() => Number(route.params.planId))
-const periodId = computed(() => Number(route.params.periodId))
+const triggerId = computed(() => Number(route.params.triggerId))
 
 const loading = ref(true)
 const tasks = ref<IdpResponsibleTaskRow[]>([])
@@ -70,7 +71,7 @@ const head = computed(() => {
   if (!t) return null
   return {
     resourceName: t.resourceName,
-    periodNo: t.periodNo,
+    modeLabel: t.evalMode === 2 ? '计划已结束' : `区间${t.periodNo}`,
     periodStart: t.periodStart,
     periodEnd: t.periodEnd,
   }
@@ -84,8 +85,8 @@ const load = async () => {
   loading.value = true
   try {
     const all = await listIdpResponsibleTasks()
-    tasks.value = all.filter(t => t.planId === planId.value && t.periodId === periodId.value)
-    for (const t of tasks.value) comments[t.taskId] = ''
+    tasks.value = all.filter(t => t.planId === planId.value && t.triggerId === triggerId.value)
+    for (const t of tasks.value) if (!t.evaluated) comments[t.taskId] = ''
     if (tasks.value.length) resourceName.value = tasks.value[0].resourceName
   } catch {
     tasks.value = []
@@ -106,7 +107,7 @@ const submit = async () => {
   }
   submitting.value = true
   try {
-    await submitIdpResponsibleReview({ planId: planId.value, periodId: periodId.value, items })
+    await submitIdpResponsibleReview({ planId: planId.value, triggerId: triggerId.value, items })
     ElMessage.success('评价已提交')
     router.replace('/m/idp/responsible')
   } finally {

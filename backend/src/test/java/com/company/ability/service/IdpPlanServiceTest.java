@@ -718,6 +718,7 @@ class IdpPlanServiceTest {
         req.setPeriodYear(2026);
         req.setPeriodNo(periodNo);
         req.setReviewStrategy(1);
+        req.setEvalMode(1);
         return req;
     }
 

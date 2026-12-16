@@ -161,11 +161,16 @@ export const listIdpResponsibleTasks = (): Promise<IdpResponsibleTaskRow[]> => {
   return request.get('/idp/responsible/tasks')
 }
 
-/** 责任人区间评价（接口 14）：整条不评=不调用 */
+/** 责任人区间评价（接口 14）：按触发批次提交，整条不评=不调用 */
 export const submitIdpResponsibleReview = (
   data: IdpResponsibleReviewRequest,
 ): Promise<void> => {
   return request.post('/idp/responsible/reviews', data)
+}
+
+/** 忽略评价待办（sql/84）：按人按批次持久，新触发仍会出新待办 */
+export const ignoreIdpEvalTodo = (planId: number, triggerId: number): Promise<void> => {
+  return request.post('/idp/responsible/reviews/ignore', { planId, triggerId })
 }
 
 // ------------------------------------------------ 选项（接口 15/16/17）

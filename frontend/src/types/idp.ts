@@ -42,6 +42,8 @@ export interface IdpRelaunchDraft {
   monthNos: number[] | null
   weekNos: number[] | null
   intervals: { start: string; end: string }[] | null
+  /** 原计划的责任人评价方式 */
+  evalMode: number | null
   remark: string | null
   warnings: string[]
 }
@@ -297,8 +299,10 @@ export interface IdpPeriodReviews {
   responsibleReviews: IdpReviewHead[]
   /** 本人可点「复盘」（当前节点或逾期未复盘的区间；菜单口径下恒 false） */
   canSelfReview?: boolean
-  /** 查看者可点「评价」（本人是责任人、该区间已复盘且未评过） */
+  /** 查看者可点「评价」（本区间开着评价批次且本人还有未评任务；与是否本人/上级无关） */
   canEvaluate?: boolean
+  /** 本区间开放的评价触发批次（提交评价时回传；无批次为 null） */
+  triggerId?: number | null
   /** 可评时的提交载荷：本人负责的本区间任务 */
   evaluableTasks?: IdpReviewTaskRow[]
   /** 执行跟踪块状展示：本区间批次任务全量快照 + 各方填写内容 */
@@ -363,6 +367,10 @@ export interface IdpResponsibleTaskRow {
   planName: string
   resourceId: number
   resourceName: string
+  /** 评价触发批次（一次触发=一轮评价，sql/84） */
+  triggerId: number
+  /** 批次评价方式：1 每次复盘 / 2 复盘结束后评价 */
+  evalMode: number
   periodId: number
   periodNo: number
   periodStart: string
@@ -442,6 +450,8 @@ export interface IdpCreateRequest {
   weekNos?: number[]
   intervals?: { start: string; end: string }[]
   leaderResourceId?: number
+  /** 责任人评价方式：1 每次复盘（默认）/ 2 复盘结束后评价（sql/84） */
+  evalMode: 1 | 2
   remark?: string
 }
 
@@ -496,7 +506,8 @@ export interface IdpSelfReviewRequest {
 
 export interface IdpResponsibleReviewRequest {
   planId: number
-  periodId: number
+  /** 评价触发批次（一次触发=一轮评价） */
+  triggerId: number
   items: { taskId: number; comment?: string }[]
 }
 
@@ -517,6 +528,8 @@ export interface IdpTodoRow {
   summary: string
   periodNo?: number
   taskCount?: number
+  /** 评价类待办的触发批次（一次触发一条待办，忽略/进评价页都按它定位） */
+  triggerId?: number
   /** 截止日（复盘/评价类才有） */
   dueDate?: string
 }

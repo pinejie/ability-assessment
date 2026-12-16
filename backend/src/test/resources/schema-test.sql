@@ -421,6 +421,7 @@ CREATE TABLE IF NOT EXISTS uf_idp_plan (
     period_end DATE NOT NULL,
     review_strategy INT NOT NULL,
     status INT DEFAULT 0 NOT NULL,
+    eval_mode INT DEFAULT 1 NOT NULL,
     total_period_count INT DEFAULT 0 NOT NULL,
     done_period_count INT DEFAULT 0 NOT NULL,
     total_progress DECIMAL(5,2) DEFAULT 0 NOT NULL,
@@ -554,6 +555,27 @@ CREATE TABLE IF NOT EXISTS uf_idp_review_item (
     comment VARCHAR(500)
 );
 CREATE UNIQUE INDEX IF NOT EXISTS UX_idp_review_item ON uf_idp_review_item(review_id, task_id);
+
+CREATE TABLE IF NOT EXISTS uf_idp_eval_trigger (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    dimension_id BIGINT NOT NULL,
+    plan_id BIGINT NOT NULL,
+    mode INT NOT NULL,
+    period_id BIGINT NOT NULL,
+    trigger_time TIMESTAMP DEFAULT SYSDATETIME() NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS UX_idp_eval_trigger ON uf_idp_eval_trigger(plan_id, period_id, mode);
+CREATE INDEX IF NOT EXISTS IX_idp_eval_trigger_plan ON uf_idp_eval_trigger(plan_id, mode);
+
+CREATE TABLE IF NOT EXISTS uf_idp_eval_ignore (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    dimension_id BIGINT NOT NULL,
+    plan_id BIGINT NOT NULL,
+    trigger_id BIGINT NOT NULL,
+    user_id BIGINT NOT NULL,
+    ignore_time TIMESTAMP DEFAULT SYSDATETIME() NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS UX_idp_eval_ignore ON uf_idp_eval_ignore(trigger_id, user_id);
 
 CREATE TABLE IF NOT EXISTS uf_idp_log (
     id BIGINT AUTO_INCREMENT PRIMARY KEY,

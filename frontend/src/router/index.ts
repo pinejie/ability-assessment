@@ -281,7 +281,7 @@ const routes: RouteRecordRaw[] = [
     meta: { title: '待我评价', bare: true },
   },
   {
-    path: '/m/idp/responsible/:planId/:periodId',
+    path: '/m/idp/responsible/:planId/:triggerId',
     name: 'IdpResponsibleFillMobile',
     component: () => import('@/views/idp/IdpResponsibleFillMobile.vue'),
     meta: { title: '评价任务进展', bare: true },

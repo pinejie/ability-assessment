@@ -344,7 +344,7 @@ const doEval = async (p: IdpPeriodReviews) => {
   }
   evaluating.value = true
   try {
-    await submitIdpResponsibleReview({ planId: planId.value, periodId: p.periodId, items })
+    await submitIdpResponsibleReview({ planId: planId.value, triggerId: p.triggerId!, items })
     ElMessage.success('评价已提交')
     evalPeriodId.value = null
     reviews.value = await getIdpReviews(planId.value, maskSelf.value)

@@ -4,6 +4,8 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.company.ability.context.DimensionContext;
 import com.company.ability.exception.BusinessException;
 import com.company.ability.idp.entity.IdpDetail;
+import com.company.ability.idp.entity.IdpEvalIgnore;
+import com.company.ability.idp.entity.IdpEvalTrigger;
 import com.company.ability.idp.entity.IdpLog;
 import com.company.ability.idp.entity.IdpPlan;
 import com.company.ability.idp.entity.IdpReview;
@@ -11,6 +13,8 @@ import com.company.ability.idp.entity.IdpReviewItem;
 import com.company.ability.idp.entity.IdpReviewPeriod;
 import com.company.ability.idp.entity.IdpTask;
 import com.company.ability.idp.mapper.IdpDetailMapper;
+import com.company.ability.idp.mapper.IdpEvalIgnoreMapper;
+import com.company.ability.idp.mapper.IdpEvalTriggerMapper;
 import com.company.ability.idp.mapper.IdpLogMapper;
 import com.company.ability.idp.mapper.IdpPlanMapper;
 import com.company.ability.idp.mapper.IdpReviewItemMapper;
@@ -88,6 +92,10 @@ public class IdpReviewServiceImpl implements IdpReviewService {
     static final int T_OVERDUE = 2;
     static final int T_DONE_LATE = 3;
 
+    /** 责任人评价方式（sql/84）：1 每次复盘 / 2 复盘结束后评价 —— 与 IdpPlanServiceImpl 同值 */
+    static final int EVAL_MODE_PER_REVIEW = 1;
+    static final int EVAL_MODE_AFTER_REVIEW = 2;
+
     private final IdpPlanMapper planMapper;
     private final IdpReviewMapper reviewMapper;
     private final IdpReviewItemMapper reviewItemMapper;
@@ -95,6 +103,8 @@ public class IdpReviewServiceImpl implements IdpReviewService {
     private final IdpTaskMapper taskMapper;
     private final IdpDetailMapper detailMapper;
     private final IdpLogMapper logMapper;
+    private final IdpEvalTriggerMapper evalTriggerMapper;
+    private final IdpEvalIgnoreMapper evalIgnoreMapper;
     private final JdbcTemplate jdbc;
     private final AdminService adminService;
     private final AssessDimensionService dimensionService;
@@ -451,8 +461,6 @@ public class IdpReviewServiceImpl implements IdpReviewService {
             List<IdpReviewVO.ReviewHead> responsible = new ArrayList<>();
             boolean selfSubmitted = headsOfPeriod.stream()
                     .anyMatch(h -> h.getReviewerRole() == ROLE_SELF_REVIEW);
-            boolean viewerEvaluated = headsOfPeriod.stream()
-                    .anyMatch(h -> h.getReviewerRole() == ROLE_RESPONSIBLE && h.getReviewerId() == uid);
             IdpReviewVO.ReviewHead selfReview = null;
             for (IdpReview head : headsOfPeriod) {
                 IdpReviewVO.ReviewHead vo = toHeadVo(head, itemsByReview.get(head.getId()), nameCache);
@@ -484,12 +492,20 @@ public class IdpReviewServiceImpl implements IdpReviewService {
                     && viewerRole == V_SELF
                     && rp.getStatus() == P_NOT_REVIEWED && !selfSubmitted
                     && (rp.getId().equals(currentPeriodId) || row.getOverdue() != null && row.getOverdue() == 1));
-            // 「评价」只给责任人，区间已复盘（本人提交过）且本人尚未评过——与提交接口同判
-            row.setCanEvaluate(planExecuting && maskSelf
-                    && viewerRole == V_OWNER && selfSubmitted && !viewerEvaluated);
-            if (Boolean.TRUE.equals(row.getCanEvaluate())) {
-                row.setEvaluableTasks(evaluableTasks(planId, rp.getId(), uid));
-            }
+            // 「评价」与查看者角色解耦（2026-12-17 用户定稿：责任人跟是不是本人/上级无关）
+            // ——判据改为：该区间存在开放的评价触发批次（sql/84），本人在该批次负责的
+            // 任务里还有未评的。viewerRoleOf 的优先级（本人>上级>责任人）不再挡按钮：
+            // 本人/上级同时是责任人时照样可评。maskSelf 口径下才下发（与复盘按钮同款）。
+            IdpEvalTrigger batch = evalTriggerOf(plan, rp.getId());
+            row.setTriggerId(batch == null ? null : batch.getId());
+            List<IdpReviewVO.ReviewTaskRow> evaluable = batch == null
+                    ? java.util.Collections.<IdpReviewVO.ReviewTaskRow>emptyList()
+                    : evaluableTasks(planId, rp.getId(), uid);
+            row.setEvaluableTasks(evaluable);
+            // 名下没有该批次任务的人（非责任人）不给按钮——批次对全员可见但只有
+            // 责任人可评；全评过也不给（去详情页看评语）
+            row.setCanEvaluate(maskSelf && batch != null && !evaluable.isEmpty()
+                    && !viewerEvaluatedInBatch(planId, batch.getPeriodId(), uid));
             // 执行跟踪 = 本区间复盘涉及的批次。2026-12-16 修正：已复盘区间不再按
             // 「本区间名下的任务」过滤——任务不结转、全计划一份挂初始区间，回填区间
             // 名下没任务会过滤成空（生产计划 22 区间②③看不见复盘内容）。改为按复盘
@@ -513,9 +529,26 @@ public class IdpReviewServiceImpl implements IdpReviewService {
         return result;
     }
 
+    /** 该区间是否开着评价触发批次（sql/84；模式 1 触发区间 / 模式 2 末区间） */
+    private IdpEvalTrigger evalTriggerOf(IdpPlan plan, Long periodId) {
+        return evalTriggerMapper.selectOne(new LambdaQueryWrapper<IdpEvalTrigger>()
+                .eq(IdpEvalTrigger::getPlanId, plan.getId())
+                .eq(IdpEvalTrigger::getPeriodId, periodId));
+    }
+
+    /** 查看者在某批次（按批次的 period_id 记账）里是否已提交过评价明细行 */
+    private boolean viewerEvaluatedInBatch(Long planId, Long periodId, long uid) {
+        Integer cnt = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM uf_idp_review_item i"
+                        + " JOIN uf_idp_review r ON r.id = i.review_id"
+                        + " WHERE r.plan_id = ? AND r.period_id = ?"
+                        + " AND r.reviewer_id = ? AND r.reviewer_role = ?",
+                Integer.class, planId, periodId, uid, ROLE_RESPONSIBLE);
+        return cnt != null && cnt > 0;
+    }
+
     /** 逾期标记：提交过的用库里的 overdue 值；未提交的拿今天 vs 截止实时算（0/1） */
-    private Integer overdueFlag(IdpReviewPeriod rp, LocalDate today) {
-        if (rp.getOverdue() != null) {
+    private Integer overdueFlag(IdpReviewPeriod rp, LocalDate today) {        if (rp.getOverdue() != null) {
             return rp.getOverdue();
         }
         if (rp.getStatus() == P_REVIEWED) {
@@ -540,9 +573,9 @@ public class IdpReviewServiceImpl implements IdpReviewService {
                         "SELECT lastname FROM HrmResource WHERE id = ?", String.class, rid));
     }
 
-    /** 查看者（责任人）在本区间负责的任务（owner_ids 含本人），供评价弹窗逐条提交 */
+    /** 查看者（责任人）在本区间负责的任务（owner_ids 含本人），供评价弹窗逐条提交。
+     *  任务不结转：全计划一份任务集挂初始区间，区间②③评的是同一份（2026-12-15 定稿）。 */
     private List<IdpReviewVO.ReviewTaskRow> evaluableTasks(Long planId, Long periodId, long uid) {
-        // 区间批次；区间②③没有自己的批次（任务不结转）→ 回退当前任务集（未完成的）
         List<IdpTask> tasks = taskMapper.selectList(new LambdaQueryWrapper<IdpTask>()
                 .eq(IdpTask::getPlanId, planId)
                 .eq(IdpTask::getPeriodId, periodId)
@@ -950,21 +983,54 @@ public class IdpReviewServiceImpl implements IdpReviewService {
             finishPlan(planId, 2, user.resourceId());
         }
 
+        // ⑥ 模式 1「每次复盘」：按时提交（overdue=0）才开一轮评价批次（2026-12-17 用户定稿：
+        //    逾期补填不触发——逾期本身已是惩罚，不再欠责任人一轮评价）
+        boolean onTime = period.getReviewDeadline() == null
+                || !now.toLocalDate().isAfter(period.getReviewDeadline());
+        if (onTime && plan.getEvalMode() != null
+                && plan.getEvalMode() == EVAL_MODE_PER_REVIEW) {
+            createEvalTrigger(plan, period.getId(), EVAL_MODE_PER_REVIEW);
+        }
+
         writeLog(planId, "区间复盘", user.resourceId(),
                 "区间 " + period.getPeriodNo() + "（" + period.getPeriodStart()
                         + " ~ " + period.getPeriodEnd() + "）复盘提交：完成 "
                         + filled.values().stream().filter(i -> i.getResult() == T_DONE).count()
                         + " / 共 " + tasks.size() + " 条"
-                        + (period.getReviewDeadline() != null
-                        && now.toLocalDate().isAfter(period.getReviewDeadline())
-                        ? "，逾期提交" : "")
+                        + (onTime ? "" : "，逾期提交")
                         + (lastInterval ? "，末区间复盘完成，计划结束（周期到）"
                         : allTasksDone ? "，全部批次任务完成，计划提前结束" : ""));
 
-        // 通知责任人（本区间已复盘可评；末区间不催）
-        if (!lastInterval && !allTasksDone) {
-            notifyResponsibles(plan, period);
+        // ⑦ 通知责任人：本次复盘开了评价批次才通知；模式 1 逾期提交不开批次也不通知
+        if (onTime && plan.getEvalMode() != null
+                && plan.getEvalMode() == EVAL_MODE_PER_REVIEW) {
+            notifyResponsiblesEvalTrigger(plan, period.getId(),
+                    "区间 " + period.getPeriodNo() + "（"
+                            + period.getPeriodStart() + " ~ " + period.getPeriodEnd()
+                            + "）已复盘");
         }
+    }
+
+    /**
+     * 建评价触发批次（sql/84）。UNIQUE(plan_id, period_id, mode) 兜底并发，
+     * 撞唯一索引按已建处理——评价批次是「开放状态」不是「业务行」，重复无害。
+     */
+    private IdpEvalTrigger createEvalTrigger(IdpPlan plan, Long periodId, int mode) {
+        IdpEvalTrigger trigger = new IdpEvalTrigger();
+        trigger.setDimensionId(plan.getDimensionId());
+        trigger.setPlanId(plan.getId());
+        trigger.setMode(mode);
+        trigger.setPeriodId(periodId);
+        trigger.setTriggerTime(LocalDateTime.now());
+        try {
+            evalTriggerMapper.insert(trigger);
+        } catch (org.springframework.dao.DuplicateKeyException e) {
+            return evalTriggerMapper.selectOne(new LambdaQueryWrapper<IdpEvalTrigger>()
+                    .eq(IdpEvalTrigger::getPlanId, plan.getId())
+                    .eq(IdpEvalTrigger::getPeriodId, periodId)
+                    .eq(IdpEvalTrigger::getMode, mode));
+        }
+        return trigger;
     }
 
     /**
@@ -990,6 +1056,19 @@ public class IdpReviewServiceImpl implements IdpReviewService {
         if (updated > 0) {
             writeLog(planId, "计划结束", actorId,
                     endType == 1 ? "末区间复盘完成，计划结束（周期到）" : "全部批次任务完成，计划提前结束");
+            // 模式 2「复盘结束后评价」：自然结束开一轮评价批次（manual finish 在 planService.finish 触发）
+            IdpPlan plan = planMapper.selectById(planId);
+            if (plan != null && plan.getEvalMode() != null
+                    && plan.getEvalMode() == EVAL_MODE_AFTER_REVIEW) {
+                Long lastPeriodId = jdbc.query(
+                        "SELECT TOP 1 id FROM uf_idp_review_period WHERE plan_id = ?"
+                                + " ORDER BY period_no DESC",
+                        rs -> rs.next() ? rs.getLong(1) : null, planId);
+                if (lastPeriodId != null) {
+                    createEvalTrigger(plan, lastPeriodId, EVAL_MODE_AFTER_REVIEW);
+                    notifyResponsiblesEvalTrigger(plan, lastPeriodId, "计划已结束");
+                }
+            }
         }
     }
 
@@ -1002,48 +1081,56 @@ public class IdpReviewServiceImpl implements IdpReviewService {
         List<String> ownerLike = IdpOwnerIds.likePatterns(uid);
         String ownerExpr = IdpOwnerIds.stripBracketsExpr("t.owner_ids");
 
-        // 路由只打 uf_idp_task（Q-3）；执行中/已结束计划的任务都可看——
-        // 已结束计划的未评区间仍可补评（评价不做强制闭环，迟到评也有价值）。
-        // 评价开放口径（2026-12-15）：区间已复盘（本人提交过，status=1）才开放——
-        // 任务不再按区间结转，未复盘的区间没有独立的任务批次可评。
+        // 路由按评价触发批次（sql/84）：一张批次开一轮评价——
+        //   模式 1 每次复盘：一个按时提交的区间开一轮（period_id=触发区间），
+        //     任务集 = 全计划任务集（任务不结转，责任人评的是他负责的全部任务）；
+        //   模式 2 复盘结束后：计划结束时开一轮（period_id=末区间），同样是全计划任务集。
+        // 已结束计划也返回（评价与封存解耦 2026-12-17：结束后评价仍可提交）。
+        // 区间号/起止仅作展示（批次页头显示「区间 N」），不再是开放判据。
         record TaskCtx(long taskId, long planId, String planName, long resourceId,
-                       long periodId, int periodNo, LocalDate periodStart, LocalDate periodEnd) {
+                       long triggerId, int mode, long periodId, int periodNo,
+                       LocalDate periodStart, LocalDate periodEnd, LocalDateTime triggerTime) {
         }
         List<TaskCtx> rows = jdbc.query(
-                "SELECT t.id AS task_id, t.plan_id, t.status AS task_status, t.period_id,"
-                        + " p.plan_name, p.resource_id, r.period_no, r.period_start, r.period_end,"
-                        + " r.status AS period_status"
-                        + " FROM uf_idp_task t"
-                        + " JOIN uf_idp_plan p ON p.id = t.plan_id"
-                        + " JOIN uf_idp_review_period r ON r.id = t.period_id"
-                        + " WHERE (" + ownerExpr + " LIKE ? OR " + ownerExpr + " LIKE ?"
+                "SELECT t.id AS task_id, t.plan_id, p.plan_name, p.resource_id,"
+                        + " g.id AS trigger_id, g.mode, g.period_id, g.trigger_time,"
+                        + " r.period_no, r.period_start, r.period_end"
+                        + " FROM uf_idp_eval_trigger g"
+                        + " JOIN uf_idp_plan p ON p.id = g.plan_id"
+                        + " JOIN uf_idp_review_period r ON r.id = g.period_id"
+                        + " CROSS JOIN uf_idp_task t"
+                        + " WHERE g.plan_id = p.id"
+                        + " AND (" + ownerExpr + " LIKE ? OR " + ownerExpr + " LIKE ?"
                         + " OR " + ownerExpr + " LIKE ?)"
                         + " AND p.status IN (3, 4) AND p.deleted = 0"
-                        + " AND r.status = 1"
-                        + " ORDER BY p.id, r.period_no, t.sort",
+                        + " AND t.plan_id = p.id"
+                        + " ORDER BY g.trigger_time DESC, t.sort",
                 (rs, i) -> new TaskCtx(rs.getLong("task_id"), rs.getLong("plan_id"),
                         rs.getString("plan_name"), rs.getLong("resource_id"),
+                        rs.getLong("trigger_id"), rs.getInt("mode"),
                         rs.getLong("period_id"), rs.getInt("period_no"),
                         rs.getObject("period_start", LocalDate.class),
-                        rs.getObject("period_end", LocalDate.class)),
+                        rs.getObject("period_end", LocalDate.class),
+                        rs.getObject("trigger_time", LocalDateTime.class)),
                 ownerLike.toArray());
         if (rows.isEmpty()) {
             return List.of();
         }
 
-        // 已评判定（2026-12-15 改任务粒度）：本人在这些计划里提交过的评价明细行
-        // ——行存在=该任务真的评过；区间里提交过评价头但没给这条任务写行的仍可评。
-        // 2026-12-16 已评只读：顺带取回本人评语，供手机端已评卡片只读展示
+        // 已评判定（按触发批次）：本人在该批次提交过的评价明细行（评价头 period_id=批次
+        // 的 period_id）——行存在=该任务在该批次真的评过；跨批次可再评（同任务）。
+        // 顺带取回本人评语，供已评只读展示。
         Map<String, String> evaluatedComments = new HashMap<>();
         List<Long> planIds = rows.stream().map(TaskCtx::planId).distinct().toList();
         List<Object> evalArgs = new ArrayList<>(List.of(ROLE_RESPONSIBLE, uid));
         evalArgs.addAll(planIds);
-        jdbc.query("SELECT r.plan_id, i.task_id, i.comment FROM uf_idp_review r"
+        jdbc.query("SELECT r.plan_id, r.period_id, i.task_id, i.comment FROM uf_idp_review r"
                         + " JOIN uf_idp_review_item i ON i.review_id = r.id"
                         + " WHERE r.reviewer_role = ? AND r.reviewer_id = ? AND r.plan_id IN ("
                         + joinPlaceholders(planIds.size()) + ")",
                 rs -> {
-                    evaluatedComments.put(rs.getLong("plan_id") + ":" + rs.getLong("task_id"),
+                    evaluatedComments.put(rs.getLong("plan_id") + ":" + rs.getLong("period_id")
+                                    + ":" + rs.getLong("task_id"),
                             rs.getString("comment"));
                 },
                 evalArgs.toArray());
@@ -1051,7 +1138,7 @@ public class IdpReviewServiceImpl implements IdpReviewService {
         Map<Long, String> nameCache = new HashMap<>();
         List<IdpReviewVO.ResponsibleTaskRow> result = new ArrayList<>(rows.size());
         // 任务内容快照一次取全（LIKE 已筛出 taskId，回表按 id 取快照字段）
-        List<Long> taskIds = rows.stream().map(TaskCtx::taskId).toList();
+        List<Long> taskIds = rows.stream().map(TaskCtx::taskId).distinct().toList();
         Map<Long, IdpTask> tasksById = new HashMap<>();
         for (IdpTask t : taskMapper.selectBatchIds(taskIds)) {
             tasksById.put(t.getId(), t);
@@ -1069,6 +1156,8 @@ public class IdpReviewServiceImpl implements IdpReviewService {
             row.setResourceName(nameCache.computeIfAbsent(ctx.resourceId(), rid ->
                     jdbc.queryForObject(
                             "SELECT lastname FROM HrmResource WHERE id = ?", String.class, rid)));
+            row.setTriggerId(ctx.triggerId());
+            row.setEvalMode(ctx.mode());
             row.setPeriodId(ctx.periodId());
             row.setPeriodNo(ctx.periodNo());
             row.setPeriodStart(ctx.periodStart());
@@ -1080,7 +1169,7 @@ public class IdpReviewServiceImpl implements IdpReviewService {
             row.setPlanDueDate(task.getPlanDueDate());
             row.setFinishDate(task.getFinishDate());
             row.setStatus(task.getStatus());
-            String key = ctx.planId() + ":" + ctx.taskId();
+            String key = ctx.planId() + ":" + ctx.periodId() + ":" + ctx.taskId();
             row.setEvaluated(evaluatedComments.containsKey(key));
             row.setMyComment(evaluatedComments.get(key));
             result.add(row);
@@ -1097,41 +1186,33 @@ public class IdpReviewServiceImpl implements IdpReviewService {
         long uid = user.resourceId();
 
         IdpPlan plan = requirePlan(req.getPlanId());
-        IdpReviewPeriod period = periodMapper.selectOne(new LambdaQueryWrapper<IdpReviewPeriod>()
-                .eq(IdpReviewPeriod::getId, req.getPeriodId())
-                .eq(IdpReviewPeriod::getPlanId, plan.getId()));
+        // 评价批次必须存在（sql/84）：一次触发=一轮评价；批次是开放的唯一凭据。
+        // 计划结束也放行（评价与封存解耦 2026-12-17：结束只是主流程收口，
+        // 评价是附加操作，提交过就不允许改）。
+        IdpEvalTrigger trigger = evalTriggerMapper.selectOne(new LambdaQueryWrapper<IdpEvalTrigger>()
+                .eq(IdpEvalTrigger::getId, req.getTriggerId())
+                .eq(IdpEvalTrigger::getPlanId, plan.getId()));
+        if (trigger == null) {
+            throw new BusinessException(IdpPlanServiceImpl.ERR_STATE_ILLEGAL,
+                    "评价批次不存在或已失效");
+        }
+        IdpReviewPeriod period = periodMapper.selectById(trigger.getPeriodId());
         if (period == null) {
             throw new BusinessException(IdpPlanServiceImpl.ERR_NOT_FOUND, "复盘区间不存在");
         }
-        // 只有执行中的计划可评（2026-12-16 封存定稿：计划结束即只读，迟到评通道关闭）；
-        // 区间已复盘才开放（任务不再按区间结转，未复盘的区间没有独立的任务批次可评）
-        Integer planStatus = jdbc.queryForObject(
-                "SELECT status FROM uf_idp_plan WHERE id = ?", Integer.class, plan.getId());
-        if (planStatus == null || planStatus != IdpPlanServiceImpl.ST_EXECUTING) {
-            throw new BusinessException(IdpPlanServiceImpl.ERR_STATE_ILLEGAL,
-                    "计划已结束，处于封存状态，不能再评价");
-        }
-        if (period.getStatus() != P_REVIEWED) {
-            throw new BusinessException(IdpPlanServiceImpl.ERR_STATE_ILLEGAL,
-                    "该区间还未复盘，不能评价");
-        }
 
-        // 评价对象必须是本计划的任务（区间批次或当前任务集——任务不结转，区间②③
-        // 评的是挂在初始区间的同一份）且 owner_ids 含本人（越权 40903）
+        // 评价对象必须是本计划的任务（任务不结转，全计划一份任务集）
+        // 且 owner_ids 含本人（越权 40903）
         List<IdpReviewDTO.ResponsibleReviewItem> items = req.getItems();
         List<Long> taskIds = items.stream().map(IdpReviewDTO.ResponsibleReviewItem::getTaskId).toList();
         List<Long> distinctTaskIds = taskIds.stream().distinct().toList();
         List<String> ownerLike = IdpOwnerIds.likePatterns(uid);
         String ownerExpr = IdpOwnerIds.stripBracketsExpr("owner_ids");
-        List<Object> ownedArgs = new ArrayList<>(List.of(plan.getId(), period.getId(), plan.getId()));
+        List<Object> ownedArgs = new ArrayList<>(List.of(plan.getId()));
         ownedArgs.addAll(distinctTaskIds);
         ownedArgs.addAll(ownerLike);
         Integer owned = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM uf_idp_task WHERE plan_id = ?"
-                        // 子查询必须用 rp.id：uf_idp_review_period 没有 period_id 列，
-                        // 裸写会被 SQL Server 解析到外层任务表的同名列变成关联聚合（error 147）
-                        + " AND (period_id = ? OR period_id = (SELECT MIN(rp.id)"
-                        + "     FROM uf_idp_review_period rp WHERE rp.plan_id = ?))"
                         + " AND id IN (" + joinPlaceholders(distinctTaskIds.size()) + ")"
                         + " AND (" + ownerExpr + " LIKE ? OR " + ownerExpr + " LIKE ?"
                         + " OR " + ownerExpr + " LIKE ?)",
@@ -1141,14 +1222,16 @@ public class IdpReviewServiceImpl implements IdpReviewService {
                     "评价列表里含非本人负责的任务");
         }
 
-        // 已评过（明细行存在）的任务不允许再评——2026-12-15 记账改任务粒度：
-        // 同一区间可多次提交，每次只评没评过的任务（明细行唯一索引兜底并发）
-        List<Object> doneArgs = new ArrayList<>(List.of(plan.getId(), uid, ROLE_RESPONSIBLE));
+        // 本批次已评过（明细行存在）的任务不允许再评——评价头 period_id=批次 period_id，
+        // 同任务跨批次可再评（新批次=新一轮评价）；明细行唯一索引兜底并发。
+        // 提交过就不允许改（2026-12-17 用户定稿：一旦提交后不允许再修改）。
+        List<Object> doneArgs = new ArrayList<>(List.of(plan.getId(), period.getId(), uid, ROLE_RESPONSIBLE));
         doneArgs.addAll(distinctTaskIds);
         Integer alreadyDone = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM uf_idp_review_item i"
                         + " JOIN uf_idp_review r ON r.id = i.review_id"
-                        + " WHERE r.plan_id = ? AND r.reviewer_id = ? AND r.reviewer_role = ?"
+                        + " WHERE r.plan_id = ? AND r.period_id = ?"
+                        + " AND r.reviewer_id = ? AND r.reviewer_role = ?"
                         + " AND i.task_id IN (" + joinPlaceholders(distinctTaskIds.size()) + ")",
                 Integer.class, doneArgs.toArray());
         if (alreadyDone != null && alreadyDone > 0) {
@@ -1184,10 +1267,43 @@ public class IdpReviewServiceImpl implements IdpReviewService {
                         + " ~ " + period.getPeriodEnd() + "）评价 " + items.size() + " 条任务");
     }
 
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void ignoreEvalTodo(IdpReviewDTO.IgnoreEvalRequest req) {
+        LoginUser user = requireLogin();
+        IdpPlan plan = requirePlan(req.getPlanId());
+        IdpEvalTrigger trigger = evalTriggerMapper.selectOne(new LambdaQueryWrapper<IdpEvalTrigger>()
+                .eq(IdpEvalTrigger::getId, req.getTriggerId())
+                .eq(IdpEvalTrigger::getPlanId, plan.getId()));
+        if (trigger == null) {
+            throw new BusinessException(IdpPlanServiceImpl.ERR_STATE_ILLEGAL,
+                    "评价批次不存在或已失效");
+        }
+        IdpEvalIgnore ignore = new IdpEvalIgnore();
+        ignore.setDimensionId(plan.getDimensionId());
+        ignore.setPlanId(plan.getId());
+        ignore.setTriggerId(trigger.getId());
+        ignore.setUserId(user.resourceId());
+        ignore.setIgnoreTime(LocalDateTime.now());
+        try {
+            evalIgnoreMapper.insert(ignore);
+        } catch (org.springframework.dao.DuplicateKeyException e) {
+            // 幂等：已忽略过再点忽略不算错
+        }
+    }
+
     // ================================================================ 通知
 
     /** 区间复盘提交后通知各责任人（owner 去重；推送失败不回滚主流程） */
     private void notifyResponsibles(IdpPlan plan, IdpReviewPeriod reviewedPeriod) {
+        notifyResponsiblesEvalTrigger(plan, reviewedPeriod.getId(),
+                "区间 " + reviewedPeriod.getPeriodNo() + "（"
+                        + reviewedPeriod.getPeriodStart() + " ~ " + reviewedPeriod.getPeriodEnd()
+                        + "）已复盘");
+    }
+
+    /** 评价批次开放后通知各责任人（owner 去重；推送失败不回滚主流程） */
+    private void notifyResponsiblesEvalTrigger(IdpPlan plan, Long periodId, String what) {
         // 任务不结转：全计划一份任务集挂初始区间，责任人按全计划任务取（不按区间筛）
         List<Long> ownerIds = jdbc.queryForList(
                 "SELECT DISTINCT owner_ids FROM uf_idp_task WHERE plan_id = ?",
@@ -1200,9 +1316,8 @@ public class IdpReviewServiceImpl implements IdpReviewService {
                     }
                 })
                 .distinct().toList();
-        String content = "「" + plan.getPlanName() + "」区间 " + reviewedPeriod.getPeriodNo()
-                + "（" + reviewedPeriod.getPeriodStart() + " ~ " + reviewedPeriod.getPeriodEnd()
-                + "）已复盘，您负责的任务待评价。";
+        String content = "「" + plan.getPlanName() + "」" + what
+                + "，您负责的任务待评价。";
         for (Long ownerId : ownerIds) {
             try {
                 pushService.writeSingle(ownerId, null, "IDP 责任人待评价",

@@ -34,6 +34,8 @@
             <span v-if="t.dueDate" class="todo-due" :class="{ 'is-overdue': isOverdue(t) }">
               {{ isOverdue(t) ? '已过截止' : `截止 ${t.dueDate}` }}
             </span>
+            <el-button v-if="t.type === 5" class="todo-ignore" link size="small"
+                       :stop-propagation="false" @click.stop="ignoreEvalTodo(t)">忽略</el-button>
             <span class="todo-arrow">›</span>
           </button>
         </div>
@@ -197,7 +199,8 @@
  */
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { getIdpMyWorkspace } from '@/api/idp'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { getIdpMyWorkspace, ignoreIdpEvalTodo } from '@/api/idp'
 import type { IdpTodoRow, IdpTodoType } from '@/types/idp'
 import type { IdpPlanRow } from '@/types/idp'
 import IdpStatusTag from '@/components/idp/IdpStatusTag.vue'
@@ -233,6 +236,27 @@ const goTodo = (t: IdpTodoRow) => {
     case 3: router.push(`/idp/plans/${t.planId}/merge?bare=1`); break
     case 4: router.push(`/idp/reviews/${t.planId}?bare=1`); break
     case 5: router.push('/idp/responsible?bare=1'); break
+  }
+}
+
+/** 忽略评价待办（sql/84）：该批次不再出现在待办；新触发照常出新待办 */
+const ignoreEvalTodo = async (t: IdpTodoRow) => {
+  try {
+    await ElMessageBox.confirm('忽略后该条评价待办不再显示，仍可在「待我评价」页主动评价。新触发的评价会重新出现待办。', '忽略评价待办', {
+      confirmButtonText: '忽略',
+      cancelButtonText: '取消',
+      type: 'warning',
+    })
+  } catch {
+    return
+  }
+  try {
+    if (!t.triggerId) return
+    await ignoreIdpEvalTodo(t.planId, t.triggerId)
+    ElMessage.success('已忽略')
+    load()
+  } catch {
+    /* 提示由 request 层统一弹 */
   }
 }
 
@@ -378,6 +402,11 @@ onMounted(load)
   background: #ffece8;
   padding: 2px 8px;
   border-radius: 4px;
+}
+.todo-ignore {
+  flex-shrink: 0;
+  font-size: 12px;
+  color: var(--color-text-muted, #86909c);
 }
 .todo-arrow {
   flex-shrink: 0;

@@ -54,6 +54,10 @@ public final class IdpPlanDTO {
         /** 直接上级：不传则按 HrmResource.managerid 快照 */
         private Long leaderResourceId;
 
+        /** 责任人评价方式：1 每次复盘（默认）/ 2 复盘结束后评价 */
+        @NotNull(message = "责任人评价方式不能为空")
+        private Integer evalMode;
+
         /** 发起说明（可选，随通知展示给上级/本人） */
         private String remark;
     }
@@ -130,6 +134,8 @@ public final class IdpPlanDTO {
         private List<Integer> monthNos;
         private List<Integer> weekNos;
         private List<IntervalDTO> intervals;
+        /** 原计划的责任人评价方式 */
+        private Integer evalMode;
         /** 原发起说明（从「发起」留痕里取回） */
         private String remark;
         /** 提示：原配置里哪些东西已经不能原样带出，需要人确认 */

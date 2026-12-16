@@ -84,6 +84,9 @@ public class IdpPlan {
     /** 已发过提醒的区间序号（S1 幂等标记） */
     private Integer remindPeriodNo;
 
+    /** 责任人评价方式：1 每次复盘 / 2 复盘结束后评价（2026-12-17，sql/84，默认 1） */
+    private Integer evalMode;
+
     /** 1 周期到（末区间验收完成）/ 2 提前完成 / 3 手动 / 4 离职终止 */
     private Integer endType;
 

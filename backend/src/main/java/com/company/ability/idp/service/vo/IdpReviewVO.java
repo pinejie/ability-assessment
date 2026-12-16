@@ -52,6 +52,8 @@ public final class IdpReviewVO {
         private Boolean canSelfReview;
         /** 查看者可对该区间点「评价」（我是责任人、该区间已复盘且本人尚未评过） */
         private Boolean canEvaluate;
+        /** 该区间开放的评价触发批次（sql/84；提交评价时回传 triggerId） */
+        private Long triggerId;
         /** 查看者可对该区间点「评价」时的提交载荷：本人负责的本区间任务 */
         private List<ReviewTaskRow> evaluableTasks;
         /** 本区间批次任务快照全量（执行跟踪块状展示用） */
@@ -145,7 +147,11 @@ public final class IdpReviewVO {
         /** 培养对象 */
         private Long resourceId;
         private String resourceName;
-        /** uf_idp_review_period.id */
+        /** 评价触发批次（sql/84）：一个批次开一轮评价，同批任务一次评完 */
+        private Long triggerId;
+        /** 批次评价方式：1 每次复盘 / 2 复盘结束后评价 */
+        private Integer evalMode;
+        /** uf_idp_review_period.id（批次的展示区间：模式1=触发区间 / 模式2=末区间） */
         private Long periodId;
         private Integer periodNo;
         private LocalDate periodStart;
@@ -158,7 +164,7 @@ public final class IdpReviewVO {
         private LocalDate finishDate;
         /** 0 进行中 / 1 已完成 / 2 已逾期 / 3 逾期完成 */
         private Integer status;
-        /** 待评 / 已评：本人（责任人）在该区间是否已提交过评价 */
+        /** 待评 / 已评：本人（责任人）在该触发批次是否已评过该任务 */
         private Boolean evaluated;
         /** 已评时本人当时的评语（只读展示；未评为 null） */
         private String myComment;

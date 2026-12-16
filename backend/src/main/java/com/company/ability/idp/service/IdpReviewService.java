@@ -53,8 +53,14 @@ public interface IdpReviewService {
     List<IdpReviewVO.ResponsibleTaskRow> responsibleTasks();
 
     /**
-     * 接口 14：责任人区间评价。仅 owner_ids 含本人的任务可评；评价可空；
-     * 每区间每责任人一次（重复提交 40901）；「整条不评」= 不调用本接口。
+     * 接口 14：责任人区间评价（按触发批次提交，sql/84）。仅 owner_ids 含本人的任务可评；
+     * 批次内评过的任务不可再改（重复提交 40901）；「整条不评」= 不调用本接口。
      */
     void submitResponsibleReview(IdpReviewDTO.ResponsibleReviewRequest req);
+
+    /**
+     * 忽略评价待办（sql/84）：按人按批次持久（UNIQUE(trigger_id, user_id)），
+     * 待办不再出现；新触发批次照常出新待办；「我负责的」页仍可主动去评。
+     */
+    void ignoreEvalTodo(IdpReviewDTO.IgnoreEvalRequest req);
 }

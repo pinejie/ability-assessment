@@ -38,6 +38,8 @@ public final class IdpTodoVO {
         /** 额外信息（区间号 / 待评任务数） */
         private Integer periodNo;
         private Integer taskCount;
+        /** 评价类待办的触发批次（一次触发一条待办；忽略/进评价页都按它定位） */
+        private Long triggerId;
         /** 该待办的触发/提醒时间（近似：状态流转时间；评价用复盘截止） */
         private LocalDate dueDate;
     }

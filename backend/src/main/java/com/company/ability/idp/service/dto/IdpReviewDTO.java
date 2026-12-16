@@ -14,7 +14,8 @@ import java.util.List;
  * result 只允许两态 0 进行中 / 1 完成——已逾期/逾期完成由服务层按日期判定，不由人选（Q9）。</p>
  *
  * <p>接口 14（责任人区间评价）：评价可空（comment 不填）；「整条不评」= 不调本接口，
- * 不插行即「没评」（T8 口径，不做强制闭环）。</p>
+ * 不插行即「没评」（T8 口径，不做强制闭环）。按评价触发批次提交（sql/84）——
+ * 一个批次一轮评价，评过的任务在批次内只读，跨批次（新触发）可再评。</p>
  */
 public final class IdpReviewDTO {
 
@@ -44,13 +45,14 @@ public final class IdpReviewDTO {
         private String comment;
     }
 
-    /** 接口 14：责任人区间评价 */
+    /** 接口 14：责任人区间评价（按触发批次提交，sql/84） */
     @Data
     public static class ResponsibleReviewRequest {
         @NotNull(message = "计划不能为空")
         private Long planId;
-        @NotNull(message = "复盘区间不能为空")
-        private Long periodId;
+        /** 评价触发批次（一次触发=一轮评价） */
+        @NotNull(message = "评价批次不能为空")
+        private Long triggerId;
         @NotEmpty(message = "评价明细不能为空（整条不评请直接不提交）")
         private List<ResponsibleReviewItem> items;
     }
@@ -62,5 +64,14 @@ public final class IdpReviewDTO {
         /** 评价（可空） */
         @Size(max = 500, message = "评价不能超过 500 字")
         private String comment;
+    }
+
+    /** 忽略评价待办（sql/84）：按人按批次持久，新触发不受影响 */
+    @Data
+    public static class IgnoreEvalRequest {
+        @NotNull(message = "计划不能为空")
+        private Long planId;
+        @NotNull(message = "评价批次不能为空")
+        private Long triggerId;
     }
 }

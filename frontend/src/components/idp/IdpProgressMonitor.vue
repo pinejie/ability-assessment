@@ -501,31 +501,7 @@
           </div>
         </div>
 
-        <!-- ② 合并后的终稿：整份最终明细，行上带最终任务状态（归档后计划与结果合看） -->
-        <template v-if="detailBlocks.length">
-          <div v-for="block in detailBlocks" :key="block.cat" class="idp-nd-cat">
-            <h6 class="idp-nd-cat-title">{{ CAT_NAMES[block.cat] }} ({{ block.cat }})</h6>
-            <div v-for="item in block.items" :key="item.itemName" class="idp-nd-merge-item">
-              <p class="idp-nd-group-title">{{ item.itemName }}</p>
-              <div v-for="(row, ri) in item.rows" :key="ri" class="idp-nd-rowcard" :class="{ 'is-dropped': row.adopted === 0 }">
-                <template v-if="row.adopted !== 0">
-                  <p class="idp-nd-rowcard-content">{{ row.content }}</p>
-                  <div class="idp-nd-rowcard-meta">
-                    <span>衡量标准：{{ row.measure || '—' }}</span>
-                    <span v-if="row.dueDate">完成时间：{{ row.dueDate }}</span>
-                  </div>
-                  <p class="idp-nd-rowcard-owners">
-                    责任人：{{ ownersStr(row) }}
-                    <span class="idp-nd-rowcard-status" :class="TASK_STATUS[row.status ?? 0]?.cls">{{ TASK_STATUS[row.status ?? 0]?.name }}</span>
-                  </p>
-                </template>
-                <p v-else class="idp-nd-rowcard-dropped">不采用</p>
-              </div>
-            </div>
-          </div>
-        </template>
-
-        <!-- ③ 各复盘节点的复盘情况：区间行点开就地展开该区间复盘内容（再点收起），不再跳节点 -->
+        <!-- 各复盘节点的复盘情况：区间行点开就地展开该区间复盘内容（再点收起），不再跳节点 -->
         <template v-if="showPeriods">
           <div class="idp-nd-card">
             <h4 class="idp-nd-card-title">各复盘节点情况</h4>

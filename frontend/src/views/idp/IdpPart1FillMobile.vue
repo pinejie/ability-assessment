@@ -262,10 +262,9 @@ const submit = async () => {
   submitting.value = true
   try {
     await submitIdpPart1(planId.value, { goals: gs, items: rows })
-    // 移动端没有第二部分填写页（发展计划填写的 H5 版为后续批次），
-    // 交完接详情页；详情页在状态 1 给上级留了「填写发展计划」入口
+    // 与 PC 对齐：交完接发展计划填写页，像表单翻页一样自然（H5 版 2026-12-17 已补齐）
     ElMessage.success('第一部分已提交，请继续填写发展计划')
-    router.replace(`/m/idp/plan/${planId.value}${maskSelf.value ? '?maskSelf=1' : ''}`)
+    router.replace(`/m/idp/plan/${planId.value}/fill${maskSelf.value ? '?maskSelf=1' : ''}`)
   } finally {
     submitting.value = false
   }

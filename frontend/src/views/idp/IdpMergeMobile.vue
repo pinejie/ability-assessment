@@ -134,8 +134,6 @@ import type { IdpDraftItemRow, IdpMergeView } from '@/types/idp'
 const route = useRoute()
 const router = useRouter()
 const planId = computed(() => Number(route.params.id))
-/** 我的发展链路进来的脱敏口径（2026-12-15）：回详情时原样带回；菜单/推送进来则无 */
-const maskSelf = computed(() => route.query.maskSelf === '1')
 
 const CAT_NAMES: Record<number, string> = { 1: '在岗历练', 2: '他人辅导', 3: '课堂学习' }
 const catName = (c: number) => CAT_NAMES[c] ?? ''
@@ -306,7 +304,8 @@ const doReject = async () => {
     await rejectIdpPlan(planId.value, rejectReason.value.trim())
     rejectVisible.value = false
     ElMessage.success('已驳回，双方可重新填写')
-    router.replace(`/m/idp/plan/${planId.value}${maskSelf.value ? '?maskSelf=1' : ''}`)
+    // 提交后统一回「我的发展」（待办所在地），用户定稿 2026-12-18
+    router.replace('/m/idp/my')
   } finally {
     acting.value = false
   }
@@ -350,7 +349,8 @@ const submitMerge = async () => {
       droppedItems: dropped.length ? dropped : undefined,
     })
     ElMessage.success('合并完成，计划已生效')
-    router.replace(`/m/idp/plan/${planId.value}${maskSelf.value ? '?maskSelf=1' : ''}`)
+    // 提交后统一回「我的发展」（待办所在地），用户定稿 2026-12-18
+    router.replace('/m/idp/my')
   } finally {
     submitting.value = false
   }

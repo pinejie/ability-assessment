@@ -393,7 +393,8 @@ const doReject = async () => {
     await rejectIdpPlan(planId.value, rejectReason.value.trim())
     rejectVisible.value = false
     ElMessage.success('已驳回，双方可重新填写')
-    router.replace(`/idp/plans/${planId.value}?bare=1`)
+    // 提交后统一回「我的发展」（待办所在地），用户定稿 2026-12-18
+    router.replace('/idp/my')
   } finally {
     acting.value = false
   }
@@ -442,7 +443,8 @@ const submitMerge = async () => {
       droppedItems: dropped.length ? dropped : undefined,
     })
     ElMessage.success('合并完成，计划已生效')
-    router.replace(`/idp/plans/${planId.value}?bare=1`)
+    // 提交后统一回「我的发展」（待办所在地），用户定稿 2026-12-18
+    router.replace('/idp/my')
   } finally {
     submitting.value = false
   }

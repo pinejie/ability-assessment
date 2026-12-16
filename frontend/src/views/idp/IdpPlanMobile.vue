@@ -333,7 +333,7 @@ const toggleEval = (periodId: number) => {
 const goReview = (periodId: number) =>
   router.push(`/m/idp/review/${planId.value}?periodId=${periodId}${maskSelf.value ? '&maskSelf=1' : ''}`)
 
-/** 评价提交：只提留言非空的（整条不评=不调接口，与 PC 弹窗/待我评价页同约定） */
+/** 评价提交：只提留言非空的（整条不评=不调接口，与 PC 弹窗/待评价页同约定） */
 const doEval = async (p: IdpPeriodReviews) => {
   const items = (p.evaluableTasks ?? [])
     .filter((t) => (evalComments[t.taskId] ?? '').trim())

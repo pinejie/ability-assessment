@@ -53,7 +53,7 @@
 /**
  * 责任人评价批次填写页（PC 版，对齐移动 M5）：
  *   /idp/responsible/:planId/:triggerId —— 一批一页，任务逐条平铺直接填，一次整批提交。
- * 落点 = 我的发展待办（type 5 带 triggerId）/ 评价批次推送 /「待我评价」列表页「去评价」。
+ * 落点 = 我的发展待办（type 5 带 triggerId）/ 评价批次推送 /「待评价」列表页「去评价」。
  * 已评任务只读展示本人评语（提交后不可改，2026-12-17 定稿）。
  */
 import { computed, onMounted, reactive, ref } from 'vue'

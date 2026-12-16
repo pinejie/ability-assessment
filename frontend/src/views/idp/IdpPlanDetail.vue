@@ -298,7 +298,7 @@ const evaluating = ref(false)
 const viewVisible = ref(false)
 const viewTarget = ref<IdpPeriodReviews | null>(null)
 
-/** 评价弹窗逐条提交：只提留言非空的（整条不评=不调接口，与「待我评价」页同约定） */
+/** 评价弹窗逐条提交：只提留言非空的（整条不评=不调接口，与「待评价」页同约定） */
 const doEval = async () => {
   if (!evalTarget.value) return
   const items = (evalTarget.value.evaluableTasks ?? [])

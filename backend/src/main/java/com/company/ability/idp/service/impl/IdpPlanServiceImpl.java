@@ -871,7 +871,7 @@ public class IdpPlanServiceImpl implements IdpPlanService {
         } catch (org.springframework.dao.DuplicateKeyException e) {
             return; // 已开过这轮批次，不重复推
         }
-        // 推送责任人（owner 去重；推送失败不回滚结束）
+        // 推送责任人（owner 去重；推送失败不回滚结束）。链接直达该批次评价页
         List<Long> ownerIds = jdbc.queryForList(
                 "SELECT DISTINCT owner_ids FROM uf_idp_task WHERE plan_id = ?",
                 String.class, plan.getId()).stream()
@@ -884,12 +884,14 @@ public class IdpPlanServiceImpl implements IdpPlanService {
                 })
                 .distinct().toList();
         String content = "「" + plan.getPlanName() + "」计划已结束，您负责的任务待评价。";
+        String pcPath = "/idp/responsible/" + plan.getId() + "/" + trigger.getId();
+        String mobilePath = "/m/idp/responsible/" + plan.getId() + "/" + trigger.getId();
         for (Long ownerId : ownerIds) {
             try {
                 pushService.writeSingle(ownerId, null, "IDP 责任人待评价",
                         content, null,
                         new com.company.ability.service.AssessPushService.FillPaths(
-                                "/idp/responsible", "/m/idp/responsible"),
+                                pcPath, mobilePath),
                         com.company.ability.service.AssessPushService.Hint.CLICK_AND_ENTRY);
             } catch (Exception e) {
                 log.error("IDP 评价批次推送失败 planId={}, ownerId={}", plan.getId(), ownerId, e);

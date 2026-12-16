@@ -125,7 +125,7 @@ public class IdpScheduleJob {
             try {
                 pushService.writeSingle(owner, null, "IDP 复盘提醒",
                         "「" + planName + "」区间 " + periodNo + " 已开放复盘，请关注您负责任务的进展。",
-                        null, new AssessPushService.FillPaths("/idp/responsible", "/m/idp/responsible"),
+                        null, new AssessPushService.FillPaths("/idp/responsible", "/m/idp/responsible"), // 无批次号，落「待评价」列表
                         AssessPushService.Hint.CLICK_AND_ENTRY);
             } catch (Exception e) {
                 log.error("S1 责任人提醒失败 planId={}, ownerId={}", planId, owner, e);

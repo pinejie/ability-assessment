@@ -333,7 +333,7 @@ router.beforeEach((to) => {
     return { name: 'MyAssessTasksMobile', query: to.query, replace: true }
   }
   // IDP：手机打开 PC 链接时换 H5 版。填写/合并/复盘三流程页已写移动版，
-  // 直接同名映射；列表类 PC 入口换到固定移动入口（我的计划/待我评价/下属计划）。
+  // 直接同名映射；列表类 PC 入口换到固定移动入口（我的计划/待评价/下属计划）。
   if (isMobileUa() && typeof to.name === 'string' && to.name.startsWith('Idp') && !to.name.endsWith('Mobile')) {
     if (to.name === 'IdpPlanList') {
       return { name: 'IdpMyPlanMobile', query: to.query, replace: true }

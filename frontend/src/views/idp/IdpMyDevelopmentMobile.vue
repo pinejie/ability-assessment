@@ -19,10 +19,6 @@
         <span v-if="t.count" class="m-idpmy-count" :class="{ 'is-todo': t.key === 'todo' }">{{ t.count }}</span>
       </button>
     </div>
-    <p class="m-idpmy-entry">
-      <button class="m-idpmy-entry-link" @click="router.push('/m/idp/my-plan')">我的计划 ›</button>
-      <button class="m-idpmy-entry-link" @click="router.push('/m/idp/supervisor')">下属计划 ›</button>
-    </p>
 
     <div v-if="loading" class="m-idpmy-empty">加载中…</div>
 
@@ -342,23 +338,5 @@ onMounted(load)
   color: var(--color-text-muted, #86909c);
   font-size: 13px;
   line-height: 1.8;
-}
-
-/* 独立入口快捷链接：我的计划 / 下属计划已有独立移动页（2026-12-18 tab 拆分后给个直达口） */
-.m-idpmy-entry {
-  display: flex;
-  gap: 8px;
-  margin: 0 0 10px;
-}
-.m-idpmy-entry-link {
-  flex: 1;
-  height: 38px;
-  border: 1px solid var(--color-border, #e5e6eb);
-  border-radius: 999px;
-  background: var(--color-card, #fff);
-  font-size: 13px;
-  font-family: inherit;
-  color: var(--color-text-secondary, #4e5969);
-  cursor: pointer;
 }
 </style>

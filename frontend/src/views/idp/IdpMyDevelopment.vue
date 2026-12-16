@@ -1,11 +1,21 @@
 <template>
   <div class="idp-my">
+    <!-- 页内横向双面板（2026-12-19 用户定稿）：我的发展 | 人才发展。
+         人才发展翼仅 HR 可见（系统管理员或维度管理员，与侧栏原 hrOnly 同口径），
+         状态记在 ?view=hr，刷新/回退不丢。 -->
     <div class="idp-my-head">
       <div class="idp-my-head-row">
-        <h1 class="idp-my-title">我的发展</h1>
+        <el-radio-group v-model="activeView" class="idp-my-view" size="large">
+          <el-radio-button value="my">我的发展</el-radio-button>
+          <el-radio-button v-if="isHr" value="hr">人才发展</el-radio-button>
+        </el-radio-group>
       </div>
     </div>
 
+    <!-- 人才发展翼：列表本体抽在 IdpHrPanel（/idp/plans 路由页同款） -->
+    <IdpHrPanel v-if="activeView === 'hr'" />
+
+    <template v-else>
     <el-tabs v-model="activeTab" class="idp-my-tabs">
       <el-tab-pane name="todo">
         <template #label>
@@ -175,8 +185,10 @@
       </el-tab-pane>
     </el-tabs>
 
+    </template>
+
     <!-- 加载失败整页重试 -->
-    <div v-if="loadError" class="idp-my-error">
+    <div v-if="loadError && activeView === 'my'" class="idp-my-error">
       <el-result icon="error" title="加载失败" sub-title="与您有关的发展内容没能取回来">
         <template #extra>
           <el-button type="primary" @click="load">重新加载</el-button>
@@ -188,12 +200,14 @@
 
 <script setup lang="ts">
 /**
- * 我的发展（个人工作台，PC 版）：全员一级菜单（2026-12-18 用户定稿，与「人才发展」并排）。
+ * 我的发展（个人工作台，PC 版）：全员一级菜单。
  *
- * <p>三个标签：待办（消息提醒的镜像：发过提醒的事都在，办完消失）/
+ * <p>页内横向双面板（2026-12-19 用户定稿）：「我的发展」（默认）与「人才发展」（仅 HR）。
+ * 发展翼三个标签：待办（消息提醒的镜像：发过提醒的事都在，办完消失）/
  * 我的计划 / 下属的计划（下属 tab 仅在有下属计划时出现——
- * 没有下属常驻一个空 tab 等于提醒人「你没有下属」，与「我的测评」同款处理）。
- * 2026-12-18 HR 的「人才发展」tab 拆出为独立一级菜单（/idp/plans），本页不再有。</p>
+ * 没有下属常驻一个空 tab 等于提醒人「你没有下属」，与「我的测评」同款处理）；
+ * 人才发展翼=IdpHrPanel（筛选/发起弹窗/撤回/结束/回收站/维度切换全套 HR 操作）。
+ * 翼切换记 ?view=hr，刷新与从详情页返回都不丢。</p>
  *
  * <p>取数一个接口（GET /idp/plans/my）一次带回三块；按登录人取数、跨维度汇总（noDimension 免维度门控）。</p>
  */
@@ -204,9 +218,27 @@ import { getIdpMyWorkspace, ignoreIdpEvalTodo } from '@/api/idp'
 import type { IdpTodoRow, IdpTodoType, IdpPlanRow } from '@/types/idp'
 import IdpStatusTag from '@/components/idp/IdpStatusTag.vue'
 import IdpLampBand from '@/components/idp/IdpLampBand.vue'
+import IdpHrPanel from '@/views/idp/IdpHrPanel.vue'
+import { useHrRole } from '@/composables/useHrRole'
 
 const router = useRouter()
 const route = useRoute()
+const { isHr } = useHrRole()
+
+// 翼切换：人才发展面板只在 ?view=hr 挂载（挂载即拉数），回「我的」卸载
+const activeView = ref<'my' | 'hr'>(
+  route.query.view === 'hr' && isHr.value ? 'hr' : 'my',
+)
+watch(activeView, (v) => {
+  const query = { ...route.query }
+  if (v === 'hr') query.view = 'hr'
+  else delete query.view
+  router.replace({ query })
+})
+watch(isHr, hr => {
+  // 非 HR 停在人才发展翼（如授权被收）→ 立即送回发展翼
+  if (!hr && activeView.value === 'hr') activeView.value = 'my'
+})
 
 const loading = ref(true)
 const loadError = ref(false)
@@ -265,6 +297,8 @@ const ignoreEvalTodo = async (t: IdpTodoRow) => {
 }
 
 const load = async () => {
+  // 人才发展翼下不拉工作台数据（面板自己拉自己的）
+  if (activeView.value !== 'my') return
   loading.value = true
   loadError.value = false
   try {
@@ -278,6 +312,11 @@ const load = async () => {
     loading.value = false
   }
 }
+
+// 发展翼（重新）挂载时拉数：默认进页/从人才发展切回，各拉一次
+watch(activeView, v => {
+  if (v === 'my') load()
+})
 
 onMounted(load)
 </script>
@@ -297,6 +336,12 @@ onMounted(load)
   font-size: 20px;
   font-weight: 600;
   margin: 0;
+}
+/* 页内横向双面板切换：做成大号分段控件（顶部横向菜单的形态） */
+.idp-my-view {
+  --el-radio-button-checked-bg-color: var(--color-primary, #2563eb);
+  --el-radio-button-checked-text-color: #fff;
+  --el-radio-button-checked-border-color: var(--color-primary, #2563eb);
 }
 .idp-my-tabs {
   margin-top: 16px;

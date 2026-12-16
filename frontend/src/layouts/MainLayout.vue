@@ -117,7 +117,6 @@
 import { computed, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { listAuthorizedDimensions } from '@/api/assessDimension'
 import { useDimensionStore } from '@/stores/dimension'
 import { useUserStore } from '@/stores/user'
 import { fetchCurrentUser, requestLogout } from '@/api/auth'
@@ -127,26 +126,10 @@ const route = useRoute()
 const dimensionStore = useDimensionStore()
 const userStore = useUserStore()
 
-/**
- * HR 身份（与「我的发展」页同口径，2026-12-18 抽到布局）：系统管理员走 /auth/me
- * 刷新后的 admin 标记；维度管理员改用「维度授权人员名单含本人」判定
- * （/assess-dimensions/authorized 的 persons 只给 id 不给名字，普通授权人判不出）。
- */
-const authorizedDims = ref<Awaited<ReturnType<typeof listAuthorizedDimensions>>>([])
-const isHr = computed(() => {
-  if (userStore.isAdmin) return true
-  const uid = userStore.user?.resourceId
-  return !!uid && authorizedDims.value.some(
-    d => (d.persons ?? []).some(p => p.id === uid),
-  )
-})
-
 onMounted(() => {
   // 仅在已有登录态时拉取维度列表（SSO 回调页首次挂载无 token，避免 401 触发跳转循环）
   if (getToken()) {
     dimensionStore.load()
-    // HR 身份判定要用授权名单（维度管理员不走缓存 admin 标记）；失败按非管理员
-    listAuthorizedDimensions().then(dims => { authorizedDims.value = dims }).catch(() => { /* 保持空 */ })
     // 以服务端为准刷新身份（管理员标记实时化：角色变更无需重新登录即可看到/失去菜单）
     fetchCurrentUser()
       .then(info => userStore.refresh(info))
@@ -210,8 +193,6 @@ interface MenuItem {
   adminOnly?: boolean
   /** 仅超级管理员可见（管理员名单维护专属） */
   superOnly?: boolean
-  /** 仅 HR 可见（系统管理员或维度管理员，2026-12-18 人才发展菜单拆出后收紧） */
-  hrOnly?: boolean
 }
 
 interface MenuGroup {
@@ -274,21 +255,13 @@ const menuGroups: MenuGroup[] = [
   },
   {
     // 我的发展（个人工作台）：待办/我的计划/下属的计划按登录人取数，跨维度，全员可见。
-    // 2026-12-18 与「人才发展」并排为一级菜单（用户定稿：/idp/my 页面上要能同时看到两个菜单）。
+    // 2026-12-19 侧栏只留此一个 IDP 入口；「人才发展」改为页内横向面板
+    // （/idp/my 顶部「我的发展 | 人才发展」切换，HR 可见），不再占侧栏。
     // 组标题即入口（组内只有同名一项，走 headOf 提升）。
     key: 'idp-my',
     title: '我的发展',
     icon: '🧭',
     children: [{ path: '/idp/my', title: '我的发展', icon: '🧭' }],
-  },
-  {
-    // 人才发展管理（IDP，第五批）：入口统一在「人才发展」看板页（P1），
-    // 详情/填写/合并/复盘/评价页不占菜单位（从列表与消息链接进入）。
-    // 2026-12-18 从「我的发展」里拆出为独立一级菜单，且仅 HR 可见（hrOnly）。
-    key: 'idp',
-    title: '人才发展',
-    icon: '🌱',
-    children: [{ path: '/idp/plans', title: '人才发展', icon: '🌱', hrOnly: true }],
   },
   {
     key: 'admin',
@@ -308,8 +281,7 @@ const visibleMenuGroups = computed(() =>
       ...g,
       children: g.children.filter(
         m => (!m.adminOnly || userStore.isAdmin)
-          && (!m.superOnly || userStore.isSuperAdmin)
-          && (!m.hrOnly || isHr.value),
+          && (!m.superOnly || userStore.isSuperAdmin),
       ),
     }))
     .filter(g => g.children.length > 0),

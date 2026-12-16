@@ -227,11 +227,12 @@ const userStore = useUserStore()
 const isHr = computed(() => userStore.isAdmin)
 
 /**
- * 列表视角（2026-12-16 补）：HR 固定 all；本人/上级二选一切换。
+ * 列表视角（2026-12-16 补）：HR 默认 all（2026-12-17 修：原固定 subordinate，HR 进页
+ * 空列表且「全部计划」tab 不高亮）；本人/上级二选一切换，默认「我下属的」——
+ * 待填/待合并的 actionable 计划都在这边。
  * 后端口径：mine=我是培养对象，subordinate=我是直接上级，all/trash 仅 HR。
- * 上级默认「我下属的」——待填/待合并的 actionable 计划都在这边。
  */
-const scope = ref<'mine' | 'subordinate' | 'all' | 'trash'>('subordinate')
+const scope = ref<'mine' | 'subordinate' | 'all' | 'trash'>(userStore.isAdmin ? 'all' : 'subordinate')
 const myResourceId = computed(() => userStore.user?.resourceId)
 
 const isLeaderOf = (row: IdpPlanRow) => myResourceId.value === row.leaderResourceId

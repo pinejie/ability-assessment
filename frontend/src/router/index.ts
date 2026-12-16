@@ -351,7 +351,9 @@ router.beforeEach((to) => {
   // 直接同名映射；列表类 PC 入口换到固定移动入口（我的计划/待评价/下属计划）。
   if (isMobileUa() && typeof to.name === 'string' && to.name.startsWith('Idp') && !to.name.endsWith('Mobile')) {
     if (to.name === 'IdpPlanList') {
-      return { name: 'IdpMyPlanMobile', query: to.query, replace: true }
+      // 2026-12-18 人才发展拆为 HR 一级菜单后，手机换到 HR 管理列表（原换「我的计划」，
+      // 但手机 UA 进 /idp/plans 的是 HR 通知落点与管理员，不是普通培养对象）
+      return { name: 'IdpPlansMobile', query: to.query, replace: true }
     }
     if (to.name === 'IdpPlanDetail') {
       return { name: 'IdpPlanMobile', params: to.params, query: to.query, replace: true }

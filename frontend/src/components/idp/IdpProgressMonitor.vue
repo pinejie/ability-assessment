@@ -482,16 +482,62 @@
         <p v-else-if="!periodDots.length" class="idp-nd-empty">该计划没有复盘区间</p>
       </template>
 
-      <!-- 计划结束：结束信息 -->
+      <!-- 计划结束（2026-12-17 改版）：计划结束=归档，节点下展示发展计划全貌——
+           结束信息 → 合并后终稿（带最终状态）→ 各复盘节点的复盘情况（点区间跳执行跟踪细看） -->
       <template v-if="stageKey === 'end'">
+        <!-- ① 结束信息 -->
         <div class="idp-nd-card">
           <h4 class="idp-nd-card-title">结束信息</h4>
           <div class="idp-nd-facts">
             <span>结束方式：{{ endTypeName }}</span>
             <span v-if="plan?.endReason">结束原因：{{ plan.endReason }}</span>
             <span v-if="plan?.finishTime">结束时间：{{ fmtTime(plan.finishTime) }}</span>
+            <span v-if="showPeriods">复盘情况：已复盘 {{ doneCount }}/{{ periodDots.length }} 个区间</span>
           </div>
         </div>
+
+        <!-- ② 合并后的终稿：整份最终明细，行上带最终任务状态（归档后计划与结果合看） -->
+        <template v-if="detailBlocks.length">
+          <div v-for="block in detailBlocks" :key="block.cat" class="idp-nd-cat">
+            <h6 class="idp-nd-cat-title">{{ CAT_NAMES[block.cat] }} ({{ block.cat }})</h6>
+            <div v-for="item in block.items" :key="item.itemName" class="idp-nd-merge-item">
+              <p class="idp-nd-group-title">{{ item.itemName }}</p>
+              <div v-for="(row, ri) in item.rows" :key="ri" class="idp-nd-rowcard" :class="{ 'is-dropped': row.adopted === 0 }">
+                <template v-if="row.adopted !== 0">
+                  <p class="idp-nd-rowcard-content">{{ row.content }}</p>
+                  <div class="idp-nd-rowcard-meta">
+                    <span>衡量标准：{{ row.measure || '—' }}</span>
+                    <span v-if="row.dueDate">完成时间：{{ row.dueDate }}</span>
+                  </div>
+                  <p class="idp-nd-rowcard-owners">
+                    责任人：{{ ownersStr(row) }}
+                    <span class="idp-nd-rowcard-status" :class="TASK_STATUS[row.status ?? 0]?.cls">{{ TASK_STATUS[row.status ?? 0]?.name }}</span>
+                  </p>
+                </template>
+                <p v-else class="idp-nd-rowcard-dropped">不采用</p>
+              </div>
+            </div>
+          </div>
+        </template>
+
+        <!-- ③ 各复盘节点的复盘情况：区间行可点，跳「执行跟踪」节点看该区间完整填写 -->
+        <template v-if="showPeriods">
+          <div class="idp-nd-card">
+            <h4 class="idp-nd-card-title">各复盘节点情况</h4>
+            <div v-for="p in periodDots" :key="p.periodNo"
+                 class="idp-nd-end-period"
+                 :class="{ 'is-clickable': p.state !== 'todo' }"
+                 @click="openPeriodInline(p.periodNo)">
+              <b class="idp-nd-end-period-label">{{ p.label }}</b>
+              <span class="idp-nd-end-period-dates">{{ p.start }} ~ {{ p.end }}</span>
+              <span :class="endPeriodCls(p.state)" class="idp-nd-end-period-state">{{ endPeriodStateName(p.state) }}</span>
+              <span class="idp-nd-end-period-summary">
+                {{ periodSummary(p) || '本人未提交总结' }}
+              </span>
+              <span v-if="p.state !== 'todo'" class="idp-nd-end-period-more">查看 ›</span>
+            </div>
+          </div>
+        </template>
       </template>
       </template>
     </div>
@@ -907,6 +953,21 @@ const respFills = (r: IdpPeriodReviews, t: IdpTrackTaskRow) => {
   return (r.responsibleReviews ?? [])
     .filter((h) => map[h.reviewId])
     .map((h) => ({ reviewId: h.reviewId, name: h.displayName ?? h.reviewerName, comment: map[h.reviewId] }))
+}
+
+/* —— 计划结束节点（2026-12-17 归档全貌） —— */
+
+/** 计划结束节点区间行：展示态（PeriodDot.state）→ 名称/色 */
+const endPeriodStateName = (st: PeriodState) =>
+  st === 'done' ? '已复盘' : st === 'overdue' ? '逾期未复盘' : st === 'current' ? '未复盘（当前）' : '未复盘'
+const endPeriodCls = (st: PeriodState) =>
+  st === 'done' ? 'st-green' : st === 'overdue' ? 'st-orange' : 'st-off'
+
+/** 区间行的一句话复盘情况：本人总结截一段；没提交过 = 空（占位「本人未提交总结」） */
+const periodSummary = (p: PeriodDot) => {
+  const r = props.reviews?.find((x) => x.periodNo === p.periodNo)
+  const text = r?.selfReview?.content?.trim() ?? ''
+  return text.length > 40 ? text.slice(0, 40) + '…' : text
 }
 </script>
 
@@ -1717,5 +1778,48 @@ const respFills = (r: IdpPeriodReviews, t: IdpTrackTaskRow) => {
 }
 .idp-nd-card :deep(.is-ink) {
   color: var(--color-text, #1d2129);
+}
+/* 计划结束节点：各复盘节点情况行（2026-12-17 归档全貌） */
+.idp-nd-end-period {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 8px 6px;
+  border-bottom: 1px solid var(--color-border, #e5e6eb);
+  font-size: 13px;
+}
+.idp-nd-end-period:last-child {
+  border-bottom: none;
+}
+.idp-nd-end-period.is-clickable {
+  cursor: pointer;
+}
+.idp-nd-end-period.is-clickable:hover {
+  background: var(--color-bg-secondary, #f7f8fa);
+}
+.idp-nd-end-period-label {
+  color: var(--color-text, #1d2129);
+}
+.idp-nd-end-period-dates {
+  color: var(--color-text-secondary, #4e5969);
+  font-size: 12px;
+}
+.idp-nd-end-period-state {
+  flex-shrink: 0;
+}
+.idp-nd-end-period-summary {
+  flex: 1;
+  min-width: 0;
+  color: var(--color-text-muted, #86909c);
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.idp-nd-end-period-more {
+  flex-shrink: 0;
+  color: var(--color-primary, #2563eb);
+  font-size: 12px;
 }
 </style>

@@ -13,6 +13,7 @@
           v-model="form.resourceId"
           style="width: 100%"
           placeholder="搜索姓名选择培养对象"
+          dimension-scoped
           @change="onTargetChange"
         />
       </el-form-item>
@@ -106,6 +107,16 @@
         </span>
       </el-form-item>
 
+      <el-form-item label="评价方式">
+        <el-radio-group v-model="form.evalMode">
+          <el-radio :value="1">每次复盘</el-radio>
+          <el-radio :value="2">复盘结束后评价</el-radio>
+        </el-radio-group>
+        <div class="idp-leader-hint">
+          {{ form.evalMode === 2 ? '全部区间复盘完成（或手动强制结束）后，责任人对全部任务一次性评价' : '每个区间按时复盘后，责任人即收到一轮评价（逾期补填不触发）' }}
+        </div>
+      </el-form-item>
+
       <el-form-item label="直接上级">
         <ResourceAutocomplete
           v-model="form.leaderResourceId"
@@ -156,12 +167,14 @@ const form = reactive<{
   periodYear: number
   periodNo?: number
   reviewStrategy: 1 | 2 | 3
+  evalMode: 1 | 2
   leaderResourceId?: number
   remark?: string
 }>({
   periodType: 1,
   periodYear: new Date().getFullYear() + 1,
   reviewStrategy: 1,
+  evalMode: 1,
 })
 
 const customPeriod = ref<[string, string] | null>(null)
@@ -184,6 +197,7 @@ watch(visible, async open => {
   form.periodYear = new Date().getFullYear() + 1
   form.periodNo = undefined
   form.reviewStrategy = 1
+  form.evalMode = 1
   const p = prefill.value
   if (!p) return
   await nextTick()
@@ -192,6 +206,7 @@ watch(visible, async open => {
   if (p.periodYear) form.periodYear = p.periodYear
   if (p.periodNo) form.periodNo = p.periodNo
   form.reviewStrategy = (p.reviewStrategy ?? 1) as 1 | 2 | 3
+  form.evalMode = (p.evalMode ?? 1) as 1 | 2
   if (form.periodType === 3) {
     customPeriod.value = p.periodStart && p.periodEnd ? [p.periodStart, p.periodEnd] : null
   }
@@ -446,6 +461,7 @@ const submit = async () => {
     periodStart: form.periodType === 3 ? customPeriod.value?.[0] : undefined,
     periodEnd: form.periodType === 3 ? customPeriod.value?.[1] : undefined,
     reviewStrategy: form.reviewStrategy,
+    evalMode: form.evalMode,
     leaderResourceId: form.leaderResourceId || undefined,
     remark: form.remark || undefined,
   }

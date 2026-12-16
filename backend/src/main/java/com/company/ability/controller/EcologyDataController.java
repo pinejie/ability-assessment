@@ -34,6 +34,9 @@ public class EcologyDataController {
     @Autowired
     private JdbcTemplate jdbcTemplate;
 
+    @Autowired
+    private com.company.ability.service.AssessDimensionService assessDimensionService;
+
     // ==================== 分公司 ====================
 
     @Operation(summary = "分页查询所有分公司")
@@ -438,6 +441,10 @@ public class EcologyDataController {
      * <p>{@code departmentIds}（2026-11-22 增补）：只搜这些部门的人。发起页的「被测人」用它
      * 把候选收敛到「有启用岗位的部门」——既然只配了 A 部门两个岗位，就不该能选 B 部门的人。
      * 不传或传空表示不限部门，360 测评人仍走全量（跨部门评价本就是 360 的语义）。</p>
+     *
+     * <p>{@code dimensionScoped}（2026-12-17 增补）：按当前维度授权范围裁剪候选（IDP 发起
+     * 计划的培养对象用）。restricted=true 只搜授权部门下的人；restricted=false 不限——
+     * 该维度没配授权分部时唯一合法的进维者就是系统管理员，范围语义本来就是「不限」。</p>
      */
     @Operation(summary = "分页搜索人员（支持姓名和拼音）")
     @GetMapping("/search/resources")
@@ -445,7 +452,8 @@ public class EcologyDataController {
             @RequestParam String keyword,
             @RequestParam(defaultValue = "1") Integer pageNum,
             @RequestParam(defaultValue = "10") Integer pageSize,
-            @RequestParam(required = false) List<Long> departmentIds) {
+            @RequestParam(required = false) List<Long> departmentIds,
+            @RequestParam(required = false, defaultValue = "false") boolean dimensionScoped) {
         try {
             PageRequest pageRequest = new PageRequest();
             pageRequest.setPageNum(pageNum);
@@ -457,7 +465,23 @@ public class EcologyDataController {
             // 参数顺序跟随 SQL —— deptFilter 在 LIKE 之前，所以部门 ID 也要排在前面。
             List<Object> params = new ArrayList<>();
             String deptFilter = "";
-            if (departmentIds != null && !departmentIds.isEmpty()) {
+            // 维度裁剪（2026-12-17）：优先级高于显式 departmentIds——语义就是
+            // 「本维度授权范围下的人」，前端不会两者同传，同传时以维度为准
+            if (dimensionScoped) {
+                com.company.ability.vo.DimensionScopeVO scope =
+                        assessDimensionService.currentScope(com.company.ability.context.DimensionContext.getOrDefault());
+                if (scope.isRestricted()) {
+                    if (scope.getDepartmentIds() == null || scope.getDepartmentIds().isEmpty()) {
+                        return Result.success(new PageResult<>(List.of(), 0L, pageNum, pageSize));
+                    }
+                    StringBuilder din = new StringBuilder();
+                    for (Long deptId : scope.getDepartmentIds()) {
+                        din.append(din.length() == 0 ? "" : ", ").append("?");
+                        params.add(deptId);
+                    }
+                    deptFilter = "AND r.departmentid IN (" + din + ") ";
+                }
+            } else if (departmentIds != null && !departmentIds.isEmpty()) {
                 StringBuilder in = new StringBuilder();
                 for (Long deptId : departmentIds) {
                     if (deptId == null || deptId <= 0) {

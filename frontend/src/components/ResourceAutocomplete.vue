@@ -81,13 +81,16 @@ interface Props {
   resetOnSelect?: boolean
   /** 禁用态：输入框只读、下拉不展开 */
   disabled?: boolean
+  /** 按当前维度授权范围裁剪候选（2026-12-17，IDP 发起计划培养对象用）——维度外的人搜不出来 */
+  dimensionScoped?: boolean
 }
 
 const props = withDefaults(defineProps<Props>(), {
   modelValue: undefined,
   placeholder: '请选择或搜索人员',
   maxRecent: 5,
-  resetOnSelect: false
+  resetOnSelect: false,
+  dimensionScoped: false
 })
 
 const emit = defineEmits<{
@@ -159,7 +162,9 @@ const searchResources = async (keyword: string) => {
 
   loading.value = true
   try {
-    const results = await request.get(`/search/resources?keyword=${encodeURIComponent(keyword)}&pageSize=5`)
+    // dimensionScoped：按当前维度授权范围裁剪候选（IDP 发起计划的培养对象用）
+    const scoped = props.dimensionScoped ? '&dimensionScoped=true' : ''
+    const results = await request.get(`/search/resources?keyword=${encodeURIComponent(keyword)}&pageSize=5${scoped}`)
     searchResults.value = results.list || []
   } catch (error) {
     console.error('搜索人员失败:', error)

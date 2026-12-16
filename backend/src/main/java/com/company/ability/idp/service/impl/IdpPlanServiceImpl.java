@@ -76,11 +76,16 @@ public class IdpPlanServiceImpl implements IdpPlanService {
     static final int STRATEGY_WEEK = 2;
     static final int STRATEGY_CUSTOM = 3;
 
+    /** 责任人评价方式（sql/84）：1 每次复盘 / 2 复盘结束后评价 */
+    static final int EVAL_MODE_PER_REVIEW = 1;
+    static final int EVAL_MODE_AFTER_REVIEW = 2;
+
     private final IdpPlanMapper planMapper;
     private final IdpGoalMapper goalMapper;
     private final IdpPlanItemMapper planItemMapper;
     private final IdpReviewPeriodMapper periodMapper;
     private final IdpLogMapper logMapper;
+    private final com.company.ability.idp.mapper.IdpEvalTriggerMapper evalTriggerMapper;
     private final IdpDraftMapper draftMapper;
     private final ObjectMapper objectMapper;
     private final IdpPeriodGenerator periodGenerator;
@@ -147,6 +152,13 @@ public class IdpPlanServiceImpl implements IdpPlanService {
         // 4. 复盘区间生成（三种策略，允许跳选留空窗）
         List<IdpPeriodGenerator.Interval> intervals = generateIntervals(req, periodStart, periodEnd);
 
+        // 4.5 责任人评价方式（sql/84）：1/2 之外直接拦
+        if (req.getEvalMode() != null
+                && req.getEvalMode() != EVAL_MODE_PER_REVIEW
+                && req.getEvalMode() != EVAL_MODE_AFTER_REVIEW) {
+            throw new BusinessException(400, "责任人评价方式非法（1 每次复盘 / 2 复盘结束后评价）");
+        }
+
         // 5. 查重：同人同期重叠（§4.2 T1 唯一性）。
         //    回收站中的计划视为无效，不占名额（2026-12-16：deleted=0 才算有效计划）；
         //    已结束的计划不挡发起（历史计划允许同周期翻新，业务方 2026-12-16 定稿）
@@ -176,6 +188,7 @@ public class IdpPlanServiceImpl implements IdpPlanService {
         plan.setPeriodStart(periodStart);
         plan.setPeriodEnd(periodEnd);
         plan.setReviewStrategy(req.getReviewStrategy());
+        plan.setEvalMode(req.getEvalMode() != null ? req.getEvalMode() : EVAL_MODE_PER_REVIEW);
         plan.setStatus(ST_DRAFT_HR);
         plan.setTotalPeriodCount(intervals.size());
         plan.setDonePeriodCount(0);
@@ -199,6 +212,7 @@ public class IdpPlanServiceImpl implements IdpPlanService {
         writeLog(plan.getId(), "发起", user.resourceId(),
                 "发起「" + plan.getPlanName() + "」，复盘策略=" + strategyName(req.getReviewStrategy())
                         + "，区间数=" + intervals.size()
+                        + "，评价方式=" + (plan.getEvalMode() == EVAL_MODE_AFTER_REVIEW ? "复盘结束后" : "每次复盘")
                         + (req.getRemark() == null ? "" : "，说明=" + req.getRemark()));
         notifyLeader(plan, leaderId, person.name, req.getRemark());
 
@@ -300,6 +314,10 @@ public class IdpPlanServiceImpl implements IdpPlanService {
         // 回收站之外的一切读法都排除已删计划；回收站只看已删
         where.append(Boolean.TRUE.equals(query.getTrash())
                 ? " AND p.deleted = 1" : " AND p.deleted = 0");
+        // 维度隔离（2026-12-17 修）：手写 SQL 不走租户拦截器，必须显式按当前维度过滤——
+        // 否则管理员切到别的维度仍能看到原维度的计划（mapper 查询有隔离，仅列表漏）
+        where.append(" AND p.dimension_id = ?");
+        args.add(dimensionId);
         if (query.getStatus() != null) {
             where.append(" AND p.status = ?");
             args.add(query.getStatus());
@@ -821,6 +839,62 @@ public class IdpPlanServiceImpl implements IdpPlanService {
             throw new BusinessException(ERR_STATE_ILLEGAL, "计划状态已变化，请刷新后重试");
         }
         writeLog(planId, "手动提前结束", user.resourceId(), req.getReason());
+        // 模式 2「复盘结束后评价」：手动强制结束也开一轮评价批次（2026-12-17 用户定稿）
+        IdpPlan plan = planMapper.selectById(planId);
+        if (plan != null && plan.getEvalMode() != null
+                && plan.getEvalMode() == EVAL_MODE_AFTER_REVIEW) {
+            triggerEvalOnFinish(plan);
+        }
+    }
+
+    /**
+     * 模式 2 手动结束的收尾：开一轮评价批次（period_id=末区间）+ 推送责任人。
+     * 撞唯一索引按已开处理（重复强制结束同一计划不会重复开批次）。
+     */
+    private void triggerEvalOnFinish(IdpPlan plan) {
+        Long lastPeriodId = jdbc.query(
+                "SELECT TOP 1 id FROM uf_idp_review_period WHERE plan_id = ?"
+                        + " ORDER BY period_no DESC",
+                rs -> rs.next() ? rs.getLong(1) : null, plan.getId());
+        if (lastPeriodId == null) {
+            return;
+        }
+        com.company.ability.idp.entity.IdpEvalTrigger trigger =
+                new com.company.ability.idp.entity.IdpEvalTrigger();
+        trigger.setDimensionId(plan.getDimensionId());
+        trigger.setPlanId(plan.getId());
+        trigger.setMode(EVAL_MODE_AFTER_REVIEW);
+        trigger.setPeriodId(lastPeriodId);
+        trigger.setTriggerTime(java.time.LocalDateTime.now());
+        try {
+            evalTriggerMapper.insert(trigger);
+        } catch (org.springframework.dao.DuplicateKeyException e) {
+            return; // 已开过这轮批次，不重复推
+        }
+        // 推送责任人（owner 去重；推送失败不回滚结束）
+        List<Long> ownerIds = jdbc.queryForList(
+                "SELECT DISTINCT owner_ids FROM uf_idp_task WHERE plan_id = ?",
+                String.class, plan.getId()).stream()
+                .flatMap(raw -> {
+                    try {
+                        return IdpOwnerIds.parse(raw).stream();
+                    } catch (Exception e) {
+                        return java.util.stream.Stream.empty();
+                    }
+                })
+                .distinct().toList();
+        String content = "「" + plan.getPlanName() + "」计划已结束，您负责的任务待评价。";
+        for (Long ownerId : ownerIds) {
+            try {
+                pushService.writeSingle(ownerId, null, "IDP 责任人待评价",
+                        content, null,
+                        new com.company.ability.service.AssessPushService.FillPaths(
+                                "/idp/responsible", "/m/idp/responsible"),
+                        com.company.ability.service.AssessPushService.Hint.CLICK_AND_ENTRY);
+            } catch (Exception e) {
+                log.error("IDP 评价批次推送失败 planId={}, ownerId={}", plan.getId(), ownerId, e);
+            }
+        }
     }
 
     @Override
@@ -917,6 +991,7 @@ public class IdpPlanServiceImpl implements IdpPlanService {
         draft.setPeriodStart(plan.getPeriodStart());
         draft.setPeriodEnd(plan.getPeriodEnd());
         draft.setReviewStrategy(plan.getReviewStrategy());
+        draft.setEvalMode(plan.getEvalMode());
         draft.setRemark(remarkFromLog(planId));
 
         List<String> warnings = new ArrayList<>();
@@ -1199,13 +1274,13 @@ public class IdpPlanServiceImpl implements IdpPlanService {
             String planName = String.valueOf(row.get("plan_name"));
             if (status == ST_DRAFT_HR) {
                 todos.add(todoRow(IdpTodoVO.T_FILL_PART1, "填写", planId, planName,
-                        "已发起，请填写第一部分（绩效目标与能力项）", null, null, null));
+                        "已发起，请填写第一部分（绩效目标与能力项）", null, null, null, null));
             } else if (status == ST_BOTH_FILLING && !draftSubmittedThisRound(planId, uid)) {
                 todos.add(todoRow(IdpTodoVO.T_FILL_DRAFT, "填写", planId, planName,
-                        "请填写您的行动方案（双方填写中）", null, null, null));
+                        "请填写您的行动方案（双方填写中）", null, null, null, null));
             } else if (status == ST_MERGING) {
                 todos.add(todoRow(IdpTodoVO.T_MERGE, "合并", planId, planName,
-                        "双方已提交，请合并生成终稿", null, null,
+                        "双方已提交，请合并生成终稿", null, null, null,
                         asLocalDate(row.get("merged_time"))));
             }
         }
@@ -1221,7 +1296,7 @@ public class IdpPlanServiceImpl implements IdpPlanService {
             String planName = String.valueOf(row.get("plan_name"));
             if (status == ST_BOTH_FILLING && !draftSubmittedThisRound(planId, uid)) {
                 todos.add(todoRow(IdpTodoVO.T_FILL_DRAFT, "填写", planId, planName,
-                        "请填写您的发展计划（双方填写中）", null, null, null));
+                        "请填写您的发展计划（双方填写中）", null, null, null, null));
             } else if (status == ST_EXECUTING) {
                 // 当前复盘节点（日期+状态实时算，两态模型 sql/82；一次只出一条，
                 // 逾期未提交的欠账区间算出的就是它，天然保留在待办里）
@@ -1237,56 +1312,92 @@ public class IdpPlanServiceImpl implements IdpPlanService {
                             todos.add(todoRow(IdpTodoVO.T_REVIEW, "复盘", planId, planName,
                                     "区间 " + p.get("period_no") + " 的复盘待填写"
                                             + (overdue ? "（已过截止日，请尽快补填）" : ""),
-                                    ((Number) p.get("period_no")).intValue(), null, deadline));
+                                    ((Number) p.get("period_no")).intValue(), null, null, deadline));
                         });
             }
         }
 
-        // ③ 我是责任人：区间开放（1 进行中 / 2 已提交 / 3 已逾期）且未评（与 responsibleTasks 同口径）
+        // ③ 我是责任人：按评价触发批次（sql/84）——一次触发一条待办，一待办里
+        // 把该批次负责的全部任务一次评完。已评完（批次内我负责的任务全部有评价行）
+        // 或我点过忽略的批次不出待办；新触发照常出新待办。
         List<String> ownerLike = IdpOwnerIds.likePatterns(uid);
         String ownerExpr = IdpOwnerIds.stripBracketsExpr("t.owner_ids");
-        record EvalCtx(long planId, String planName, long periodId, int periodNo,
-                       LocalDate deadline, int taskCount) {
+        record EvalCtx(long planId, String planName, long triggerId, int mode, long periodId,
+                       int periodNo, LocalDate deadline, int taskCount) {
         }
         List<EvalCtx> evals = jdbc.query(
-                "SELECT p.id AS plan_id, p.plan_name, r.id AS period_id, r.period_no,"
-                        + " r.review_deadline, COUNT(*) AS task_count"
-                        + " FROM uf_idp_task t"
-                        + " JOIN uf_idp_plan p ON p.id = t.plan_id"
-                        + " JOIN uf_idp_review_period r ON r.id = t.period_id"
+                "SELECT p.id AS plan_id, p.plan_name, g.id AS trigger_id, g.mode,"
+                        + " g.period_id, r.period_no, r.review_deadline,"
+                        + " COUNT(*) AS task_count"
+                        + " FROM uf_idp_eval_trigger g"
+                        + " JOIN uf_idp_plan p ON p.id = g.plan_id"
+                        + " JOIN uf_idp_review_period r ON r.id = g.period_id"
+                        + " JOIN uf_idp_task t ON t.plan_id = g.plan_id"
                         + " WHERE (" + ownerExpr + " LIKE ? OR " + ownerExpr + " LIKE ?"
                         + " OR " + ownerExpr + " LIKE ?)"
-                        // 只扫执行中计划（2026-12-16 封存定稿：已结束计划评价通道关闭，
-                        // 不再产生评价待办；历史已挂的待办随状态不再命中自动消失）
-                        + " AND p.status = 3 AND r.status IN (1, 2, 3)"
-                        + " GROUP BY p.id, p.plan_name, r.id, r.period_no, r.review_deadline"
-                        + " ORDER BY r.review_deadline",
+                        + " AND p.status IN (3, 4) AND p.deleted = 0"
+                        + " GROUP BY p.id, p.plan_name, g.id, g.mode, g.period_id,"
+                        + " r.period_no, r.review_deadline, g.trigger_time"
+                        + " ORDER BY g.trigger_time",
                 (rs, i) -> new EvalCtx(rs.getLong("plan_id"), rs.getString("plan_name"),
+                        rs.getLong("trigger_id"), rs.getInt("mode"),
                         rs.getLong("period_id"), rs.getInt("period_no"),
                         rs.getObject("review_deadline", LocalDate.class), rs.getInt("task_count")),
                 ownerLike.toArray());
         if (!evals.isEmpty()) {
-            // 已评判定：区间 (planId:periodId) 我提交过 reviewer_role=2 的评价头
+            // 忽略的批次直接消失（按人按批次持久）
+            List<Object> ignoreArgs = new ArrayList<>(List.of(uid));
+            ignoreArgs.addAll(evals.stream().map(EvalCtx::triggerId).toList());
+            Set<Long> ignored = new HashSet<>(jdbc.queryForList(
+                    "SELECT trigger_id FROM uf_idp_eval_ignore WHERE user_id = ?"
+                            + " AND trigger_id IN (" + joinPlaceholders(evals.size()) + ")",
+                    Long.class, ignoreArgs.toArray()));
+            // 已评判定（批次内我负责的任务是否全部有评价行）：先取各批次任务明细行的覆盖数，
+            // 与该批次我负责的任务数比对——部分评过也要继续挂在待办里（一次触发一条待办）
             List<Long> planIds = evals.stream().map(EvalCtx::planId).distinct().toList();
             List<Object> args = new ArrayList<>(List.of(IdpReviewServiceImpl.ROLE_RESPONSIBLE, uid));
             args.addAll(planIds);
-            Set<String> evaluated = new HashSet<>();
-            jdbc.query("SELECT plan_id, period_id FROM uf_idp_review"
-                            + " WHERE reviewer_role = ? AND reviewer_id = ? AND plan_id IN ("
+            Set<String> myEvalRows = new HashSet<>();
+            jdbc.query("SELECT plan_id, period_id, task_id FROM uf_idp_review r"
+                            + " JOIN uf_idp_review_item i ON i.review_id = r.id"
+                            + " WHERE reviewer_role = ? AND reviewer_id = ? AND r.plan_id IN ("
                             + joinPlaceholders(planIds.size()) + ")",
                     (org.springframework.jdbc.core.RowCallbackHandler) rs ->
-                            evaluated.add(rs.getLong("plan_id") + ":" + rs.getLong("period_id")),
+                            myEvalRows.add(rs.getLong("plan_id") + ":" + rs.getLong("period_id")
+                                    + ":" + rs.getLong("task_id")),
                     args.toArray());
             for (EvalCtx ctx : evals) {
-                if (evaluated.contains(ctx.planId() + ":" + ctx.periodId())) {
+                if (ignored.contains(ctx.triggerId())) {
+                    continue;
+                }
+                // 我在该批次负责的任务（owner 命中的全计划任务），逐条对评价行
+                // 注意 varargs 坑：Object[] 跟在普通参数后面会被整体当一个元素嵌进参数表
+                // （只绑 2 个参数、SQL 要 4 个），必须手工摊平成一个 Object[] 再传
+                List<Object> ownedArgs = new ArrayList<>(List.of(ctx.planId()));
+                ownedArgs.addAll(ownerLike);
+                List<Long> ownedTaskIds = jdbc.queryForList(
+                        "SELECT t.id FROM uf_idp_task t WHERE t.plan_id = ?"
+                                + " AND (" + IdpOwnerIds.stripBracketsExpr("t.owner_ids")
+                                + " LIKE ? OR " + IdpOwnerIds.stripBracketsExpr("t.owner_ids")
+                                + " LIKE ? OR " + IdpOwnerIds.stripBracketsExpr("t.owner_ids")
+                                + " LIKE ?)",
+                        Long.class, ownedArgs.toArray());
+                boolean allEvaluated = !ownedTaskIds.isEmpty() && ownedTaskIds.stream()
+                        .allMatch(taskId -> myEvalRows.contains(
+                                ctx.planId() + ":" + ctx.periodId() + ":" + taskId));
+                if (allEvaluated) {
                     continue;
                 }
                 LocalDate deadline = ctx.deadline();
                 boolean overdue = deadline != null && deadline.isBefore(today);
+                String label = ctx.mode() == IdpReviewServiceImpl.EVAL_MODE_AFTER_REVIEW
+                        ? "计划已结束" : "区间 " + ctx.periodNo();
                 todos.add(todoRow(IdpTodoVO.T_EVALUATE, "评价", ctx.planId(), ctx.planName(),
-                        "区间 " + ctx.periodNo() + " 您负责的 " + ctx.taskCount()
-                                + " 项任务待评价" + (overdue ? "（已过截止日）" : ""),
-                        ctx.periodNo(), ctx.taskCount(), deadline));
+                        label + "，您负责的 " + ctx.taskCount() + " 项任务待评价"
+                                + (ctx.mode() == IdpReviewServiceImpl.EVAL_MODE_AFTER_REVIEW ? ""
+                                : overdue ? "（已过截止日）" : ""),
+                        ctx.periodNo(), ctx.taskCount(), ctx.triggerId(),
+                        ctx.mode() == IdpReviewServiceImpl.EVAL_MODE_AFTER_REVIEW ? null : deadline));
             }
         }
 
@@ -1325,7 +1436,7 @@ public class IdpPlanServiceImpl implements IdpPlanService {
 
     private IdpTodoVO.TodoRow todoRow(int type, String typeName, Long planId, String planName,
                                       String summary, Integer periodNo, Integer taskCount,
-                                      LocalDate dueDate) {
+                                      Long triggerId, LocalDate dueDate) {
         IdpTodoVO.TodoRow row = new IdpTodoVO.TodoRow();
         row.setType(type);
         row.setTypeName(typeName);
@@ -1334,6 +1445,7 @@ public class IdpPlanServiceImpl implements IdpPlanService {
         row.setSummary(summary);
         row.setPeriodNo(periodNo);
         row.setTaskCount(taskCount);
+        row.setTriggerId(triggerId);
         row.setDueDate(dueDate);
         return row;
     }

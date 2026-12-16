@@ -173,6 +173,19 @@
 
         <el-empty v-else-if="!loading" description="暂无由您担任上级的计划" />
       </el-tab-pane>
+
+      <!-- 人才发展（HR 管理视角，2026-12-18 新增）：仅系统管理员/维度管理员可见。
+           内容按管理员列表重写（不复用列表页组件），数据按当前维度隔离，
+           跟随入口所选维度联动 -->
+      <el-tab-pane v-if="isHr" name="admin">
+        <template #label>
+          <span class="tab-label">
+            人才发展
+            <span v-if="adminCount" class="tab-count">{{ adminCount }}</span>
+          </span>
+        </template>
+        <IdpAdminPlanPanel @loaded="adminCount = $event" />
+      </el-tab-pane>
     </el-tabs>
 
     <!-- 加载失败整页重试 -->
@@ -205,15 +218,26 @@ import type { IdpTodoRow, IdpTodoType } from '@/types/idp'
 import type { IdpPlanRow } from '@/types/idp'
 import IdpStatusTag from '@/components/idp/IdpStatusTag.vue'
 import IdpLampBand from '@/components/idp/IdpLampBand.vue'
+import IdpAdminPlanPanel from '@/components/idp/IdpAdminPlanPanel.vue'
+import { useUserStore } from '@/stores/user'
 
 const router = useRouter()
 const route = useRoute()
+const userStore = useUserStore()
+// HR 身份：系统管理员/维度管理员（维度管理员经 userStore.admin 判不出来，
+// 这里沿用菜单列表页同款口径 isAdmin；后端 list() 的 requireHr 是权威拦截）
+const isHr = computed(() => userStore.isAdmin)
+const adminCount = ref(0)
 
 const loading = ref(true)
 const loadError = ref(false)
 // tab 记忆：初始读 ?tab=，切换时 replace 回写——从详情页返回时落在离开前的 tab
-const VALID_TABS = ['todo', 'mine', 'subs']
-const activeTab = ref(VALID_TABS.includes(String(route.query.tab)) ? String(route.query.tab) : 'todo')
+const VALID_TABS = ['todo', 'mine', 'subs', 'admin']
+const activeTab = ref(
+  VALID_TABS.includes(String(route.query.tab))
+    ? (String(route.query.tab) === 'admin' && !userStore.isAdmin ? 'todo' : String(route.query.tab))
+    : 'todo',
+)
 watch(activeTab, (v) => {
   if (String(route.query.tab) !== v) router.replace({ query: { ...route.query, tab: v } })
 })

@@ -51,6 +51,7 @@ declare module 'vue' {
     ElTooltip: typeof import('element-plus/es')['ElTooltip']
     ElTreeSelect: typeof import('element-plus/es')['ElTreeSelect']
     ElUpload: typeof import('element-plus/es')['ElUpload']
+    IdpAdminPlanPanel: typeof import('./src/components/idp/IdpAdminPlanPanel.vue')['default']
     IdpInitiateDialog: typeof import('./src/components/idp/IdpInitiateDialog.vue')['default']
     IdpLampBand: typeof import('./src/components/idp/IdpLampBand.vue')['default']
     IdpOwnerSearch: typeof import('./src/components/idp/IdpOwnerSearch.vue')['default']

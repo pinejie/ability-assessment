@@ -214,6 +214,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { getIdpMyWorkspace, ignoreIdpEvalTodo } from '@/api/idp'
+import { listAuthorizedDimensions } from '@/api/assessDimension'
 import type { IdpTodoRow, IdpTodoType } from '@/types/idp'
 import type { IdpPlanRow } from '@/types/idp'
 import IdpStatusTag from '@/components/idp/IdpStatusTag.vue'
@@ -224,9 +225,18 @@ import { useUserStore } from '@/stores/user'
 const router = useRouter()
 const route = useRoute()
 const userStore = useUserStore()
-// HR 身份：系统管理员/维度管理员（维度管理员经 userStore.admin 判不出来，
-// 这里沿用菜单列表页同款口径 isAdmin；后端 list() 的 requireHr 是权威拦截）
-const isHr = computed(() => userStore.isAdmin)
+// HR 身份（与移动端同口径，2026-12-18 补齐维度管理员）：系统管理员走缓存里的
+// admin 标记；维度管理员改用「维度授权人员名单含本人」判定（/assess-dimensions/
+// authorized 的 persons 只给 id 不给名字，普通授权人判不出）。裸页不挂布局，
+// 不经 /auth/me 刷新，缓存标记就是本页拿到的唯一系统管理员信号。
+const authorizedDims = ref<Awaited<ReturnType<typeof listAuthorizedDimensions>>>([])
+const isHr = computed(() => {
+  if (userStore.isAdmin) return true
+  const uid = userStore.user?.resourceId
+  return !!uid && authorizedDims.value.some(
+    d => (d.persons ?? []).some(p => p.id === uid),
+  )
+})
 const adminCount = ref(0)
 
 const loading = ref(true)
@@ -288,6 +298,8 @@ const load = async () => {
   loading.value = true
   loadError.value = false
   try {
+    // 维度授权名单先取（HR 身份判定要用），失败不当拦截——拿不到就按非管理员
+    authorizedDims.value = await listAuthorizedDimensions().catch(() => [])
     const view = await getIdpMyWorkspace()
     todos.value = view.todos
     myPlans.value = view.myPlans

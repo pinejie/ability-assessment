@@ -650,8 +650,10 @@ const clickable = (node: Node) =>
 
 /** 默认选中当前节点；切换计划后重置 */
 const selectedKey = ref('')
-/** 详情区 tab：content 具体内容（默认）/ final 终稿（仅移动端合并生效显示）/ logs 阶段记录 */
+/** 详情区 tab：content 具体内容（默认）/ final 终稿（仅合并生效显示，且该节点默认停在终稿）/ logs 阶段记录 */
 const ndTab = ref<'logs' | 'content' | 'final'>('content')
+/** 节点选中后详情区默认停的 tab：合并生效默认看终稿，其余节点默认具体内容 */
+const defaultTabFor = (key: string) => (key === '合并生效' ? 'final' : 'content') as 'content' | 'final'
 watch(
   () => props.logs,
   () => {
@@ -665,8 +667,16 @@ const selected = computed(
 const selectNode = (node: Node) => {
   if (!clickable(node)) return
   selectedKey.value = node.key
-  ndTab.value = 'content'
+  ndTab.value = defaultTabFor(node.key)
 }
+/** 未点节点、默认落在当前节点时，同样按节点给默认 tab（合并生效→终稿） */
+watch(
+  () => selected.value?.key,
+  (key) => {
+    ndTab.value = defaultTabFor(key ?? '')
+  },
+  { immediate: true },
+)
 /** 当前选中节点（非执行跟踪）的动态记录 */
 const LABEL_KEY: Record<string, string> = {
   发起: 'start',

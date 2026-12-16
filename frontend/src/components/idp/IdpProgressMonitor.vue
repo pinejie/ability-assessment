@@ -477,6 +477,11 @@
               </div>
             </div>
             <p v-else class="idp-nd-empty">本区间暂无任务</p>
+            <!-- 本人复盘时填的整体总结（可选字段，留空不显示） -->
+            <div v-if="selectedReview.selfReview?.content?.trim()" class="idp-nd-overall">
+              <h5 class="idp-nd-overall-title">整体总结</h5>
+              <p class="idp-nd-overall-text">{{ selectedReview.selfReview.content }}</p>
+            </div>
           </div>
         </template>
         <p v-else-if="!periodDots.length" class="idp-nd-empty">该计划没有复盘区间</p>
@@ -1650,6 +1655,28 @@ const periodSummary = (p: PeriodDot) => {
   color: #d25f00;
   border-color: #f7c8a8;
   background: #fdf3ea;
+}
+/* 本人复盘整体总结卡（复盘节点具体内容底部，留空不渲染） */
+.idp-nd-overall {
+  margin-top: 10px;
+  padding: 10px 14px;
+  border: 1px solid var(--color-border, #e5e6eb);
+  border-radius: 8px;
+  background: var(--color-fill-1, #f7f8fa);
+}
+.idp-nd-overall-title {
+  margin: 0 0 4px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-text-primary, #1d2129);
+}
+.idp-nd-overall-text {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--color-text-regular, #4e5969);
+  white-space: pre-wrap;
+  word-break: break-word;
 }
 .idp-nd-facts {
   display: flex;

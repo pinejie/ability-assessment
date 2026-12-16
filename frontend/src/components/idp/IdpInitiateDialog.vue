@@ -1,6 +1,7 @@
 <template>
   <el-dialog v-model="visible" :title="prefill ? '重新发起人才发展计划' : '发起人才发展计划'"
-             width="640px" :close-on-click-modal="false">
+             :width="isNarrow ? '100%' : '640px'" :close-on-click-modal="false"
+             :class="{ 'idp-initiate-fullscreen': isNarrow }">
     <!-- 重新发起：原配置带不出来的部分明示，不静默丢 -->
     <el-alert v-if="prefillWarnings.length" type="warning" :closable="false" class="idp-prefill-warn">
       <template #title>按已作废计划 #{{ prefill?.planId }} 重新发起，以下内容请确认：</template>
@@ -147,7 +148,7 @@
  * 关键口径（04 §3.5）：可选项全部由所填周期过滤派生——改周期即重算，
  * 界面上不出现超出周期的选项（不是先选后报错）；自定义改周期后超界已填日期直接清空。
  */
-import { computed, nextTick, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import ResourceAutocomplete from '@/components/ResourceAutocomplete.vue'
 import { createIdpPlan, getIdpPaItems } from '@/api/idp'
@@ -155,6 +156,18 @@ import type { IdpRelaunchDraft } from '@/types/idp'
 
 const visible = defineModel<boolean>({ required: true })
 const emit = defineEmits<{ created: [planId: number] }>()
+
+/**
+ * 窄屏（手机）铺满：640px 定宽在 390px 屏上会从左缘溢出约 250px，
+ * footer 右对齐的「取消/发起」按钮正好整体在屏幕外——用户填完表单
+ * 没法提交（2026-12-18 390px 实测）。窄屏改全屏 + 底部按钮区可见。
+ */
+const isNarrow = ref(false)
+const onResize = () => { isNarrow.value = window.innerWidth < 640 }
+onResize()
+watch(visible, open => { if (open) onResize() })
+window.addEventListener('resize', onResize)
+onBeforeUnmount(() => window.removeEventListener('resize', onResize))
 
 /** 重新发起预填：父组件传已作废计划的 RelaunchDraft（接口 11） */
 const props = defineProps<{ prefill?: IdpRelaunchDraft | null }>()
@@ -503,6 +516,37 @@ const submit = async () => {
   }
 }
 </script>
+
+<style scoped>
+/* 窄屏全屏：弹窗铺满视口，footer 常驻可见（scoped 作用不到挂 body 的
+   el-dialog，须用非 scoped 全局块按 class 精确命中本弹窗） */
+<style>
+.idp-initiate-fullscreen.el-dialog {
+  width: 100% !important;
+  max-width: 100vw;
+  margin: 0 !important;
+  top: 0;
+  position: fixed;
+  height: 100%;
+  max-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  border-radius: 0;
+}
+.idp-initiate-fullscreen .el-dialog__body {
+  flex: 1;
+  overflow-y: auto;
+}
+.idp-initiate-fullscreen .el-dialog__footer {
+  flex-shrink: 0;
+  border-top: 1px solid var(--color-border, #e5e6eb);
+  padding: 10px 16px;
+}
+.idp-initiate-fullscreen .el-dialog__footer .el-button {
+  min-width: 96px;
+  height: 40px;
+}
+</style>
 
 <style scoped>
 .idp-prefill-warn {

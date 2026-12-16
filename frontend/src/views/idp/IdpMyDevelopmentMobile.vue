@@ -112,6 +112,7 @@
  */
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { ElMessage } from 'element-plus'
 import { listAuthorizedDimensions } from '@/api/assessDimension'
 import { getIdpMyWorkspace, ignoreIdpEvalTodo, listIdpPlans } from '@/api/idp'
 import type { IdpTodoRow, IdpTodoType } from '@/types/idp'
@@ -182,6 +183,7 @@ const mReload = () => {
 const mCreate = () => { mDialogVisible.value = true }
 const mOnCreated = () => {
   mDialogVisible.value = false
+  ElMessage.success('计划已发起')
   mReload()
 }
 
@@ -207,7 +209,9 @@ const goTodo = (t: IdpTodoRow) => {
     case 2: router.push(`/m/idp/plan/${t.planId}/fill?maskSelf=1`); break
     case 3: router.push(`/m/idp/plan/${t.planId}/merge?maskSelf=1`); break
     case 4: router.push(`/m/idp/review/${t.planId}?maskSelf=1`); break
-    case 5: router.push('/m/idp/responsible'); break
+    case 5: router.push(t.triggerId
+      ? `/m/idp/responsible/${t.planId}/${t.triggerId}`
+      : '/m/idp/responsible'); break
   }
 }
 

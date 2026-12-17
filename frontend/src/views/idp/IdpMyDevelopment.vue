@@ -108,7 +108,7 @@
                 link type="primary"
                 @click="router.push(`/idp/reviews/${row.id}?maskSelf=1`)"
               >去复盘</el-button>
-              <el-button link type="primary" @click="router.push(`/idp/plans/${row.id}?maskSelf=1`)">详情</el-button>
+              <el-button link type="primary" @click="router.push(`/idp/plans/${row.id}?maskSelf=1&bare=1`)">详情</el-button>
             </template>
           </el-table-column>
         </el-table>
@@ -176,7 +176,7 @@
                 link type="primary"
                 @click="router.push(`/idp/plans/${row.id}/merge?bare=1`)"
               >去合并</el-button>
-              <el-button link type="primary" @click="router.push(`/idp/plans/${row.id}?maskSelf=1`)">详情</el-button>
+              <el-button link type="primary" @click="router.push(`/idp/plans/${row.id}?maskSelf=1&bare=1`)">详情</el-button>
             </template>
           </el-table-column>
         </el-table>

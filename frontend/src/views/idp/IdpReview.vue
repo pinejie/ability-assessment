@@ -18,7 +18,7 @@
         sub-title="提交后本区间不能改；未完成的任务保留在当前任务集，下个区间复盘继续跟进。"
       >
         <template #extra>
-          <el-button @click="router.replace(`/idp/plans/${planId}?maskSelf=1`)">返回详情</el-button>
+          <el-button @click="router.replace(`/idp/plans/${planId}?maskSelf=1&bare=1`)">返回详情</el-button>
         </template>
       </el-result>
 

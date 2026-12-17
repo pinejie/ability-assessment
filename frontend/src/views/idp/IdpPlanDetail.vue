@@ -35,6 +35,8 @@
             :periods="detail.periods"
             :plan="detail"
             :reviews="reviews?.periods ?? null"
+            :bare="bare"
+            :mask-self="maskSelf"
           />
         </el-tab-pane>
 
@@ -217,7 +219,7 @@
  * P2 计划详情（F7）：头部（灯带+基本信息）+ 四 Tab（目标/计划/复盘/进度监控）+ HR 操作。
  */
 import { computed, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { useRoute, useRouter, type LocationQueryRaw } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import PaBackLink from '@/components/PaBackLink.vue'
 import IdpLampBand from '@/components/idp/IdpLampBand.vue'
@@ -263,7 +265,7 @@ const detailActions = computed(() => {
   const d = detail.value
   if (!d) return []
   const actions: { label: string; go: () => void }[] = []
-  const to = (path: string) => router.push(`${path}?bare=1`)
+  const to = (path: string) => router.push(bare ? `${path}?bare=1` : path)
   if (isLeader.value && d.status === 0) actions.push({ label: '填写第一部分', go: () => to(`/idp/plans/${d.id}/part1`) })
   if (isLeader.value || isSelf.value) {
     if (d.status === 1) actions.push({ label: '去填写', go: () => to(`/idp/plans/${d.id}/fill`) })
@@ -283,8 +285,12 @@ const maskSelf = route.query.maskSelf === '1' || route.query.bare === '1'
 // 归档全貌在进度监控的「计划结束」节点下（2026-12-17 定稿），不设独立页签
 const DETAIL_TABS = ['logs', 'plan', 'reviews']
 const tab = ref(DETAIL_TABS.includes(String(route.query.tab)) ? String(route.query.tab) : 'logs')
+// 免菜单信号（2026-12-19）：「我的发展」个人链路带 ?bare=1 进来，页内一切跳转原样带回；
+// 管理员「人才发展」进来（无 bare）则照常带主框架菜单——菜单归属跟入口走
+const bare = route.query.bare === '1'
+const withBare = (q: LocationQueryRaw) => (bare ? { ...q, bare: '1' } : q)
 watch(tab, (v) => {
-  if (String(route.query.tab) !== v) router.replace({ query: { ...route.query, tab: v } })
+  if (String(route.query.tab) !== v) router.replace({ query: withBare({ ...route.query, tab: v }) })
 })
 
 const finishVisible = ref(false)
@@ -332,10 +338,14 @@ const openView = (p: IdpPeriodReviews) => {
 }
 
 /** 未复盘区间点「复盘」：去填写页（任意未复盘区间均可，页内自身会再判权限与状态）；脱敏信号原样带回 */
-const goReviewFill = (periodId?: number) =>
-  router.push(periodId
-    ? `/idp/reviews/${planId.value}?periodId=${periodId}${maskSelf ? '&maskSelf=1' : ''}`
-    : `/idp/reviews/${planId.value}${maskSelf ? '?maskSelf=1' : ''}`)
+const goReviewFill = (periodId?: number) => {
+  const qs = [
+    periodId ? `periodId=${periodId}` : '',
+    maskSelf ? 'maskSelf=1' : '',
+    bare ? 'bare=1' : '',
+  ].filter(Boolean).join('&')
+  router.push(`/idp/reviews/${planId.value}${qs ? `?${qs}` : ''}`)
+}
 
 /** category 数字 → A/B/C 大类字母（1 在岗历练 / 2 他人辅导 / 3 课堂学习） */
 const catOf = (c?: number) => ({ 1: 'A', 2: 'B', 3: 'C' })[c ?? 1] ?? 'A'

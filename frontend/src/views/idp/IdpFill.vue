@@ -30,7 +30,7 @@
           <el-button v-if="!draft.withdrawUsed" :loading="acting" @click="withdraw">
             撤回重新编辑
           </el-button>
-          <el-button @click="router.replace(`/idp/plans/${planId}`)">返回详情</el-button>
+          <el-button @click="router.replace(`/idp/plans/${planId}?bare=1`)">返回详情</el-button>
         </template>
       </el-result>
 

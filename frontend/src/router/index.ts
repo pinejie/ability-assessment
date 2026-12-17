@@ -216,17 +216,18 @@ const routes: RouteRecordRaw[] = [
   },
   {
     // 责任人待评列表（入口页）：批次卡片 → 点「去评价」进批次填写页
+    // 2026-12-19 标 bare：评价人是责任人个人视角，与流程页同口径整页展示
     path: '/idp/responsible',
     name: 'IdpResponsible',
     component: () => import('@/views/idp/IdpResponsible.vue'),
-    meta: { title: '待评价', noDimension: true },
+    meta: { title: '待评价', noDimension: true, bare: true },
   },
   {
     // 责任人评价批次填写页（PC 版 M5，2026-12-18）：一批一页，任务平铺一次评完
     path: '/idp/responsible/:planId/:triggerId',
     name: 'IdpResponsibleFill',
     component: () => import('@/views/idp/IdpResponsibleFill.vue'),
-    meta: { title: '评价任务进展', noDimension: true },
+    meta: { title: '评价任务进展', noDimension: true, bare: true },
   },
   {
     // 我的发展（个人工作台，2026-12-18）：待办/我的计划/下属的计划按登录人取数，跨维度。

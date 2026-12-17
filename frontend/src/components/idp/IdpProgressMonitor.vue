@@ -585,6 +585,9 @@ const props = defineProps<{
   reviews?: IdpPeriodReviews[] | null
   /** 紧凑卡片模式（移动端详情页）：草稿/明细不用表格，一条记录一块卡片纵向堆叠 */
   compact?: boolean
+  /** 「我的发展」个人链路：跳复盘时带回 ?bare=1 免菜单 + ?maskSelf=1 脱敏（2026-12-19 补链） */
+  bare?: boolean
+  maskSelf?: boolean
 }>()
 
 type NodeState = 'done' | 'current' | 'todo' | 'cancelled'
@@ -965,7 +968,12 @@ const router = useRouter()
 const goReview = (r: IdpPeriodReviews) => {
   const planId = props.plan?.id
   if (!planId) return
-  router.push(`/idp/reviews/${planId}?periodId=${r.periodId}`)
+  const qs = [
+    `periodId=${r.periodId}`,
+    props.maskSelf ? 'maskSelf=1' : '',
+    props.bare ? 'bare=1' : '',
+  ].filter(Boolean).join('&')
+  router.push(`/idp/reviews/${planId}?${qs}`)
 }
 
 /** 当前展示的区间复盘（来自 reviews prop，plan.periods 是区间时间轨的数据源） */

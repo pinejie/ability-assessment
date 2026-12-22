@@ -1,7 +1,7 @@
 <template>
   <div class="idp-progress">
-    <!-- 图形进度条：发起 → 双方填写 → 合并生效 → 执行跟踪 → 计划结束 -->
-    <ol class="idp-progress-track">
+    <!-- 图形进度条：发起 → 双方填写 → 合并生效 → 执行跟踪 → 计划结束（hideTrack 时整张图不显示） -->
+    <ol v-if="!hideTrack" class="idp-progress-track">
       <li
         v-for="(node, i) in nodes"
         :key="node.key"
@@ -45,7 +45,7 @@
 
     <!-- 复盘区间虚线框：执行阶段常驻，不随节点点击切换 -->
     <template v-if="showPeriods">
-      <div class="idp-pg-drop" :class="status === 4 ? 'is-done' : 'is-current'" aria-hidden="true" />
+      <div v-if="!hideTrack" class="idp-pg-drop" :class="status === 4 ? 'is-done' : 'is-current'" aria-hidden="true" />
       <!-- 复盘区间虚线框：整体下移，与箭头留出空隙 -->
       <div class="idp-pg-rail-box" :class="status === 4 ? 'is-done' : 'is-current'">
         <template v-if="densePeriods">
@@ -56,7 +56,7 @@
               v-for="p in periodDots"
               :key="p.periodNo"
               class="idp-pg-rail-item"
-              :class="`is-${p.state}`"
+              :class="[`is-${p.state}`, { 'is-selected': p.periodNo === shownPeriodNo }]"
               :title="p.title"
               @click="openPeriodInline(p.periodNo)"
             >
@@ -74,6 +74,8 @@
               </span>
               <span class="idp-pg-rail-label">{{ p.label }}</span>
               <span v-if="p.state === 'overdue'" class="idp-pg-rail-flag">逾期</span>
+              <!-- 具体内容当前展示的区间：区间下方红色箭头指向内容，便于分辨看的是哪一期 -->
+              <span v-if="p.periodNo === shownPeriodNo" class="idp-pg-rail-arrow" aria-hidden="true" />
             </li>
           </ol>
           </div>
@@ -117,33 +119,47 @@
         </template>
         <p v-if="!selectedLogs.length" class="idp-nd-empty">该阶段暂无记录</p>
       </template>
-      <!-- tab：终稿（仅移动端合并生效）＝ 合并后的最终计划明细 -->
+      <!-- tab：终稿（合并生效节点）＝ 合并后的最终计划明细；
+           PC 端改为与详情页「发展计划」同款表格（2026-12-21 用户定，共用 IdpPlanDetailTable）；
+           移动端紧凑模式仍为卡片式 -->
       <template v-else-if="ndTab === 'final'">
-        <template v-if="detailBlocks.length">
-          <div v-for="block in detailBlocks" :key="block.cat" class="idp-nd-cat">
-            <h6 class="idp-nd-cat-title">{{ CAT_NAMES[block.cat] }} ({{ block.cat }})</h6>
-            <div v-for="item in block.items" :key="item.itemName" class="idp-nd-merge-item">
-              <p class="idp-nd-group-title">{{ item.itemName }}</p>
-              <div class="idp-nd-merge-side idp-nd-merge-side-final">
-                <div v-for="(row, ri) in item.rows" :key="ri" class="idp-nd-rowcard" :class="{ 'is-dropped': row.adopted === 0 }">
-                  <template v-if="row.adopted !== 0">
-                    <p class="idp-nd-rowcard-content">{{ row.content }}</p>
-                    <div class="idp-nd-rowcard-meta">
-                      <span>衡量标准：{{ row.measure || '—' }}</span>
-                      <span v-if="row.dueDate">完成时间：{{ row.dueDate }}</span>
-                    </div>
-                    <p class="idp-nd-rowcard-owners">
-                      责任人：{{ ownersStr(row) }}
-                      <span class="idp-nd-rowcard-status" :class="TASK_STATUS[row.status ?? 0]?.cls">{{ TASK_STATUS[row.status ?? 0]?.name }}</span>
-                    </p>
-                  </template>
-                  <p v-else class="idp-nd-rowcard-dropped">不采用</p>
+        <template v-if="compact">
+          <template v-if="detailBlocks.length">
+            <div v-for="block in detailBlocks" :key="block.cat" class="idp-nd-cat">
+              <h6 class="idp-nd-cat-title">{{ CAT_NAMES[block.cat] }} ({{ block.cat }})</h6>
+              <div v-for="item in block.items" :key="item.itemName" class="idp-nd-merge-item">
+                <p class="idp-nd-group-title">{{ item.itemName }}</p>
+                <div class="idp-nd-merge-side idp-nd-merge-side-final">
+                  <div v-for="(row, ri) in item.rows" :key="ri" class="idp-nd-rowcard" :class="{ 'is-dropped': row.adopted === 0 }">
+                    <template v-if="row.adopted !== 0">
+                      <p class="idp-nd-rowcard-content">{{ row.content }}</p>
+                      <div class="idp-nd-rowcard-meta">
+                        <span>衡量标准：{{ row.measure || '—' }}</span>
+                        <span v-if="row.dueDate">完成时间：{{ row.dueDate }}</span>
+                      </div>
+                      <p class="idp-nd-rowcard-owners">
+                        责任人：{{ ownersStr(row) }}
+                        <span class="idp-nd-rowcard-status" :class="TASK_STATUS[row.status ?? 0]?.cls">{{ TASK_STATUS[row.status ?? 0]?.name }}</span>
+                      </p>
+                    </template>
+                    <p v-else class="idp-nd-rowcard-dropped">不采用</p>
+                  </div>
                 </div>
               </div>
             </div>
-          </div>
+          </template>
+          <p v-else class="idp-nd-empty">暂无合并后的终稿</p>
         </template>
-        <p v-else class="idp-nd-empty">暂无合并后的终稿</p>
+        <template v-else>
+          <IdpPlanDetailTable
+            v-if="plan?.details?.length"
+            :details="plan.details"
+            :plan-items="plan.planItems"
+            :show-status="false"
+            :show-finish-date="false"
+          />
+          <p v-else class="idp-nd-empty">暂无合并后的终稿</p>
+        </template>
       </template>
       <!-- tab2：该阶段的具体内容 -->
       <template v-else>
@@ -190,68 +206,121 @@
             </div>
           </div>
         </template>
-        <div v-else class="idp-nd-fill-grid">
-          <!-- 顶部列头：本人/上级各占一列，没提交也保留列位 -->
-          <div class="idp-nd-merge-col">
-            <h5 class="idp-nd-merge-col-title">
-              <template v-if="fillSlots[0].draft">
-                本人「{{ fillSlots[0].draft!.authorName }}」
-                <span class="idp-nd-draft-time">提交于 {{ fmtTime(fillSlots[0].draft!.submitTime) }}</span>
-              </template>
+        <div v-else class="idp-nd-fill-cmp">
+          <!-- 顶部说明：本人/上级提交信息（没提交也占位） -->
+          <p class="idp-nd-fill-cmp-meta">
+            <span class="is-my">
+              <template v-if="mergeSlot(1)">本人「{{ mergeSlot(1)!.authorName }}」 · 提交于 {{ fmtTime(mergeSlot(1)!.submitTime) }}</template>
               <template v-else>本人（尚未提交）</template>
-            </h5>
-          </div>
-          <div class="idp-nd-merge-col">
-            <h5 class="idp-nd-merge-col-title">
-              <template v-if="fillSlots[1].draft">
-                上级「{{ fillSlots[1].draft!.authorName }}」
-                <span class="idp-nd-draft-time">提交于 {{ fmtTime(fillSlots[1].draft!.submitTime) }}</span>
-              </template>
+            </span>
+            <span class="is-leader">
+              <template v-if="mergeSlot(2)">上级「{{ mergeSlot(2)!.authorName }}」 · 提交于 {{ fmtTime(mergeSlot(2)!.submitTime) }}</template>
               <template v-else>上级（尚未提交）</template>
-            </h5>
-          </div>
-          <!-- 全集对齐（fillAlignedBlocks）：大类 × 能力项固定全列，
-               左右两格同能力项同行对齐，没填的显「没选择」 -->
-          <template v-for="block in fillAlignedBlocks" :key="block.cat">
-            <h6 class="idp-nd-cat-title idp-nd-cat-title-span">{{ CAT_NAMES[block.cat] }} ({{ block.cat }})</h6>
-            <template v-for="item in block.items" :key="item.itemName">
-              <p class="idp-nd-group-title idp-nd-group-title-span">{{ item.itemName }}</p>
-              <div class="idp-nd-merge-col idp-nd-merge-side is-my">
-                <template v-if="item.myRows.length">
-                  <div v-for="(row, ri) in item.myRows" :key="ri" class="idp-nd-rowcard">
-                    <p class="idp-nd-rowcard-content">{{ row.content }}</p>
-                    <div class="idp-nd-rowcard-meta">
-                      <span>衡量标准：{{ row.measure || '—' }}</span>
-                      <span v-if="row.dueDate">完成时间：{{ row.dueDate }}</span>
-                    </div>
-                    <p class="idp-nd-rowcard-owners">责任人：{{ ownersStr(row) }}</p>
-                  </div>
-                </template>
-                <p v-else class="idp-nd-empty">没选择</p>
-              </div>
-              <div class="idp-nd-merge-col idp-nd-merge-side is-leader">
-                <template v-if="item.leaderRows.length">
-                  <div v-for="(row, ri) in item.leaderRows" :key="ri" class="idp-nd-rowcard">
-                    <p class="idp-nd-rowcard-content">{{ row.content }}</p>
-                    <div class="idp-nd-rowcard-meta">
-                      <span>衡量标准：{{ row.measure || '—' }}</span>
-                      <span v-if="row.dueDate">完成时间：{{ row.dueDate }}</span>
-                    </div>
-                    <p class="idp-nd-rowcard-owners">责任人：{{ ownersStr(row) }}</p>
-                  </div>
-                </template>
-                <p v-else class="idp-nd-empty">没选择</p>
-              </div>
-            </template>
-          </template>
-          <template v-if="!fillAlignedBlocks.length">
-            <div class="idp-nd-merge-col">
-              <p class="idp-nd-empty">双方都还没提交草稿</p>
+            </span>
+          </p>
+          <!-- 版式对齐对比合并页（2026-12-21 用户定）：能力项块 → 721类别（同类合并）→ 字段分行；
+               本人稿/上级稿同字段同行对齐，纯只读（无终稿列/无采用按钮） -->
+          <template v-if="fillCompareBlocks.length">
+            <div v-for="block in fillCompareBlocks" :key="block.itemName" class="idp-nd-cmp-block">
+              <h3 class="idp-nd-cmp-title">{{ block.itemName }}</h3>
+              <table class="idp-nd-cmp-table">
+                <colgroup>
+                  <col class="col-cat" />
+                  <col class="col-field" />
+                  <col class="col-self" />
+                  <col class="col-leader" />
+                </colgroup>
+                <thead>
+                  <tr>
+                    <th>721类别</th>
+                    <th>字段</th>
+                    <th>本人稿</th>
+                    <th>上级稿</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <template v-for="group in block.groups" :key="group.category">
+                    <template v-for="(row, rIdx) in group.rows" :key="rIdx">
+                      <!-- 字段 1：具体行动/学习内容 -->
+                      <tr class="idp-nd-cmp-row is-content">
+                        <td v-if="rIdx === 0" :rowspan="group.rows.length * 4" class="col-cat">
+                          <span class="idp-nd-cmp-cat-tag" :class="`is-cat-${group.category}`">
+                            {{ CAT_NAMES[CAT_CHAR[group.category]] }} ({{ CAT_CHAR[group.category] }})
+                          </span>
+                        </td>
+                        <td class="col-field">具体行动/学习内容</td>
+                        <td class="col-cell">
+                          <template v-if="row.self">
+                            <div
+                              v-for="(line, li) in contentLines(row.self.content)"
+                              :key="li"
+                              class="idp-nd-cmp-content-line"
+                            >
+                              <span class="idp-nd-cmp-content-no">{{ li + 1 }}.</span>
+                              <span class="idp-nd-cmp-content-text">{{ line }}</span>
+                            </div>
+                            <span v-if="!contentLines(row.self.content).length" class="idp-nd-cmp-empty">—</span>
+                          </template>
+                          <span v-else class="idp-nd-cmp-empty">{{ group.hasSelf ? '（未填）' : '没选择' }}</span>
+                        </td>
+                        <td class="col-cell">
+                          <template v-if="row.leader">
+                            <div
+                              v-for="(line, li) in contentLines(row.leader.content)"
+                              :key="li"
+                              class="idp-nd-cmp-content-line"
+                            >
+                              <span class="idp-nd-cmp-content-no">{{ li + 1 }}.</span>
+                              <span class="idp-nd-cmp-content-text">{{ line }}</span>
+                            </div>
+                            <span v-if="!contentLines(row.leader.content).length" class="idp-nd-cmp-empty">—</span>
+                          </template>
+                          <span v-else class="idp-nd-cmp-empty">{{ group.hasLeader ? '（未填）' : '没选择' }}</span>
+                        </td>
+                      </tr>
+                      <!-- 字段 2：衡量标准 -->
+                      <tr class="idp-nd-cmp-row">
+                        <td class="col-field">衡量标准</td>
+                        <td class="col-cell">
+                          <div v-if="row.self" class="idp-nd-cmp-view-measure">{{ row.self.measure || '—' }}</div>
+                          <span v-else class="idp-nd-cmp-empty">{{ group.hasSelf ? '（未填）' : '没选择' }}</span>
+                        </td>
+                        <td class="col-cell">
+                          <div v-if="row.leader" class="idp-nd-cmp-view-measure">{{ row.leader.measure || '—' }}</div>
+                          <span v-else class="idp-nd-cmp-empty">{{ group.hasLeader ? '（未填）' : '没选择' }}</span>
+                        </td>
+                      </tr>
+                      <!-- 字段 3：责任人 -->
+                      <tr class="idp-nd-cmp-row">
+                        <td class="col-field">责任人</td>
+                        <td class="col-cell">
+                          <div v-if="row.self" class="idp-nd-cmp-view-owners">{{ ownersStr(row.self) }}</div>
+                          <span v-else class="idp-nd-cmp-empty">{{ group.hasSelf ? '（未填）' : '没选择' }}</span>
+                        </td>
+                        <td class="col-cell">
+                          <div v-if="row.leader" class="idp-nd-cmp-view-owners">{{ ownersStr(row.leader) }}</div>
+                          <span v-else class="idp-nd-cmp-empty">{{ group.hasLeader ? '（未填）' : '没选择' }}</span>
+                        </td>
+                      </tr>
+                      <!-- 字段 4：计划完成时间 -->
+                      <tr class="idp-nd-cmp-row">
+                        <td class="col-field">计划完成时间</td>
+                        <td class="col-cell">
+                          <div v-if="row.self" class="idp-nd-cmp-view-date">{{ row.self.dueDate || '—' }}</div>
+                          <span v-else class="idp-nd-cmp-empty">{{ group.hasSelf ? '（未填）' : '没选择' }}</span>
+                        </td>
+                        <td class="col-cell">
+                          <div v-if="row.leader" class="idp-nd-cmp-view-date">{{ row.leader.dueDate || '—' }}</div>
+                          <span v-else class="idp-nd-cmp-empty">{{ group.hasLeader ? '（未填）' : '没选择' }}</span>
+                        </td>
+                      </tr>
+                    </template>
+                  </template>
+                </tbody>
+              </table>
             </div>
-            <div class="idp-nd-merge-col">
-              <p class="idp-nd-empty">双方都还没提交草稿</p>
-            </div>
           </template>
+          <p v-else class="idp-nd-empty">双方都还没提交草稿</p>
         </div>
       </template>
 
@@ -359,82 +428,177 @@
             </div>
           </div>
         </template>
-        <div v-else class="idp-nd-merge-grid">
-          <!-- 顶部列头：本人/上级/合并后各占一列（合并生效必有终稿，列头不需要占位态） -->
-          <div class="idp-nd-merge-col">
-            <h5 class="idp-nd-merge-col-title">
-              <template v-if="mergeSlot(1)">本人「{{ mergeSlot(1)!.authorName }}」</template>
-              <template v-else>本人</template>
-            </h5>
-          </div>
-          <div class="idp-nd-merge-col">
-            <h5 class="idp-nd-merge-col-title">
-              <template v-if="mergeSlot(2)">上级「{{ mergeSlot(2)!.authorName }}」</template>
-              <template v-else>上级</template>
-            </h5>
-          </div>
-          <div class="idp-nd-merge-col idp-nd-merge-col-final">
-            <h5 class="idp-nd-merge-col-title">合并后</h5>
-          </div>
-          <!-- 全集对齐（mergeAlignedBlocks）：大类 × 能力项固定全列，
-               三格同能力项同行对齐，没填显「没选择」，没合并显「未合并」，不采用行显「不采用」 -->
-          <template v-for="block in mergeAlignedBlocks" :key="block.cat">
-            <h6 class="idp-nd-cat-title idp-nd-cat-title-span">{{ CAT_NAMES[block.cat] }} ({{ block.cat }})</h6>
-            <template v-for="item in block.items" :key="item.itemName">
-              <p class="idp-nd-group-title idp-nd-group-title-span">{{ item.itemName }}</p>
-              <div class="idp-nd-merge-col idp-nd-merge-side is-my">
-                <template v-if="item.myRows.length">
-                  <div v-for="(row, ri) in item.myRows" :key="ri" class="idp-nd-rowcard">
-                    <p class="idp-nd-rowcard-content">{{ row.content }}</p>
-                    <div class="idp-nd-rowcard-meta">
-                      <span>衡量标准：{{ row.measure || '—' }}</span>
-                      <span v-if="row.dueDate">完成时间：{{ row.dueDate }}</span>
-                    </div>
-                    <p class="idp-nd-rowcard-owners">责任人：{{ ownersStr(row) }}</p>
-                  </div>
-                </template>
-                <p v-else class="idp-nd-empty">没选择</p>
-              </div>
-              <div class="idp-nd-merge-col idp-nd-merge-side is-leader">
-                <template v-if="item.leaderRows.length">
-                  <div v-for="(row, ri) in item.leaderRows" :key="ri" class="idp-nd-rowcard">
-                    <p class="idp-nd-rowcard-content">{{ row.content }}</p>
-                    <div class="idp-nd-rowcard-meta">
-                      <span>衡量标准：{{ row.measure || '—' }}</span>
-                      <span v-if="row.dueDate">完成时间：{{ row.dueDate }}</span>
-                    </div>
-                    <p class="idp-nd-rowcard-owners">责任人：{{ ownersStr(row) }}</p>
-                  </div>
-                </template>
-                <p v-else class="idp-nd-empty">没选择</p>
-              </div>
-              <!-- 合并后：终稿全部行（不采用也列出，只标不采用），淡褐底=最终结果 -->
-              <div class="idp-nd-merge-col idp-nd-merge-col-final">
-                <template v-if="item.mergedRows.length">
-                  <div v-for="(row, ri) in item.mergedRows" :key="ri"
-                       class="idp-nd-rowcard" :class="{ 'is-dropped': row.adopted === 0 }">
-                    <template v-if="row.adopted !== 0">
-                      <p class="idp-nd-rowcard-content">{{ row.content }}</p>
-                      <div class="idp-nd-rowcard-meta">
-                        <span>衡量标准：{{ row.measure || '—' }}</span>
-                        <span v-if="row.dueDate">完成时间：{{ row.dueDate }}</span>
-                      </div>
-                      <p class="idp-nd-rowcard-owners">
-                        责任人：{{ ownersStr(row) }}
-                        <span class="idp-nd-rowcard-status" :class="TASK_STATUS[row.status ?? 0]?.cls">{{ TASK_STATUS[row.status ?? 0]?.name }}</span>
-                      </p>
+        <div v-else class="idp-nd-fill-cmp">
+          <!-- 顶部说明：本人/上级提交信息 + 合并时间（2026-12-21 用户定，版式对齐对比合并页） -->
+          <p class="idp-nd-fill-cmp-meta">
+            <span class="is-my">
+              <template v-if="mergeSlot(1)">本人「{{ mergeSlot(1)!.authorName }}」 · 提交于 {{ fmtTime(mergeSlot(1)!.submitTime) }}</template>
+              <template v-else>本人（尚未提交）</template>
+            </span>
+            <span class="is-leader">
+              <template v-if="mergeSlot(2)">上级「{{ mergeSlot(2)!.authorName }}」 · 提交于 {{ fmtTime(mergeSlot(2)!.submitTime) }}</template>
+              <template v-else>上级（尚未提交）</template>
+            </span>
+            <span v-if="plan?.mergedTime">合并于 {{ fmtTime(plan.mergedTime) }}</span>
+          </p>
+          <!-- 版式对齐对比合并页（2026-12-21 用户定）：能力项块 → 721类别（同类合并）→ 字段分行；
+               本人稿/上级稿/终稿同字段同行对齐；终稿最后一行带明细状态；不采用行灰化标「不采用」 -->
+          <template v-if="mergeCompareBlocks.length">
+            <div v-for="block in mergeCompareBlocks" :key="block.itemName" class="idp-nd-cmp-block">
+              <h3 class="idp-nd-cmp-title">{{ block.itemName }}</h3>
+              <table class="idp-nd-cmp-table is-merge">
+                <colgroup>
+                  <col class="col-cat" />
+                  <col class="col-field" />
+                  <col class="col-self" />
+                  <col class="col-leader" />
+                  <col class="col-final" />
+                </colgroup>
+                <thead>
+                  <tr>
+                    <th>721类别</th>
+                    <th>字段</th>
+                    <th>本人稿</th>
+                    <th>上级稿</th>
+                    <th class="is-final">终稿</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <template v-for="group in block.groups" :key="group.category">
+                    <template v-for="(row, rIdx) in group.rows" :key="rIdx">
+                      <!-- 字段 1：具体行动/学习内容 -->
+                      <tr class="idp-nd-cmp-row is-content">
+                        <td v-if="rIdx === 0" :rowspan="group.rows.length * 5" class="col-cat">
+                          <span class="idp-nd-cmp-cat-tag" :class="`is-cat-${group.category}`">
+                            {{ CAT_NAMES[CAT_CHAR[group.category]] }} ({{ CAT_CHAR[group.category] }})
+                          </span>
+                        </td>
+                        <td class="col-field">具体行动/学习内容</td>
+                        <td class="col-cell">
+                          <template v-if="row.self">
+                            <div
+                              v-for="(line, li) in contentLines(row.self.content)"
+                              :key="li"
+                              class="idp-nd-cmp-content-line"
+                            >
+                              <span class="idp-nd-cmp-content-no">{{ li + 1 }}.</span>
+                              <span class="idp-nd-cmp-content-text">{{ line }}</span>
+                            </div>
+                            <span v-if="!contentLines(row.self.content).length" class="idp-nd-cmp-empty">—</span>
+                          </template>
+                          <span v-else class="idp-nd-cmp-empty">{{ group.hasSelf ? '（未填）' : '没选择' }}</span>
+                        </td>
+                        <td class="col-cell">
+                          <template v-if="row.leader">
+                            <div
+                              v-for="(line, li) in contentLines(row.leader.content)"
+                              :key="li"
+                              class="idp-nd-cmp-content-line"
+                            >
+                              <span class="idp-nd-cmp-content-no">{{ li + 1 }}.</span>
+                              <span class="idp-nd-cmp-content-text">{{ line }}</span>
+                            </div>
+                            <span v-if="!contentLines(row.leader.content).length" class="idp-nd-cmp-empty">—</span>
+                          </template>
+                          <span v-else class="idp-nd-cmp-empty">{{ group.hasLeader ? '（未填）' : '没选择' }}</span>
+                        </td>
+                        <td class="col-cell is-final" :class="{ 'is-dropped': row.merged?.adopted === 0 }">
+                          <template v-if="row.merged && row.merged.adopted !== 0">
+                            <div
+                              v-for="(line, li) in contentLines(row.merged.content)"
+                              :key="li"
+                              class="idp-nd-cmp-content-line"
+                            >
+                              <span class="idp-nd-cmp-content-no">{{ li + 1 }}.</span>
+                              <span class="idp-nd-cmp-content-text">{{ line }}</span>
+                            </div>
+                            <span v-if="!contentLines(row.merged.content).length" class="idp-nd-cmp-empty">—</span>
+                          </template>
+                          <span v-else-if="row.merged" class="idp-nd-cmp-empty is-dropped-note">不采用</span>
+                          <span v-else class="idp-nd-cmp-empty">{{ group.hasMerged ? '（未填）' : '未合并' }}</span>
+                        </td>
+                      </tr>
+                      <!-- 字段 2：衡量标准 -->
+                      <tr class="idp-nd-cmp-row">
+                        <td class="col-field">衡量标准</td>
+                        <td class="col-cell">
+                          <div v-if="row.self" class="idp-nd-cmp-view-measure">{{ row.self.measure || '—' }}</div>
+                          <span v-else class="idp-nd-cmp-empty">{{ group.hasSelf ? '（未填）' : '没选择' }}</span>
+                        </td>
+                        <td class="col-cell">
+                          <div v-if="row.leader" class="idp-nd-cmp-view-measure">{{ row.leader.measure || '—' }}</div>
+                          <span v-else class="idp-nd-cmp-empty">{{ group.hasLeader ? '（未填）' : '没选择' }}</span>
+                        </td>
+                        <td class="col-cell is-final" :class="{ 'is-dropped': row.merged?.adopted === 0 }">
+                          <div v-if="row.merged && row.merged.adopted !== 0" class="idp-nd-cmp-view-measure">{{ row.merged.measure || '—' }}</div>
+                          <span v-else class="idp-nd-cmp-empty">—</span>
+                        </td>
+                      </tr>
+                      <!-- 字段 3：责任人 -->
+                      <tr class="idp-nd-cmp-row">
+                        <td class="col-field">责任人</td>
+                        <td class="col-cell">
+                          <div v-if="row.self" class="idp-nd-cmp-view-owners">{{ ownersStr(row.self) }}</div>
+                          <span v-else class="idp-nd-cmp-empty">{{ group.hasSelf ? '（未填）' : '没选择' }}</span>
+                        </td>
+                        <td class="col-cell">
+                          <div v-if="row.leader" class="idp-nd-cmp-view-owners">{{ ownersStr(row.leader) }}</div>
+                          <span v-else class="idp-nd-cmp-empty">{{ group.hasLeader ? '（未填）' : '没选择' }}</span>
+                        </td>
+                        <td class="col-cell is-final" :class="{ 'is-dropped': row.merged?.adopted === 0 }">
+                          <div v-if="row.merged && row.merged.adopted !== 0" class="idp-nd-cmp-view-owners">{{ ownersStr(row.merged) }}</div>
+                          <span v-else class="idp-nd-cmp-empty">—</span>
+                        </td>
+                      </tr>
+                      <!-- 字段 4：计划完成时间 -->
+                      <tr class="idp-nd-cmp-row">
+                        <td class="col-field">计划完成时间</td>
+                        <td class="col-cell">
+                          <div v-if="row.self" class="idp-nd-cmp-view-date">{{ row.self.dueDate || '—' }}</div>
+                          <span v-else class="idp-nd-cmp-empty">{{ group.hasSelf ? '（未填）' : '没选择' }}</span>
+                        </td>
+                        <td class="col-cell">
+                          <div v-if="row.leader" class="idp-nd-cmp-view-date">{{ row.leader.dueDate || '—' }}</div>
+                          <span v-else class="idp-nd-cmp-empty">{{ group.hasLeader ? '（未填）' : '没选择' }}</span>
+                        </td>
+                        <td class="col-cell is-final" :class="{ 'is-dropped': row.merged?.adopted === 0 }">
+                          <div v-if="row.merged && row.merged.adopted !== 0" class="idp-nd-cmp-view-date">{{ row.merged.dueDate || '—' }}</div>
+                          <span v-else class="idp-nd-cmp-empty">—</span>
+                        </td>
+                      </tr>
+                      <!-- 字段 5：状态（终稿明细状态；不采用行标「不采用」） -->
+                      <tr class="idp-nd-cmp-row">
+                        <td class="col-field">状态</td>
+                        <td class="col-cell">
+                          <span class="idp-nd-cmp-empty">—</span>
+                        </td>
+                        <td class="col-cell">
+                          <span class="idp-nd-cmp-empty">—</span>
+                        </td>
+                        <td class="col-cell is-final" :class="{ 'is-dropped': row.merged?.adopted === 0 }">
+                          <template v-if="row.merged && row.merged.adopted !== 0">
+                            <span class="idp-nd-cmp-status" :class="TASK_STATUS[row.merged.status ?? 0]?.cls">
+                              {{ TASK_STATUS[row.merged.status ?? 0]?.name }}
+                            </span>
+                          </template>
+                          <span v-else-if="row.merged" class="idp-nd-cmp-empty is-dropped-note">不采用</span>
+                          <span v-else class="idp-nd-cmp-empty">—</span>
+                        </td>
+                      </tr>
                     </template>
-                    <p v-else class="idp-nd-rowcard-dropped">不采用</p>
-                  </div>
-                </template>
-                <p v-else class="idp-nd-empty">未合并</p>
-              </div>
-            </template>
+                  </template>
+                </tbody>
+              </table>
+            </div>
           </template>
+          <p v-else class="idp-nd-empty">尚未合并</p>
         </div>
       </template>
 
-      <!-- 执行跟踪：按复盘区间（二级节点）展示任务块状卡片，点区间小点同样落到这里 -->
+      <!-- 执行跟踪（2026-12-21 用户定，PC 改列表版式对齐复盘页）：
+           能力项（同能力项合并）| 类别（彩色）| 具体行动/学习内容（带序号多行）| 复盘（必填）| 状态（必填，默认进行中）；
+           已复盘区间全部只读；未复盘且本人可复盘 = 与复盘页一致的填写（复盘/状态/整体总结），就地提交；
+           未复盘但不可复盘（上级/HR/非我的发展入口）= 只读展示当前任务集。手机端紧凑模式保持卡片 -->
       <template v-if="stageKey === 'track'">
         <template v-if="selectedReview">
           <div class="idp-nd-card">
@@ -444,44 +608,147 @@
               <span :class="periodCls(selectedReview)" class="idp-nd-track-state">{{ periodName(selectedReview) }}</span>
               <span class="idp-nd-draft-time">任务 {{ selectedReview.taskDone }}/{{ selectedReview.taskTotal }} 完成</span>
               <el-button
-                v-if="selectedReview.canSelfReview"
+                v-if="!readonly && compact && selectedReview.canSelfReview"
                 link type="primary"
                 class="idp-nd-track-review-btn"
                 @click="goReview(selectedReview)"
               >复盘</el-button>
-            </h4>
-            <!-- 任务卡片：与填报页发展计划行卡同款字段 -->
-            <div v-if="trackTasks(selectedReview).length" class="idp-nd-track-cards">
-              <div v-for="t in trackTasks(selectedReview)" :key="t.taskId" class="idp-nd-track-card">
-                <div class="idp-nd-track-card-top">
-                  <span class="idp-nd-track-item">{{ t.itemName }}</span>
-                  <span class="idp-nd-track-status" :class="taskCls(t.status)">{{ taskName(t.status) }}</span>
-                </div>
-                <p class="idp-nd-track-content">{{ t.content }}</p>
-                <div class="idp-nd-track-meta">
-                  <span>衡量标准：{{ t.measure || '—' }}</span>
-                  <span>计划完成时间：{{ t.planDueDate || '—' }}</span>
-                  <span>责任人：{{ t.owners?.length ? t.owners.join('、') : '—' }}</span>
-                </div>
-                <!-- 本人/责任人填写的复盘内容 -->
-                <div v-if="t.selfResult != null || t.selfComment" class="idp-nd-track-fill">
-                  <span class="idp-nd-track-fill-tag">本人</span>
-                  <b :class="t.selfResult === 1 ? 'is-green' : 'is-blue'">{{ t.selfResult === 1 ? '✓ 已完成' : '○ 进行中' }}</b>
-                  <span v-if="t.selfComment">{{ t.selfComment }}</span>
-                </div>
-                <div v-for="c in respFills(selectedReview, t)" :key="c.reviewId" class="idp-nd-track-fill is-resp">
-                  <span class="idp-nd-track-fill-tag is-resp">责任人</span>
-                  <span>{{ c.name }}</span>
-                  <span v-if="c.comment">{{ c.comment }}</span>
+              </h4>
+            <!-- 手机端紧凑模式：保持卡片 -->
+            <template v-if="compact">
+              <div v-if="trackTasks(selectedReview).length" class="idp-nd-track-cards">
+                <div v-for="t in trackTasks(selectedReview)" :key="t.taskId" class="idp-nd-track-card">
+                  <div class="idp-nd-track-card-top">
+                    <span class="idp-nd-track-item">{{ t.itemName }}</span>
+                    <span class="idp-nd-track-status" :class="taskCls(t.status)">{{ taskName(t.status) }}</span>
+                  </div>
+                  <p class="idp-nd-track-content">{{ t.content }}</p>
+                  <div class="idp-nd-track-meta">
+                    <span>衡量标准：{{ t.measure || '—' }}</span>
+                    <span>计划完成时间：{{ t.planDueDate || '—' }}</span>
+                    <span>责任人：{{ t.owners?.length ? t.owners.join('、') : '—' }}</span>
+                  </div>
+                  <!-- 本人/责任人填写的复盘内容 -->
+                  <div v-if="t.selfResult != null || t.selfComment" class="idp-nd-track-fill">
+                    <span class="idp-nd-track-fill-tag">本人</span>
+                    <b :class="t.selfResult === 1 ? 'is-green' : 'is-blue'">{{ t.selfResult === 1 ? '✓ 已完成' : '○ 进行中' }}</b>
+                    <span v-if="t.selfComment">{{ t.selfComment }}</span>
+                  </div>
+                  <div v-for="c in respFills(selectedReview, t)" :key="c.reviewId" class="idp-nd-track-fill is-resp">
+                    <span class="idp-nd-track-fill-tag is-resp">责任人</span>
+                    <span>{{ c.name }}</span>
+                    <span v-if="c.comment">{{ c.comment }}</span>
+                  </div>
                 </div>
               </div>
-            </div>
-            <p v-else class="idp-nd-empty">本区间暂无任务</p>
-            <!-- 本人复盘时填的整体总结（可选字段，留空不显示） -->
-            <div v-if="selectedReview.selfReview?.content?.trim()" class="idp-nd-overall">
-              <h5 class="idp-nd-overall-title">整体总结</h5>
-              <p class="idp-nd-overall-text">{{ selectedReview.selfReview.content }}</p>
-            </div>
+              <p v-else class="idp-nd-empty">本区间暂无任务</p>
+              <!-- 本人复盘时填的整体总结（可选字段，留空不显示） -->
+              <div v-if="selectedReview.selfReview?.content?.trim()" class="idp-nd-overall">
+                <h5 class="idp-nd-overall-title">整体总结</h5>
+                <p class="idp-nd-overall-text">{{ selectedReview.selfReview.content }}</p>
+              </div>
+            </template>
+
+            <!-- PC：复盘页同款表格 -->
+            <template v-else>
+              <p v-if="trackRowEditable" class="idp-nd-track-tip">
+                复盘、状态必填；状态只填「完成 / 进行中」两态（默认进行中）；逾期与否由系统按计划完成日期自动判定。
+              </p>
+              <div v-if="trackFillLoading" class="idp-nd-empty">加载中…</div>
+              <el-table
+                v-else-if="trackTableRows.length"
+                :data="trackTableRows"
+                border
+                stripe
+                row-key="taskId"
+                class="idp-nd-track-table"
+                :class="{ 'is-hide-track': hideTrack }"
+                :span-method="trackSpanMethod"
+                :cell-class-name="trackCellClass"
+              >
+                <el-table-column label="能力项" width="110" class-name="col-mid">
+                  <template #default="{ row }">
+                    <span class="idp-nd-track-item-name">{{ row.itemName }}</span>
+                  </template>
+                </el-table-column>
+                <el-table-column label="类别" width="120" class-name="col-mid">
+                  <template #default="{ row }">
+                    <span class="idp-nd-cmp-cat-tag" :class="`is-cat-${row.category}`">
+                      {{ CAT_NAMES[CAT_CHAR[row.category]] }}
+                    </span>
+                  </template>
+                </el-table-column>
+                <el-table-column label="具体行动/学习内容" min-width="300">
+                  <template #default="{ row }">
+                    <div
+                      v-for="(line, li) in contentLines(row.content)"
+                      :key="li"
+                      class="idp-nd-cmp-content-line"
+                    >
+                      <span class="idp-nd-cmp-content-no">{{ li + 1 }}.</span>
+                      <span class="idp-nd-cmp-content-text">{{ line }}</span>
+                    </div>
+                    <span v-if="!contentLines(row.content).length">—</span>
+                  </template>
+                </el-table-column>
+                <el-table-column :label="trackRowEditable ? '复盘（必填）' : '复盘'" min-width="220">
+                  <template #default="{ row }">
+                    <el-input
+                      v-if="trackRowEditable"
+                      v-model="trackRows[row.taskId].comment"
+                      type="textarea"
+                      :autosize="{ minRows: 1, maxRows: 4 }"
+                      maxlength="500"
+                      placeholder="复盘说明：进展 / 延期原因等"
+                      :class="{ 'is-missing': trackIsMissing(row.taskId) }"
+                      @input="clearTrackMissing(row.taskId)"
+                    />
+                    <div v-else class="idp-nd-cmp-view-measure">{{ row.comment || '—' }}</div>
+                  </template>
+                </el-table-column>
+                <el-table-column :label="trackRowEditable ? '状态（必填）' : '状态'" width="130" class-name="col-mid">
+                  <template #default="{ row }">
+                    <el-select
+                      v-if="trackRowEditable"
+                      v-model="trackRows[row.taskId].result"
+                      style="width: 100px"
+                      size="small"
+                    >
+                      <el-option label="进行中" :value="0" />
+                      <el-option label="完成" :value="1" />
+                    </el-select>
+                    <span v-else class="idp-nd-track-status-text">{{ trackReadonlyStatus(row) }}</span>
+                  </template>
+                </el-table-column>
+                <!-- 责任人评价列：仅该区间存在责任人评价内容时出现 -->
+                <el-table-column v-if="trackHasResponsible" label="责任人评价" min-width="200">
+                  <template #default="{ row }">
+                    <div v-for="c in row.respComments ?? []" :key="c.reviewId" class="idp-nd-track-resp">
+                      <span class="idp-nd-track-resp-name">{{ c.name }}</span>
+                      <span class="idp-nd-track-resp-text">{{ c.comment }}</span>
+                    </div>
+                    <span v-if="!(row.respComments?.length)">—</span>
+                  </template>
+                </el-table-column>
+              </el-table>
+              <p v-else class="idp-nd-empty">本区间暂无任务</p>
+
+              <!-- 整体总结：可复盘 = 和复盘页一样可填写；已复盘 = 只读展示 -->
+              <div v-if="trackRowEditable" class="idp-nd-overall-edit">
+                <span class="idp-nd-overall-label">整体总结（可选）</span>
+                <el-input v-model="trackSummary" type="textarea" :rows="3" maxlength="500" />
+                <div class="idp-nd-track-actions">
+                  <el-button type="primary" :loading="trackSubmitting" @click="submitTrackReview">提交复盘</el-button>
+                  <span class="idp-nd-track-note">
+                    提交后总进度 +1/N；未完成任务保留在当前任务集，下个区间复盘继续跟进。
+                  </span>
+                </div>
+              </div>
+              <div v-else-if="selectedReview.selfReview?.content?.trim()" class="idp-nd-overall">
+                <h5 class="idp-nd-overall-title">整体总结</h5>
+                <p class="idp-nd-overall-text">{{ selectedReview.selfReview.content }}</p>
+              </div>
+            </template>
           </div>
         </template>
         <p v-else-if="!periodDots.length" class="idp-nd-empty">该计划没有复盘区间</p>
@@ -568,9 +835,14 @@
  * 点击已到达节点展示该阶段动态记录，未到达节点不可点；复盘区间虚线框在执行阶段常驻。
  * 作废计划：进度条仍完整展示（走到哪一步停在哪），红点置尾。
  */
-import { computed, ref, watch } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import type { IdpDetailRow, IdpLogRow, IdpOwnerRef, IdpPeriodReviews, IdpPeriodRow, IdpPlanDetail, IdpTrackTaskRow } from '@/types/idp'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import IdpPlanDetailTable from '@/components/idp/IdpPlanDetailTable.vue'
+import { getIdpReviewFill, getIdpReviews, submitIdpReview } from '@/api/idp'
+import type { IdpDetailRow, IdpLogRow, IdpOwnerRef, IdpPeriodReviews, IdpPeriodRow, IdpPlanDetail, IdpReviewFillView, IdpTrackTaskRow } from '@/types/idp'
+
+const emit = defineEmits<{ reviewed: [] }>()
 
 const props = defineProps<{
   logs: IdpLogRow[] | null | undefined
@@ -588,6 +860,10 @@ const props = defineProps<{
   /** 「我的发展」个人链路：跳复盘时带回 ?bare=1 免菜单 + ?maskSelf=1 脱敏（2026-12-19 补链） */
   bare?: boolean
   maskSelf?: boolean
+  /** 隐藏顶部一级进度图（六节点进度条 + 指向时间轨的竖线箭头）；「我的复盘」页用，其余照旧 */
+  hideTrack?: boolean
+  /** 只读（「下属的计划」页用）：不出现任何操作入口（就地复盘、复盘按钮） */
+  readonly?: boolean
 }>()
 
 type NodeState = 'done' | 'current' | 'todo' | 'cancelled'
@@ -750,14 +1026,6 @@ const draftCards = computed(() =>
   })),
 )
 
-/**
- * 双方填写节点的固定槽位：本人/上级各占一列，没提交的给占位卡。
- * 为什么固定两列：布局不能随提交人数变化，否则一人提交时另一列消失、对照感没了。
- */
-const fillSlots = computed(() =>
-  [1, 2].map((role) => ({ role, draft: draftCards.value.find((d) => d.authorRole === role) ?? null })),
-)
-
 /** 合并生效节点按角色取草稿槽位：列位固定为 本人=1、上级=2，不随提交顺序变化 */
 const mergeSlot = (role: 1 | 2) => draftCards.value.find((d) => d.authorRole === role)
 
@@ -826,34 +1094,6 @@ const mergeAlignedBlocks = computed(() => {
 const mergeCompactBlocks = mergeAlignedBlocks
 
 /**
- * PC 双方填写节点全集对齐：大类（A/B/C 全列，不随草稿有无缺块）× 能力项（第一部分
- * 选定序全集，草稿里多出的历史手填项追加在末尾防丢行）生成格子，双方各自取行，
- * 没填就是空数组——模板显「没选择」。同一能力项在左右两列同行对齐，方便横向对比。
- */
-const fillAlignedBlocks = computed(() => {
-  const myBlocks = mergeSlot(1)?.blocks ?? []
-  const leaderBlocks = mergeSlot(2)?.blocks ?? []
-  // 能力项全集：先第一部分选定序，草稿独有的（历史手填）追加防丢
-  const orderOf = new Map<string, number>()
-  ;(plan.value?.planItems ?? []).forEach((p, i) => orderOf.set(p.itemName, i))
-  const names = [...new Set<string>([
-    ...(plan.value?.planItems ?? []).map((p) => p.itemName),
-    ...myBlocks.flatMap((b) => b.items.map((i) => i.itemName)),
-    ...leaderBlocks.flatMap((b) => b.items.map((i) => i.itemName)),
-  ])].sort((a, b) => (orderOf.get(a) ?? 1e9) - (orderOf.get(b) ?? 1e9))
-  if (!names.length) return []
-  // A/B/C 三块固定全列：某人某大类没填任何行，块内格子显「没选择」
-  return (['A', 'B', 'C'] as const).map((cat) => ({
-    cat,
-    items: names.map((itemName) => ({
-      itemName,
-      myRows: myBlocks.find((b) => b.cat === cat)?.items.find((i) => i.itemName === itemName)?.rows ?? [],
-      leaderRows: leaderBlocks.find((b) => b.cat === cat)?.items.find((i) => i.itemName === itemName)?.rows ?? [],
-    })),
-  }))
-})
-
-/**
  * 紧凑模式（移动端）双方填写节点：按 大类 → 能力项 把本人/上级两方对齐成一张卡。
  * 对齐键用 itemName；没提交或该能力项没填的一侧显示「未填写」。
  */
@@ -873,6 +1113,154 @@ const fillCompactBlocks = computed(() => {
     }))
     return { cat, items }
   })
+})
+
+/* —— 双方填写节点 · PC 对比合并版式（2026-12-21 用户定） —— */
+
+/** 类别数字 → A/B/C 字母（与 CAT_NAMES 配套） */
+const CAT_CHAR: Record<number, string> = { 1: 'A', 2: 'B', 3: 'C' }
+
+/** 具体行动/学习内容按换行拆行（序号只是显示，库里存的是换行分隔的整段文本） */
+const contentLines = (content?: string): string[] =>
+  (content ?? '').split('\n').map(s => s.trim()).filter(Boolean)
+
+/** 同能力项同类别内本人/上级按序配对（一端多出来的行另一侧为 null） */
+interface FillPairRow {
+  self: IdpDetailRow | null
+  leader: IdpDetailRow | null
+}
+interface FillCatGroup {
+  category: number
+  rows: FillPairRow[]
+  /** 这一侧在该能力项下是否填了这一类别（区分「没选择」和「（未填）」） */
+  hasSelf: boolean
+  hasLeader: boolean
+}
+interface FillCompareBlock {
+  itemName: string
+  groups: FillCatGroup[]
+}
+
+/**
+ * 双方填写节点对比版式数据（对齐对比合并页的 能力项 → 721类别 → 字段行 层级）：
+ * 只取草稿快照（drafts），不做终稿列；
+ * 同一（能力项, 类别）内本人/上级按序配对，剩余单侧行继续排在后面（一侧内容为 null）。
+ * 能力项顺序跟随第一部分选定序；块内类别 在岗历练 → 他人辅导 → 课堂学习。
+ */
+const fillCompareBlocks = computed<FillCompareBlock[]>(() => {
+  const draftOf = (role: 1 | 2) => plan.value?.drafts?.find(d => d.authorRole === role)
+  const byKey = new Map<string, { itemName: string; category: number; self: IdpDetailRow[]; leader: IdpDetailRow[] }>()
+  const push = (side: 'self' | 'leader', d: IdpDetailRow) => {
+    const k = `${d.itemName}|${d.category}`
+    const cell = byKey.get(k) ?? { itemName: d.itemName || '未命名', category: Number(d.category) || 1, self: [], leader: [] }
+    cell[side].push(d)
+    byKey.set(k, cell)
+  }
+  for (const d of draftOf(1)?.items ?? []) push('self', d)
+  for (const d of draftOf(2)?.items ?? []) push('leader', d)
+
+  const orderOf = new Map<string, number>()
+  ;(plan.value?.planItems ?? []).forEach((p, i) => orderOf.set(p.itemName, i))
+
+  const byItem = new Map<string, FillCatGroup[]>()
+  for (const cell of byKey.values()) {
+    const max = Math.max(cell.self.length, cell.leader.length)
+    const rows: FillPairRow[] = []
+    for (let i = 0; i < max; i++) {
+      rows.push({ self: cell.self[i] ?? null, leader: cell.leader[i] ?? null })
+    }
+    const group: FillCatGroup = {
+      category: cell.category,
+      rows,
+      hasSelf: cell.self.length > 0,
+      hasLeader: cell.leader.length > 0,
+    }
+    const list = byItem.get(cell.itemName) ?? []
+    list.push(group)
+    byItem.set(cell.itemName, list)
+  }
+  return [...byItem.entries()]
+    .map(([itemName, groups]) => ({
+      itemName,
+      orderId: orderOf.get(itemName) ?? 1e9,
+      groups: groups.sort((a, b) => a.category - b.category),
+    }))
+    .sort((a, b) => (a.orderId - b.orderId) || a.itemName.localeCompare(b.itemName, 'zh-Hans-CN'))
+    .map(({ itemName, groups }) => ({ itemName, groups }))
+})
+
+/* —— 合并生效节点 · PC 对比合并版式（2026-12-21 用户定） —— */
+
+/** 合并生效对比行：本人稿/上级稿/终稿三端配对（同能力项同类别按序配对，多出的一端为 null） */
+interface MergePairRow {
+  self: IdpDetailRow | null
+  leader: IdpDetailRow | null
+  merged: IdpDetailRow | null
+}
+interface MergeCatGroup {
+  category: number
+  rows: MergePairRow[]
+  hasSelf: boolean
+  hasLeader: boolean
+  hasMerged: boolean
+}
+interface MergeCompareBlock {
+  itemName: string
+  groups: MergeCatGroup[]
+}
+
+/**
+ * 合并生效节点对比版式数据：能力项 → 721类别 → 字段行（对齐对比合并页）。
+ * 三端来源：本人/上级草稿快照（drafts）+ 合并后的终稿明细（details，含 adopted=0 的不采用行）。
+ * 同一（能力项, 类别）内三端各自按序配对（草稿与终稿行数可能不同，按 max 补齐 null）；
+ * 能力项顺序跟随第一部分选定序；块内类别 在岗历练 → 他人辅导 → 课堂学习。
+ */
+const mergeCompareBlocks = computed<MergeCompareBlock[]>(() => {
+  const draftOf = (role: 1 | 2) => plan.value?.drafts?.find(d => d.authorRole === role)
+  const byKey = new Map<string, { itemName: string; category: number; self: IdpDetailRow[]; leader: IdpDetailRow[]; merged: IdpDetailRow[] }>()
+  const push = (side: 'self' | 'leader' | 'merged', d: IdpDetailRow) => {
+    const k = `${d.itemName}|${d.category}`
+    const cell = byKey.get(k) ?? { itemName: d.itemName || '未命名', category: Number(d.category) || 1, self: [], leader: [], merged: [] }
+    cell[side].push(d)
+    byKey.set(k, cell)
+  }
+  for (const d of draftOf(1)?.items ?? []) push('self', d)
+  for (const d of draftOf(2)?.items ?? []) push('leader', d)
+  for (const d of plan.value?.details ?? []) push('merged', d)
+
+  const orderOf = new Map<string, number>()
+  ;(plan.value?.planItems ?? []).forEach((p, i) => orderOf.set(p.itemName, i))
+
+  const byItem = new Map<string, MergeCatGroup[]>()
+  for (const cell of byKey.values()) {
+    const max = Math.max(cell.self.length, cell.leader.length, cell.merged.length)
+    const rows: MergePairRow[] = []
+    for (let i = 0; i < max; i++) {
+      rows.push({
+        self: cell.self[i] ?? null,
+        leader: cell.leader[i] ?? null,
+        merged: cell.merged[i] ?? null,
+      })
+    }
+    const group: MergeCatGroup = {
+      category: cell.category,
+      rows,
+      hasSelf: cell.self.length > 0,
+      hasLeader: cell.leader.length > 0,
+      hasMerged: cell.merged.length > 0,
+    }
+    const list = byItem.get(cell.itemName) ?? []
+    list.push(group)
+    byItem.set(cell.itemName, list)
+  }
+  return [...byItem.entries()]
+    .map(([itemName, groups]) => ({
+      itemName,
+      orderId: orderOf.get(itemName) ?? 1e9,
+      groups: groups.sort((a, b) => a.category - b.category),
+    }))
+    .sort((a, b) => (a.orderId - b.orderId) || a.itemName.localeCompare(b.itemName, 'zh-Hans-CN'))
+    .map(({ itemName, groups }) => ({ itemName, groups }))
 })
 
 /* —— 复盘区间链（执行跟踪节点展开） —— */
@@ -983,6 +1371,12 @@ const selectedReview = computed<IdpPeriodReviews | null>(() => {
   return props.reviews?.find((r) => r.periodNo === no) ?? null
 })
 
+/** 具体内容当前展示的区间号（仅执行跟踪节点下有效）：点选的区间，未点选 = 当前区间；二级时间轨据此加红箭头高亮 */
+const shownPeriodNo = computed<number | null>(() => {
+  if (stageKey.value !== 'track') return null
+  return selectedPeriodNo.value ?? currentPeriod.value?.periodNo ?? null
+})
+
 /** 区间状态+逾期 → 名称/色（两态模型：0 未复盘 / 1 已复盘；逾期另看 overdue） */
 const periodName = (p: Pick<IdpPeriodRow, 'status' | 'overdue'>) => periodStateName(p)
 const periodCls = (p: Pick<IdpPeriodRow, 'status' | 'overdue'>) => {
@@ -1003,6 +1397,218 @@ const respFills = (r: IdpPeriodReviews, t: IdpTrackTaskRow) => {
   return (r.responsibleReviews ?? [])
     .filter((h) => map[h.reviewId])
     .map((h) => ({ reviewId: h.reviewId, name: h.displayName ?? h.reviewerName, comment: map[h.reviewId] }))
+}
+
+/* —— 执行跟踪 · PC 复盘列表版式（2026-12-21 用户定，对齐复盘页） —— */
+
+/** 表格行统一形状（可复盘=来自复盘填写接口；只读=来自 trackTasks） */
+interface TrackTableRow {
+  taskId: number
+  itemName: string
+  category: number
+  content: string
+  /** 已复盘/可复盘时的说明（只读展示用；可编辑走 trackRows） */
+  comment?: string
+  /** 已复盘时的本人两态结果：0 进行中 / 1 完成（未复盘为 null） */
+  selfResult?: number | null
+  /** 任务当前状态（未复盘只读时展示用） */
+  status?: number
+  /** 该任务的责任人评价（只读展示；无评价为空数组） */
+  respComments?: { reviewId: number; name: string; comment: string }[]
+}
+
+/** 可复盘区间的复盘填写数据（复用复盘页同一接口，任务集一致） */
+const trackFill = ref<IdpReviewFillView | null>(null)
+const trackFillLoading = ref(false)
+const trackRows = reactive<Record<number, { result: 0 | 1; comment?: string }>>({})
+const trackSummary = ref('')
+const trackMissing = ref<Set<number>>(new Set())
+const trackSubmitting = ref(false)
+
+/** 可编辑（未复盘 + 本人可复盘 + 已拿到填写数据 + 未提交）：与复盘页一致的填写态 */
+const trackRowEditable = computed(() => {
+  const r = selectedReview.value
+  if (props.compact || !r || props.readonly) return false
+  return !!r.canSelfReview && !r.selfReview && !!trackFill.value && !trackFill.value.submitted
+})
+
+/** 表格行：可编辑时用复盘填写接口的任务（与复盘页同口径），否则用 trackTasks 只读展示 */
+const trackTableRows = computed<TrackTableRow[]>(() => {
+  const r = selectedReview.value
+  if (!r) return []
+  const base: TrackTableRow[] = trackRowEditable.value
+    ? (trackFill.value?.tasks ?? []).map(t => ({
+        taskId: t.taskId,
+        itemName: t.itemName,
+        category: Number(t.category),
+        content: t.content,
+      }))
+    : trackTasks(r).map(t => ({
+        taskId: t.taskId,
+        itemName: t.itemName,
+        category: Number(t.category),
+        content: t.content,
+        comment: t.selfComment,
+        selfResult: t.selfResult ?? null,
+        status: t.status,
+        respComments: respFills(r, t),
+      }))
+  // 排序同复盘页：能力项按首次出现顺序，同能力项下按类别 在岗历练 → 他人辅导 → 课堂学习
+  const itemOrder = new Map<string, number>()
+  for (const t of base) if (!itemOrder.has(t.itemName)) itemOrder.set(t.itemName, itemOrder.size)
+  return [...base].sort((a, b) => {
+    const oa = itemOrder.get(a.itemName) ?? 0
+    const ob = itemOrder.get(b.itemName) ?? 0
+    if (oa !== ob) return oa - ob
+    return Number(a.category) - Number(b.category)
+  })
+})
+
+/** 该区间是否有责任人评价内容（有才显示「责任人评价」列） */
+const trackHasResponsible = computed(() =>
+  trackTableRows.value.some(r => (r.respComments?.length ?? 0) > 0),
+)
+
+/** 同能力项连续段（能力项列合并）：itemName → [起始下标, 跨度] */
+const trackItemSpans = computed(() => {
+  const spans = new Map<string, [number, number]>()
+  const list = trackTableRows.value
+  let i = 0
+  while (i < list.length) {
+    const name = list[i].itemName
+    let j = i + 1
+    while (j < list.length && list[j].itemName === name) j++
+    spans.set(name, [i, j - i])
+    i = j
+  }
+  return spans
+})
+
+const trackSpanMethod = ({ rowIndex, columnIndex }: { rowIndex: number; columnIndex: number }) => {
+  if (columnIndex !== 0) return [1, 1]
+  const row = trackTableRows.value[rowIndex]
+  if (!row) return [1, 1]
+  const span = trackItemSpans.value.get(row.itemName)
+  if (!span) return [1, 1]
+  const [start, count] = span
+  if (rowIndex === start) return [count, 1]
+  return [0, 0]
+}
+
+/** 能力项列（col-item，含跨行合并单元格）任何模式都不参与隔行底色；前两列非 hideTrack 时也固定白底（与复盘页同口径） */
+const trackCellClass = ({ columnIndex }: { columnIndex: number }) => {
+  if (columnIndex === 0) return 'col-item col-plain'
+  return columnIndex === 1 ? 'col-plain' : ''
+}
+
+const trackIsMissing = (taskId: number) =>
+  trackMissing.value.has(taskId) && !(trackRows[taskId]?.comment ?? '').trim()
+
+const clearTrackMissing = (taskId: number) => {
+  if (!trackMissing.value.has(taskId)) return
+  const next = new Set(trackMissing.value)
+  next.delete(taskId)
+  trackMissing.value = next
+}
+
+/** 只读展示的状态文案：已复盘按本人两态结果；未复盘展示任务当前状态 */
+const trackReadonlyStatus = (row: TrackTableRow) => {
+  if (row.selfResult != null) return row.selfResult === 1 ? '完成' : '进行中'
+  return taskName(row.status)
+}
+
+/** 选中区间 / 是否可复盘变化时，加载该区间复盘填写数据（仅 track 节点、PC、可复盘） */
+const loadTrackFill = async () => {
+  const r = selectedReview.value
+  const planId = props.plan?.id
+  trackFill.value = null
+  trackMissing.value = new Set()
+  if (props.compact || props.readonly || !planId || !r || !r.canSelfReview || r.selfReview) return
+  trackFillLoading.value = true
+  try {
+    const v = await getIdpReviewFill(planId, r.periodId)
+    trackFill.value = v
+    for (const t of v.tasks) {
+      trackRows[t.taskId] = { result: 0, comment: undefined }
+    }
+    trackSummary.value = ''
+  } catch {
+    trackFill.value = null
+  } finally {
+    trackFillLoading.value = false
+  }
+}
+
+watch(
+  () => [stageKey.value, selectedReview.value?.periodId, selectedReview.value?.canSelfReview, !!selectedReview.value?.selfReview],
+  () => { void loadTrackFill() },
+  { immediate: true },
+)
+
+/** 末区间提交前逾期提示（与复盘页同口径，允许无视继续提交） */
+const confirmTrackOverdueDebt = async (): Promise<boolean> => {
+  const r = selectedReview.value
+  const planId = props.plan?.id
+  if (!r || !planId) return false
+  try {
+    const reviews = await getIdpReviews(planId, props.maskSelf)
+    const isLast = reviews.periods.every(p => p.periodNo <= r.periodNo)
+    if (!isLast) return true
+    const debt = reviews.periods.filter(
+      p => p.status === 0 && p.periodId !== r.periodId && p.overdue === 1,
+    )
+    if (!debt.length) return true
+    const names = debt.map(p => `区间${p.periodNo}`).join('、')
+    await ElMessageBox.confirm(
+      `${names} 已过复盘截止日但还没提交复盘，先补上再提交本区间更好；也可以无视直接提交本区间（逾期状态各自落账）。`,
+      '还有逾期的复盘未提交',
+      { confirmButtonText: '直接提交本区间', cancelButtonText: '先不提交', type: 'warning' },
+    )
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** 就地提交复盘（与复盘页同校验：复盘说明必填、状态默认进行中） */
+const submitTrackReview = async () => {
+  const fill = trackFill.value
+  const r = selectedReview.value
+  const planId = props.plan?.id
+  if (!fill || !r || !planId) return
+  const bad = new Set<number>()
+  let firstLabel = ''
+  for (const t of fill.tasks) {
+    const row = trackRows[t.taskId]
+    if (!row || !(row.comment ?? '').trim()) {
+      bad.add(t.taskId)
+      if (!firstLabel) firstLabel = `${t.itemName}（${CAT_NAMES[CAT_CHAR[Number(t.category)]] ?? ''}）复盘说明未填`
+    }
+    if (row && row.result === undefined) row.result = 0
+  }
+  trackMissing.value = bad
+  if (bad.size) {
+    ElMessage.warning(firstLabel || '请填写每一条任务的复盘说明')
+    return
+  }
+  trackSubmitting.value = true
+  try {
+    if (!(await confirmTrackOverdueDebt())) return
+    await submitIdpReview(planId, {
+      periodId: fill.periodId,
+      content: trackSummary.value.trim() || undefined,
+      items: fill.tasks.map(t => ({
+        taskId: t.taskId,
+        result: trackRows[t.taskId].result,
+        comment: (trackRows[t.taskId].comment ?? '').trim(),
+      })),
+    })
+    ElMessage.success('复盘已提交')
+    trackFill.value = null
+    emit('reviewed')
+  } finally {
+    trackSubmitting.value = false
+  }
 }
 
 /* —— 计划结束节点（2026-12-17 归档全貌） —— */
@@ -1204,7 +1810,7 @@ const periodSummary = (p: PeriodDot) => {
   align-items: center;
   cursor: pointer;
   position: relative;
-  padding: 0 2px 2px;
+  padding: 0 2px 16px;
 }
 .idp-pg-rail-dot {
   position: relative;
@@ -1262,6 +1868,30 @@ const periodSummary = (p: PeriodDot) => {
 }
 .idp-pg-rail-item.is-overdue .idp-pg-rail-label {
   color: var(--color-danger, #f53f3f);
+}
+/* 具体内容当前展示的区间（2026-12-21 用户定）：圆点和文字整体下移一点，下方挂红色箭头，
+   和状态色（蓝=当前/绿=已复盘/红=逾期）叠加也能一眼分辨看的是哪一期 */
+.idp-pg-rail-item.is-selected {
+  padding-top: 4px;
+}
+.idp-pg-rail-item.is-selected .idp-pg-rail-label {
+  color: var(--color-text, #1d2129);
+  font-weight: 600;
+}
+.idp-pg-rail-item.is-selected.is-current .idp-pg-rail-label {
+  color: var(--color-primary, #2563eb);
+  font-weight: 600;
+}
+.idp-pg-rail-arrow {
+  position: absolute;
+  left: 50%;
+  bottom: 2px;
+  transform: translateX(-50%);
+  width: 0;
+  height: 0;
+  border-left: 5px solid transparent;
+  border-right: 5px solid transparent;
+  border-top: 7px solid var(--color-danger, #f53f3f);
 }
 .idp-pg-rail-flag {
   margin-top: 2px;
@@ -1611,6 +2241,23 @@ const periodSummary = (p: PeriodDot) => {
   margin-left: auto;
   font-size: 13px;
 }
+/* 责任人评价列（只读）：名 + 评语 */
+.idp-nd-track-resp {
+  font-size: 13px;
+  line-height: 1.5;
+}
+.idp-nd-track-resp + .idp-nd-track-resp {
+  margin-top: 4px;
+}
+.idp-nd-track-resp-name {
+  color: var(--color-text-muted, #86909c);
+  margin-right: 4px;
+}
+.idp-nd-track-resp-text {
+  color: var(--color-text, #1d2129);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
 /* 区间状态色（与详情页复盘块一致） */
 .st-off {
   color: var(--color-text-muted, #86909c);
@@ -1908,5 +2555,218 @@ const periodSummary = (p: PeriodDot) => {
   flex-shrink: 0;
   color: var(--color-primary, #2563eb);
   font-size: 12px;
+}
+
+/* 双方填写节点 · PC 对比版式（2026-12-21）：对齐对比合并页 能力项 → 721类别 → 字段行 */
+.idp-nd-fill-cmp-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 20px;
+  margin: 0 0 10px;
+  font-size: 12px;
+  color: var(--color-text-secondary, #4e5969);
+}
+.idp-nd-fill-cmp-meta .is-my { color: #1d4ed8; }
+.idp-nd-fill-cmp-meta .is-leader { color: #2e9e5b; }
+.idp-nd-cmp-block {
+  margin-bottom: 18px;
+}
+.idp-nd-cmp-title {
+  font-size: 16px;
+  font-weight: 600;
+  margin: 0 0 10px;
+  padding-left: 8px;
+  border-left: 3px solid var(--color-primary, #2563eb);
+  color: var(--color-text, #1d2129);
+}
+.idp-nd-cmp-table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  background: var(--color-card, #fff);
+  border: 1px solid var(--color-border, #e5e6eb);
+  border-radius: 8px;
+  overflow: hidden;
+  margin-bottom: 14px;
+}
+.idp-nd-cmp-table th,
+.idp-nd-cmp-table td {
+  border: 1px solid var(--color-border, #e5e6eb);
+  padding: 10px;
+  vertical-align: top;
+  text-align: left;
+  font-size: 13px;
+  word-break: break-word;
+}
+.idp-nd-cmp-table th {
+  background: var(--color-bg, #f5f7fa);
+  font-weight: 500;
+  color: var(--color-text-secondary, #4e5969);
+  text-align: center;
+}
+.idp-nd-cmp-table col.col-cat { width: 110px; }
+.idp-nd-cmp-table col.col-field { width: 120px; }
+.idp-nd-cmp-table td.col-cat {
+  vertical-align: middle;
+  text-align: left;
+}
+.idp-nd-cmp-table td.col-field {
+  font-size: 12px;
+  color: var(--color-text-secondary, #4e5969);
+  background: var(--color-bg, #f5f7fa);
+  line-height: 1.4;
+  vertical-align: middle;
+  text-align: left;
+}
+.idp-nd-cmp-row td { vertical-align: middle; }
+.idp-nd-cmp-row.is-content td:not(.col-field):not(.col-cat) {
+  vertical-align: top;
+}
+.idp-nd-cmp-cat-tag {
+  display: inline-block;
+  font-size: 12px;
+  padding: 2px 8px;
+  border-radius: 4px;
+  white-space: nowrap;
+}
+.idp-nd-cmp-cat-tag.is-cat-1 { color: #1d4ed8; background: #e8f1ff; }
+.idp-nd-cmp-cat-tag.is-cat-2 { color: #008c1e; background: #e8ffea; }
+.idp-nd-cmp-cat-tag.is-cat-3 { color: #d25f00; background: #fff7e8; }
+.idp-nd-cmp-content-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+.idp-nd-cmp-content-line:last-child { margin-bottom: 0; }
+.idp-nd-cmp-content-no {
+  flex-shrink: 0;
+  min-width: 16px;
+  font-size: 13px;
+  color: var(--color-text-secondary, #4e5969);
+  white-space: nowrap;
+}
+.idp-nd-cmp-content-text {
+  flex: 1;
+  min-width: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.idp-nd-cmp-view-measure,
+.idp-nd-cmp-view-owners,
+.idp-nd-cmp-view-date {
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--color-text, #1d2129);
+}
+.idp-nd-cmp-empty {
+  color: var(--color-text-muted, #86909c);
+  font-size: 12px;
+}
+
+/* 合并生效节点（5 列：721类别 | 字段 | 本人稿 | 上级稿 | 终稿）
+   终稿列淡蓝底突出最终结果；隐去列宽由 table-layout:fixed 剩余三等分 */
+.idp-nd-cmp-table.is-merge col.col-cat { width: 110px; }
+.idp-nd-cmp-table.is-merge col.col-field { width: 110px; }
+.idp-nd-cmp-table th.is-final { color: var(--color-primary, #2563eb); }
+.idp-nd-cmp-table td.is-final {
+  background: var(--color-primary-light, #eff4ff);
+}
+.idp-nd-cmp-table td.is-final.is-dropped {
+  background: var(--color-bg, #fafbfc);
+  opacity: 0.72;
+}
+.idp-nd-cmp-status {
+  display: inline-block;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.idp-nd-cmp-status.is-blue { color: var(--color-primary, #2563eb); }
+.idp-nd-cmp-status.is-green { color: var(--color-success, #00b42a); }
+.idp-nd-cmp-status.is-orange { color: var(--color-warning, #ff7d00); }
+.idp-nd-cmp-status.is-ink { color: var(--color-text, #1d2129); }
+.idp-nd-cmp-empty.is-dropped-note {
+  color: var(--color-text-secondary, #4e5969);
+}
+
+/* 执行跟踪节点 · PC 复盘列表版式（2026-12-21 用户定，对齐复盘页） */
+.idp-nd-track-tip {
+  font-size: 12px;
+  color: var(--color-text-muted, #86909c);
+  background: var(--color-bg, #f5f7fa);
+  border-radius: 6px;
+  padding: 8px 12px;
+  margin: 0 0 12px;
+}
+.idp-nd-track-table :deep(.el-table__cell) {
+  vertical-align: top;
+}
+.idp-nd-track-table :deep(td.col-mid),
+.idp-nd-track-table :deep(td.col-mid .cell) {
+  vertical-align: middle;
+  text-align: left;
+}
+.idp-nd-track-table :deep(.el-table__cell) .cell {
+  word-break: break-word;
+}
+/* 相邻行底色区分：斑马纹浅蓝 #e8f1fc；能力项列（col-item，含跨行合并单元格）任何模式都不参与隔行底色，
+   固定白底；非 hideTrack 时类别列（col-plain）也不参与；鼠标悬浮不变色。
+   hideTrack（复盘记录 / 我的复盘，隐藏顶部进度图）类别列跟其余列一起铺色 */
+.idp-nd-track-table {
+  --el-table-row-hover-bg-color: transparent;
+}
+/* 关掉 EP 的 td 背景过渡（el-table--enable-row-transition，1-99 行自动加）：
+   复盘节点切换时 row-key 复用行、相邻两节点行数不同（如 6↔5）会让条纹奇偶翻转，
+   background-color 0.25s 过渡结束后 Chromium 漏重绘，屏幕残留上一个节点的斑马纹
+   （DOM class/computedStyle 都对，只是像素没刷）；hover 底色本表已透明，无副作用 */
+.idp-nd-track-table :deep(.el-table__body td.el-table__cell) {
+  transition: none;
+}
+.idp-nd-track-table:not(.is-hide-track) :deep(.el-table__body tr.el-table__row--striped td.el-table__cell:not(.col-plain)) {
+  background: #e8f1fc;
+}
+.idp-nd-track-table:not(.is-hide-track) :deep(.el-table__body tr.el-table__row--striped td.el-table__cell.col-plain) {
+  background: #ffffff;
+}
+.idp-nd-track-table.is-hide-track :deep(.el-table__body tr.el-table__row--striped td.el-table__cell:not(.col-item)) {
+  background: #e8f1fc;
+}
+.idp-nd-track-table :deep(.el-table__body tr.el-table__row--striped td.el-table__cell.col-item) {
+  background: #ffffff;
+}
+.idp-nd-track-table :deep(.el-table__cell .cell) {
+  overflow: visible;
+  text-overflow: clip;
+  white-space: normal;
+}
+.idp-nd-track-table :deep(.el-textarea.is-missing .el-textarea__inner) {
+  box-shadow: 0 0 0 1px #f56c6c inset;
+}
+.idp-nd-track-item-name {
+  font-weight: 500;
+  color: var(--color-text, #1d2129);
+}
+.idp-nd-track-status-text {
+  font-size: 12px;
+  color: var(--color-text-secondary, #4e5969);
+}
+.idp-nd-overall-edit {
+  margin-top: 12px;
+}
+.idp-nd-overall-label {
+  display: block;
+  font-size: 13px;
+  color: var(--color-text-secondary, #4e5969);
+  margin-bottom: 6px;
+}
+.idp-nd-track-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 12px;
+}
+.idp-nd-track-note {
+  font-size: 12px;
+  color: var(--color-text-muted, #86909c);
 }
 </style>

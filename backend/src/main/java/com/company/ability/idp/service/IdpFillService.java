@@ -30,6 +30,12 @@ public interface IdpFillService {
     void submitDraft(Long planId, IdpFillDTO.DraftRequest req);
 
     /**
+     * 接口 6 附加：按能力项暂存（2026-12-19「保存本项」）。
+     * 只覆盖该能力项的暂存，不校验必填、不推进状态、不写 log；返回保存时间。
+     */
+    java.time.LocalDateTime cacheDraftItem(Long planId, IdpFillDTO.DraftCacheRequest req);
+
+    /**
      * 撤回（R8）：已提交、计划仍在状态 1 期间，本人/上级可撤回自己的提交重新编辑。
      * 每人限一次（驳回后新一轮重新计）；进入状态 2 后不可撤回。
      */

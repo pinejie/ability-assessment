@@ -110,6 +110,8 @@ export interface IdpDetailRow {
   content: string
   measure: string
   dueDate?: string
+  /** 实际完成日期（复盘标完成落库；未完成 null） */
+  finishDate?: string
   /** 尾逗号格式 [123,456,] */
   ownerIds: string
   owners: IdpOwnerRef[]
@@ -215,6 +217,14 @@ export interface IdpDraftItemRow {
   reviewNode?: string
 }
 
+/** 能力项级暂存（保存本项）：一个能力项一条，回显优先于正式草稿 */
+export interface IdpDraftCacheGroup {
+  itemId: number
+  /** 最近一次保存时间 yyyy-MM-dd HH:mm:ss */
+  updateTime?: string
+  items: IdpDraftItemRow[]
+}
+
 export interface IdpMyDraft {
   planId: number
   /** 1 本人 / 2 上级 */
@@ -224,6 +234,8 @@ export interface IdpMyDraft {
   /** R8：撤回是否还可用 */
   withdrawUsed: boolean
   items: IdpDraftItemRow[]
+  /** 能力项级暂存（2026-12-19）：按能力项保存的半成品 */
+  caches?: IdpDraftCacheGroup[]
   /** 能力项清单来自第一部分 */
   planItems: IdpPlanItemRow[]
   planStatus: IdpPlanStatus
@@ -492,6 +504,20 @@ export interface IdpDraftRequest {
   items: IdpDraftItemRequest[]
 }
 
+/** 能力项级暂存行（允许半成品：必填字段可缺省） */
+export interface IdpDraftCacheItemRequest {
+  category: IdpCategory
+  content?: string
+  measure?: string
+  dueDate?: string
+  ownerIds?: number[]
+}
+
+export interface IdpDraftCacheRequest {
+  itemId: number
+  items: IdpDraftCacheItemRequest[]
+}
+
 export interface IdpMergeRequest {
   items: IdpDraftItemRequest[]
   /** 未采用的行（留痕，不进正式计划） */
@@ -601,4 +627,15 @@ export interface IdpArchiveOwnerQuote {
   ownerName: string
   submitTime?: string
   comments: string[]
+}
+
+// ------------------------------------------------ 计划发起页（2026-12-22 新增）
+
+/** 计划发起页待发起人员行：泛微新入职 + HR 勾选要培养（后端数据源未就绪前列表为空） */
+export interface IdpPlanInitiateCandidateRow {
+  resourceId: number
+  name: string
+  companyName?: string
+  departmentName?: string
+  postName?: string
 }

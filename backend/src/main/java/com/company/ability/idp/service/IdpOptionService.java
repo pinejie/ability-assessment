@@ -1,6 +1,8 @@
 package com.company.ability.idp.service;
 
 import com.company.ability.idp.service.vo.IdpOptionVO;
+import com.company.ability.vo.PaModelVO;
+import com.company.ability.vo.PaPostVO;
 
 import java.util.List;
 
@@ -24,4 +26,15 @@ public interface IdpOptionService {
 
     /** 接口 17：发起选人（部门 → 人员，带岗位名/上级；限本维度培养对象用）。 */
     List<IdpOptionVO.CandidateRow> candidates(Long departmentId);
+
+    // ---------------- 填第一部分页的按计划取数（2026-12-19）：按计划所属维度查，不看浏览器当前维度 ----------------
+
+    /** 按计划取能力项候选（口径同 {@link #paItems(Long)}，对象=计划培养对象，维度=计划所属维度） */
+    IdpOptionVO.PaItemsResult paItemsForPlan(Long planId);
+
+    /** 按计划取岗位下拉（部门 + 通用岗位；口径同 PaPostService.listPosts + listGenericPosts） */
+    List<PaPostVO> postsForPlan(Long planId, Long departmentId, boolean genericOnly);
+
+    /** 按计划取岗位能力模型（口径同 PaModelService.getModel，维度=计划所属维度） */
+    PaModelVO postModelForPlan(Long planId, Long postId);
 }

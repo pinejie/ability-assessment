@@ -26,6 +26,8 @@ public final class IdpFillVO {
         private Boolean withdrawUsed;
         /** 本方草稿明细（未提交过为空列表） */
         private List<DraftItemRow> items;
+        /** 能力项级暂存（接口 6 附加，2026-12-19）：每个能力项一条，前端回填优先于草稿 */
+        private List<DraftCacheGroup> caches;
         /** 填写基础信息：能力项清单来自第一部分（双方共用） */
         private List<IdpPlanVO.PlanItemRow> planItems;
         /** 计划当前状态（前端判断能不能填） */
@@ -39,6 +41,14 @@ public final class IdpFillVO {
         private String leaderName;
         private String departmentName;
         private String postName;
+    }
+
+    /** 能力项级暂存（uf_idp_draft_cache 一行：能力项 + 该能力项的行数据 + 保存时间） */
+    @Data
+    public static class DraftCacheGroup {
+        private Long itemId;
+        private LocalDateTime updateTime;
+        private List<DraftItemRow> items;
     }
 
     /** 草稿明细行（detail_json 反序列化后的元素） */

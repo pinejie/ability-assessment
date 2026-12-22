@@ -182,52 +182,52 @@ const routes: RouteRecordRaw[] = [
     path: '/idp/plans/:id',
     name: 'IdpPlanDetail',
     component: () => import('@/views/idp/IdpPlanDetail.vue'),
-    // 2026-12-18 /idp/my 挂回菜单后，从「我的发展」进详情的高亮应落在「我的发展」；
-    // 从「人才发展」列表进的落「人才发展」。这里不再指回列表页，让详情页归属由入口自然决定
-    meta: { title: '计划详情' },
+    // 2026-12-19 个人链路挂 IDP 外壳（IdpLayout，带「待办/我的计划/我的复盘/下属的计划」菜单）；
+    // ?bare=1 仍是裸页（门户挂载用，App.vue 访问级 bare 对所有页面生效）
+    meta: { title: '计划详情', idp: true },
   },
   {
     // 上级填第一部分（计划目标 + 能力项选定）
     path: '/idp/plans/:id/part1',
     name: 'IdpPart1Fill',
     component: () => import('@/views/idp/IdpPart1Fill.vue'),
-    meta: { title: '填写第一部分', bare: true },
+    meta: { title: '填写第一部分', idp: true },
   },
   {
     // 双方填行动计划（本人/上级同一页面，按 draft.authorRole 分视角）
+    // 2026-12-19 用户定：表格列表版（IdpFillTable）为唯一填写页，旧折叠卡片版已删除
     path: '/idp/plans/:id/fill',
     name: 'IdpFill',
-    component: () => import('@/views/idp/IdpFill.vue'),
-    meta: { title: '填写行动计划', bare: true },
+    component: () => import('@/views/idp/IdpFillTable.vue'),
+    meta: { title: '发展计划填写', noDimension: true, idp: true },
   },
   {
     // 上级三列裁决合并
     path: '/idp/plans/:id/merge',
     name: 'IdpMerge',
     component: () => import('@/views/idp/IdpMerge.vue'),
-    meta: { title: '合并终稿', bare: true },
+    meta: { title: '合并终稿', idp: true },
   },
   {
     // 本人区间复盘（?periodId= 定区间，缺省取当前复盘节点）
     path: '/idp/reviews/:planId',
     name: 'IdpReview',
     component: () => import('@/views/idp/IdpReview.vue'),
-    meta: { title: '区间复盘', bare: true },
+    meta: { title: '区间复盘', idp: true },
   },
   {
     // 责任人待评列表（入口页）：批次卡片 → 点「去评价」进批次填写页
-    // 2026-12-19 标 bare：评价人是责任人个人视角，与流程页同口径整页展示
     path: '/idp/responsible',
     name: 'IdpResponsible',
     component: () => import('@/views/idp/IdpResponsible.vue'),
-    meta: { title: '待评价', noDimension: true, bare: true },
+    meta: { title: '待评价', noDimension: true, idp: true },
   },
   {
     // 责任人评价批次填写页（PC 版 M5，2026-12-18）：一批一页，任务平铺一次评完
     path: '/idp/responsible/:planId/:triggerId',
     name: 'IdpResponsibleFill',
     component: () => import('@/views/idp/IdpResponsibleFill.vue'),
-    meta: { title: '评价任务进展', noDimension: true, bare: true },
+    meta: { title: '评价任务进展', noDimension: true, idp: true },
   },
   {
     // 我的发展（个人工作台，2026-12-18）：待办/我的计划/下属的计划按登录人取数，跨维度。
@@ -237,10 +237,52 @@ const routes: RouteRecordRaw[] = [
     path: '/idp/my',
     name: 'IdpMyDevelopment',
     component: () => import('@/views/idp/IdpMyDevelopment.vue'),
-    // 2026-12-19 用户定稿：纯个人页不带左侧菜单，标 bare 整页展示（菜单/门户地址不变）
-    meta: { title: '我的发展', noDimension: true, bare: true },
+    // 2026-12-19 IDP 独立菜单第一步：挂 IDP 专用外壳（IdpLayout，标题「IDP系统」）；
+    // ?bare=1 嵌入仍可免菜单（App.vue 访问级 bare 生效）
+    meta: { title: '我的发展', noDimension: true, idp: true },
   },
-
+  // IDP 独立菜单四页（2026-12-19 用户定）：待办 / 我的计划已接入原「我的发展」对应内容；
+  // 我的复盘 / 下属的计划仍是占位页（IdpPlaceholder，内容后续再做）
+  {
+    path: '/idp/todo',
+    name: 'IdpTodo',
+    component: () => import('@/views/idp/IdpTodoPage.vue'),
+    meta: { title: '待办', noDimension: true, idp: true },
+  },
+  {
+    path: '/idp/my-plans',
+    name: 'IdpMyPlans',
+    component: () => import('@/views/idp/IdpMyPlansPage.vue'),
+    meta: { title: '我的计划', noDimension: true, idp: true },
+  },
+  {
+    // 我的复盘（2026-12-21）：同「我的计划」按年份切换，缺省展示所选年份计划的进度监控内容（去掉顶部一级进度图）
+    path: '/idp/my-reviews',
+    name: 'IdpMyReviews',
+    component: () => import('@/views/idp/IdpMyReviewsPage.vue'),
+    meta: { title: '我的复盘', noDimension: true, idp: true },
+  },
+  {
+    // 下属的计划（2026-12-21）：版式同「我的计划」（下属 + 年份下拉 + 计划详情），整页只读
+    path: '/idp/sub-plans',
+    name: 'IdpSubPlans',
+    component: () => import('@/views/idp/IdpSubPlansPage.vue'),
+    meta: { title: '下属的计划', noDimension: true, idp: true },
+  },
+  {
+    // 下属的复盘（2026-12-22）：版式同「我的复盘」+ 下属下拉（下属 + 年份筛选），上级视角只读
+    path: '/idp/sub-reviews',
+    name: 'IdpSubReviews',
+    component: () => import('@/views/idp/IdpSubReviewsPage.vue'),
+    meta: { title: '下属的复盘', noDimension: true, idp: true },
+  },
+  {
+    // 计划发起（2026-12-22）：泛微新入职 + HR 勾选培养对象人员列表（分页）+ 发起计划入口，仅 HR
+    path: '/idp/plan-initiate',
+    name: 'IdpPlanInitiate',
+    component: () => import('@/views/idp/IdpPlanInitiatePage.vue'),
+    meta: { title: '计划发起', noDimension: true, idp: true },
+  },
   // 移动端 7 页（H5，全部 bare 整页自绘；落点 = 推送 mobile_url）
   {
     path: '/m/idp/plans',
@@ -394,6 +436,11 @@ router.beforeEach((to) => {
     return true
   }
   return redirectToSsoLogin(to.fullPath) ? false : { name: 'SsoError' }
+})
+
+// 浏览器标签标题：IDP 页面显示「IDP系统」，其余保持「能力测评系统」
+router.afterEach((to) => {
+  document.title = to.meta.idp === true ? 'IDP系统' : '能力测评系统'
 })
 
 export default router

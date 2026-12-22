@@ -478,6 +478,17 @@ CREATE TABLE IF NOT EXISTS uf_idp_draft (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS UX_idp_draft ON uf_idp_draft(plan_id, author_role);
 
+CREATE TABLE IF NOT EXISTS uf_idp_draft_cache (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    dimension_id BIGINT NOT NULL,
+    plan_id BIGINT NOT NULL,
+    author_role INT NOT NULL,
+    item_id BIGINT NOT NULL,
+    detail_json CLOB NOT NULL,
+    update_time TIMESTAMP DEFAULT SYSDATETIME() NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS UX_idp_draft_cache ON uf_idp_draft_cache(plan_id, author_role, item_id);
+
 CREATE TABLE IF NOT EXISTS uf_idp_detail (
     id BIGINT AUTO_INCREMENT PRIMARY KEY,
     dimension_id BIGINT NOT NULL,

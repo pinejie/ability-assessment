@@ -113,10 +113,11 @@ const goFill = (g: RespGroup) =>
 </script>
 
 <style scoped>
+/* 2026-12-19 挂进 IdpLayout：外层已有 24px 页边距，这里不再补内边距；
+   左右缩进与「待办」首页一致（铺满内容区，不再居中限宽） */
 .idp-resp {
-  max-width: 1100px;
-  margin: 0 auto;
-  padding: 20px 24px 40px;
+  width: 100%;
+  padding: 0 0 40px;
   box-sizing: border-box;
 }
 .idp-resp-head {

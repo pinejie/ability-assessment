@@ -1,17 +1,25 @@
 package com.company.ability.idp.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.company.ability.context.DimensionContext;
 import com.company.ability.entity.PaItem;
 import com.company.ability.entity.PaItemLevel;
 import com.company.ability.entity.PaPost;
 import com.company.ability.entity.PaSheet;
 import com.company.ability.entity.PaSheetItem;
+import com.company.ability.exception.BusinessException;
+import com.company.ability.idp.entity.IdpPlan;
+import com.company.ability.idp.mapper.IdpPlanMapper;
 import com.company.ability.idp.service.IdpOptionService;
 import com.company.ability.idp.service.vo.IdpOptionVO;
 import com.company.ability.mapper.PaItemLevelMapper;
 import com.company.ability.mapper.PaItemMapper;
 import com.company.ability.mapper.PaPostMapper;
+import com.company.ability.service.PaModelService;
+import com.company.ability.service.PaPostService;
 import com.company.ability.utils.PaItemLevelScale;
+import com.company.ability.vo.PaModelVO;
+import com.company.ability.vo.PaPostVO;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -44,6 +52,46 @@ public class IdpOptionServiceImpl implements IdpOptionService {
     private final PaPostMapper postMapper;
     private final PaItemMapper itemMapper;
     private final PaItemLevelMapper levelMapper;
+    private final IdpPlanMapper planMapper;
+    private final PaPostService paPostService;
+    private final PaModelService paModelService;
+
+    // ================================================================ 填第一部分页的按计划取数（2026-12-19）
+
+    /**
+     * 按计划 ID 找计划并把本次请求的维度切到计划自己的维度。
+     * 与 IdpPlanServiceImpl.requirePlan 同口径：填第一部分的是上级（通常没有维度授权），
+     * 浏览器当前维度也不一定对，所以取数必须按计划所属维度走，而不是按请求头。
+     */
+    private IdpPlan requirePlanSwitchDimension(Long planId) {
+        IdpPlan plan = planId == null ? null : planMapper.selectByIdIgnoreTenant(planId);
+        if (plan == null) {
+            throw new BusinessException(40904, "计划不存在");
+        }
+        if (plan.getDeleted() != null && plan.getDeleted() == 1) {
+            throw new BusinessException(40904, "计划不存在");
+        }
+        IdpPlanServiceImpl.switchToPlanDimension(plan);
+        return plan;
+    }
+
+    @Override
+    public IdpOptionVO.PaItemsResult paItemsForPlan(Long planId) {
+        IdpPlan plan = requirePlanSwitchDimension(planId);
+        return paItems(plan.getResourceId());
+    }
+
+    @Override
+    public List<PaPostVO> postsForPlan(Long planId, Long departmentId, boolean genericOnly) {
+        requirePlanSwitchDimension(planId);
+        return genericOnly ? paPostService.listGenericPosts() : paPostService.listPosts(departmentId);
+    }
+
+    @Override
+    public PaModelVO postModelForPlan(Long planId, Long postId) {
+        requirePlanSwitchDimension(planId);
+        return paModelService.getModel(postId);
+    }
 
     @Override
     public IdpOptionVO.PaItemsResult paItems(Long resourceId) {

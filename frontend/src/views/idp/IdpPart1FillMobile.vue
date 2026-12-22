@@ -19,8 +19,9 @@
       <div class="m-idp-card">
         <p class="m-idp-field-label">绩效目标（至少 1 条）</p>
         <div v-for="(_, i) in goals" :key="i" class="m-idp-goal-row">
+          <span class="m-idp-goal-idx">{{ i + 1 }}.</span>
           <input v-model="goals[i]" class="m-idp-native-input" maxlength="200"
-                 :placeholder="`目标 ${i + 1}`" :aria-label="`绩效目标 ${i + 1}`">
+                 placeholder="请填写绩效目标" :aria-label="`绩效目标 ${i + 1}`">
           <button v-if="goals.length > 1" class="m-idp-row-del"
                   :aria-label="`删除目标 ${i + 1}`" @click="goals.splice(i, 1)">删</button>
         </div>
@@ -92,9 +93,13 @@
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { getIdpPaItems, getIdpPlan, submitIdpPart1 } from '@/api/idp'
-import { listPaPosts } from '@/api/paPost'
-import { getPaModel } from '@/api/paModel'
+import {
+  getIdpPaItemsForPlan,
+  getIdpPlan,
+  getIdpPostModelForPlan,
+  listIdpPostsForPlan,
+  submitIdpPart1,
+} from '@/api/idp'
 import type { PaPostVO } from '@/types/paPost'
 import type { IdpPaItemRow, IdpPlanDetail } from '@/types/idp'
 
@@ -140,7 +145,8 @@ const levelsOf = (row: Row) =>
 /** 按岗位 id 加载能力模型 → 能力项候选（换岗位时清掉已选行，防跨岗位串数据） */
 const loadModelItems = async (postId: number, postName: string) => {
   try {
-    const model = await getPaModel(postId)
+    // 按计划取岗位能力模型（后端按计划所属维度查，不依赖浏览器当前维度）
+    const model = await getIdpPostModelForPlan(planId.value, postId)
     paItems.value = (model.items || [])
       .filter(it => it.status === 1 && it.levels.length >= 2)
       .map(it => ({
@@ -185,7 +191,7 @@ const load = async () => {
     if (detail.value.status === 0) {
       // 能力项候选：按培养对象自动匹配测评岗位（未配模型 → 上级必选岗位）
       try {
-        const res = await getIdpPaItems(detail.value.resourceId)
+        const res = await getIdpPaItemsForPlan(planId.value)
         if (res.paPostId && res.items.length) {
           paPostId.value = res.paPostId
           paPostName.value = res.postName ?? ''
@@ -194,13 +200,12 @@ const load = async () => {
       } catch { /* 匹配失败 → 走岗位选择 */ }
       if (needPostPick.value) {
         try {
-          // 该部门 + 通用岗位两个接口都拉，前端合并（同自动匹配口径）
+          // 该部门 + 通用岗位两个接口都拉，前端合并（同自动匹配口径）；均按计划取数
           const [deptPosts, genericPosts] = await Promise.all([
             detail.value.departmentId
-              ? listPaPosts(detail.value.departmentId).catch(() => [])
+              ? listIdpPostsForPlan(planId.value, detail.value.departmentId).catch(() => [])
               : Promise.resolve([]),
-            listPaPosts().then(all =>
-              all.filter(p => p.departmentId == null)).catch(() => []),
+            listIdpPostsForPlan(planId.value, undefined, true).catch(() => []),
           ])
           postOptions.value = [...deptPosts, ...genericPosts.filter(
             g => !deptPosts.some(d => d.id === g.id))]
@@ -336,8 +341,17 @@ const submit = async () => {
 }
 .m-idp-goal-row {
   display: flex;
+  align-items: flex-start;
   gap: 8px;
   margin-bottom: 8px;
+}
+/* 目标序号：按当前行位置实时算，增删自动重排（2026-12-19 用户定） */
+.m-idp-goal-idx {
+  flex: 0 0 auto;
+  min-width: 18px;
+  line-height: 40px;
+  font-size: 14px;
+  color: var(--color-text-secondary, #4e5969);
 }
 .m-idp-native-input {
   flex: 1;

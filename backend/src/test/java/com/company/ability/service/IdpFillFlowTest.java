@@ -20,6 +20,7 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 
@@ -282,6 +283,162 @@ class IdpFillFlowTest {
         PaTestData.loginAs(PaTestData.RATER_A, "wangjia");
         BusinessException e = assertThrows(BusinessException.class, () -> fillService.myDraft(planId));
         assertEquals(40903, e.getCode());
+    }
+
+    // ================================================================ 接口 6 附加：能力项级暂存（保存本项）
+
+    @Test
+    @DisplayName("暂存：半成品可存（不校验必填），myDraft 回显；不推进状态、不写 log、不动正式草稿")
+    void cacheDraftItemAllowsHalfFilled() {
+        advanceToBothFilling();
+        PaTestData.loginAs(SELF, "zhangbc");
+        IdpFillDTO.DraftCacheRequest req = new IdpFillDTO.DraftCacheRequest();
+        req.setItemId(paItemId);
+        // 故意只填类别，内容/衡量/时间/责任人全空 → 半成品也允许
+        IdpFillDTO.DraftItem partial = new IdpFillDTO.DraftItem();
+        partial.setItemId(paItemId);
+        partial.setItemName("前端乱写的名字");
+        partial.setTargetLevelName("前端乱写的等级");
+        partial.setCategory(2);
+        partial.setContent("");
+        partial.setMeasure("");
+        req.setItems(List.of(partial));
+
+        LocalDateTime savedAt = fillService.cacheDraftItem(planId, req);
+        assertNotNull(savedAt);
+
+        assertEquals(1, statusOf(planId), "暂存不推进状态");
+        assertEquals(0, count("SELECT COUNT(*) FROM uf_idp_draft WHERE plan_id = " + planId
+                + " AND author_role = 1"), "暂存不写正式草稿");
+        assertEquals(0, count("SELECT COUNT(*) FROM uf_idp_log WHERE plan_id = " + planId
+                + " AND action = '暂存'"), "暂存不写 log");
+        // 名称/等级以 plan_item 快照为准（不接受前端改写）
+        assertTrue(jdbc.queryForObject(
+                "SELECT detail_json FROM uf_idp_draft_cache WHERE plan_id = ? AND author_role = 1",
+                String.class, planId).contains("沟通能力"));
+        assertFalse(jdbc.queryForObject(
+                "SELECT detail_json FROM uf_idp_draft_cache WHERE plan_id = ? AND author_role = 1",
+                String.class, planId).contains("前端乱写的等级"));
+
+        IdpFillVO.MyDraft mine = fillService.myDraft(planId);
+        assertEquals(1, mine.getCaches().size());
+        assertEquals(paItemId, mine.getCaches().get(0).getItemId());
+        assertNotNull(mine.getCaches().get(0).getUpdateTime());
+        assertEquals(1, mine.getCaches().get(0).getItems().size());
+        assertEquals(2, mine.getCaches().get(0).getItems().get(0).getCategory());
+        assertEquals("沟通能力", mine.getCaches().get(0).getItems().get(0).getItemName());
+
+        // 互不可见：上级看不到本人的暂存
+        PaTestData.loginAs(LEADER, "u" + LEADER);
+        assertEquals(0, fillService.myDraft(planId).getCaches().size());
+    }
+
+    @Test
+    @DisplayName("暂存：按能力项各存各的，重复保存只覆盖该能力项")
+    void cacheDraftItemIsolatesByItem() {
+        advanceToBothFilling();
+        long secondItemId = data.item(modelService, postIdOf(), categoryIdOf(), "协作能力", "50", 1, 0);
+        // 第二个能力项挂进第一部分（能力项清单）
+        jdbc.update("INSERT INTO uf_idp_plan_item (dimension_id, plan_id, sort, item_id, item_name,"
+                        + " target_level_name) VALUES (?, ?, 2, ?, '协作能力', '优秀')",
+                PaTestData.DIM, planId, secondItemId);
+        PaTestData.loginAs(SELF, "zhangbc");
+
+        fillService.cacheDraftItem(planId, cacheReq(paItemId, "A 稿"));
+        fillService.cacheDraftItem(planId, cacheReq(secondItemId, "B 稿"));
+        assertEquals(2, count("SELECT COUNT(*) FROM uf_idp_draft_cache WHERE plan_id = " + planId
+                + " AND author_role = 1"), "两个能力项各一行");
+
+        // 再存第一项：只覆盖第一项，第二项原样保留
+        fillService.cacheDraftItem(planId, cacheReq(paItemId, "A 稿二版"));
+        assertEquals(2, count("SELECT COUNT(*) FROM uf_idp_draft_cache WHERE plan_id = " + planId
+                + " AND author_role = 1"));
+        String jsonB = jdbc.queryForObject(
+                "SELECT detail_json FROM uf_idp_draft_cache WHERE plan_id = ? AND author_role = 1 AND item_id = ?",
+                String.class, planId, secondItemId);
+        assertTrue(jsonB.contains("B 稿"));
+        String jsonA = jdbc.queryForObject(
+                "SELECT detail_json FROM uf_idp_draft_cache WHERE plan_id = ? AND author_role = 1 AND item_id = ?",
+                String.class, planId, paItemId);
+        assertTrue(jsonA.contains("A 稿二版"));
+    }
+
+    @Test
+    @DisplayName("暂存：身份/状态/能力项归属/类别/责任人格式的闸门")
+    void cacheDraftItemGates() {
+        advanceToBothFilling();
+        // 无关人员 → 40903
+        PaTestData.loginAs(PaTestData.RATER_A, "wangjia");
+        assertEquals(40903, assertThrows(BusinessException.class,
+                () -> fillService.cacheDraftItem(planId, cacheReq(paItemId, "x"))).getCode());
+
+        PaTestData.loginAs(SELF, "zhangbc");
+        // 能力项不属于本计划 → 400
+        assertEquals(400, assertThrows(BusinessException.class,
+                () -> fillService.cacheDraftItem(planId, cacheReq(99999L, "x"))).getCode());
+        // 类别非法 → 400
+        IdpFillDTO.DraftCacheRequest badCat = cacheReq(paItemId, "x");
+        badCat.getItems().get(0).setCategory(9);
+        assertEquals(400, assertThrows(BusinessException.class,
+                () -> fillService.cacheDraftItem(planId, badCat)).getCode());
+        // 责任人非法（负数）→ 400
+        IdpFillDTO.DraftCacheRequest badOwner = cacheReq(paItemId, "x");
+        badOwner.getItems().get(0).setOwnerIds(List.of(-1L));
+        assertEquals(400, assertThrows(BusinessException.class,
+                () -> fillService.cacheDraftItem(planId, badOwner)).getCode());
+
+        // 已正式提交（未撤回）→ 40902
+        fillService.submitDraft(planId, selfDraftReq());
+        assertEquals(40902, assertThrows(BusinessException.class,
+                () -> fillService.cacheDraftItem(planId, cacheReq(paItemId, "x"))).getCode());
+
+        // 状态 2/3 不可暂存（对方提交后进入待合并）→ 40902
+        PaTestData.loginAs(LEADER, "u" + LEADER);
+        fillService.submitDraft(planId, leaderDraftReq());
+        assertEquals(2, statusOf(planId));
+        assertEquals(40902, assertThrows(BusinessException.class,
+                () -> fillService.cacheDraftItem(planId, cacheReq(paItemId, "x"))).getCode());
+    }
+
+    @Test
+    @DisplayName("暂存：正式提交成功只清自己的暂存，对方暂存保留")
+    void submitDraftClearsOwnCacheOnly() {
+        advanceToBothFilling();
+        PaTestData.loginAs(SELF, "zhangbc");
+        fillService.cacheDraftItem(planId, cacheReq(paItemId, "本人半成品"));
+        PaTestData.loginAs(LEADER, "u" + LEADER);
+        fillService.cacheDraftItem(planId, cacheReq(paItemId, "上级半成品"));
+
+        PaTestData.loginAs(SELF, "zhangbc");
+        fillService.submitDraft(planId, selfDraftReq());
+        assertEquals(0, count("SELECT COUNT(*) FROM uf_idp_draft_cache WHERE plan_id = " + planId
+                + " AND author_role = 1"), "本人提交后自己的暂存清空");
+        assertEquals(1, count("SELECT COUNT(*) FROM uf_idp_draft_cache WHERE plan_id = " + planId
+                + " AND author_role = 2"), "上级暂存不受影响");
+    }
+
+    private IdpFillDTO.DraftCacheRequest cacheReq(Long itemId, String content) {
+        IdpFillDTO.DraftCacheRequest req = new IdpFillDTO.DraftCacheRequest();
+        req.setItemId(itemId);
+        IdpFillDTO.DraftItem item = new IdpFillDTO.DraftItem();
+        item.setItemId(itemId);
+        item.setCategory(1);
+        item.setContent(content);
+        item.setMeasure("月度评分 ≥ 4 分");
+        item.setDueDate(LocalDate.of(2026, 6, 30));
+        item.setOwnerIds(List.of(OWNER_A));
+        req.setItems(List.of(item));
+        return req;
+    }
+
+    private Long postIdOf() {
+        return jdbc.queryForObject("SELECT post_id FROM uf_pa_category WHERE category_name = '通用能力'",
+                Long.class);
+    }
+
+    private Long categoryIdOf() {
+        return jdbc.queryForObject("SELECT id FROM uf_pa_category WHERE category_name = '通用能力'",
+                Long.class);
     }
 
     // ================================================================ 撤回（R8）

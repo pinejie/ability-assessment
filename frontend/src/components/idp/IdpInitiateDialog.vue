@@ -6,7 +6,13 @@
     :close-on-click-modal="false"
   >
     <!-- 每次打开重挂载：表单回到默认态，预填（若有）随挂载即时回填 -->
-    <IdpInitiateForm :key="openCount" ref="formRef" :prefill="prefill" @created="onCreated" />
+    <IdpInitiateForm
+      :key="openCount"
+      ref="formRef"
+      :prefill="prefill"
+      :preset-resource="presetResource"
+      @created="onCreated"
+    />
     <template #footer>
       <el-button @click="visible = false">取消</el-button>
       <el-button type="primary" :loading="formRef?.submitting()" @click="formRef?.submit()">
@@ -31,8 +37,13 @@ const visible = defineModel<boolean>({ required: true })
 const emit = defineEmits<{ created: [planId: number] }>()
 
 /** 重新发起预填：父页面从接口 11 取已作废计划的 RelaunchDraft 传进来 */
-const props = defineProps<{ prefill?: IdpRelaunchDraft | null }>()
+const props = defineProps<{
+  prefill?: IdpRelaunchDraft | null
+  /** 指定培养对象（计划发起页行内发起用） */
+  presetResource?: { resourceId: number; name?: string } | null
+}>()
 const prefill = computed(() => props.prefill ?? null)
+const presetResource = computed(() => props.presetResource ?? null)
 
 const formRef = ref<InstanceType<typeof IdpInitiateForm> | null>(null)
 /** 打开计数：作为表单 key，每次打开强制重挂载（关闭时 el-dialog 不销毁内容） */

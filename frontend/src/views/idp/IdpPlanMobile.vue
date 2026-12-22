@@ -83,7 +83,8 @@
                 <p class="m-idp-detail-content">{{ d.content }}</p>
                 <p v-if="d.measure" class="m-idp-detail-row"><span>衡量标准</span>{{ d.measure }}</p>
                 <div class="m-idp-detail-meta">
-                  <span>完成 {{ d.dueDate || '—' }}</span>
+                  <span>计划 {{ d.dueDate || '—' }}</span>
+                  <span>实际 {{ d.finishDate || '—' }}</span>
                   <span>{{ d.owners?.map(o => o.name).join('、') || '—' }}</span>
                 </div>
                 <span :class="['m-idp-status', taskCls(d.status)]">{{ taskName(d.status) }}</span>
@@ -523,8 +524,9 @@ const doEval = async (p: IdpPeriodReviews) => {
 }
 .m-idp-detail-meta {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
-  gap: 8px;
+  gap: 4px 8px;
   font-size: 12px;
   color: var(--color-text-muted, #86909c);
   padding-right: 60px;

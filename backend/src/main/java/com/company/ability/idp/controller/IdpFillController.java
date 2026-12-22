@@ -49,6 +49,13 @@ public class IdpFillController {
         return Result.success("发展计划已提交", null);
     }
 
+    @Operation(summary = "按能力项暂存（保存本项：不校验必填、不推进状态；返回保存时间）")
+    @PostMapping("/{id}/draft/cache")
+    public Result<java.time.LocalDateTime> cacheDraftItem(@PathVariable Long id,
+                                                         @Valid @RequestBody IdpFillDTO.DraftCacheRequest req) {
+        return Result.success("已保存本项", fillService.cacheDraftItem(id, req));
+    }
+
     @Operation(summary = "撤回草稿（R8：每人限一次，仅双方填写中）")
     @PostMapping("/{id}/draft/withdraw")
     public Result<Void> withdrawDraft(@PathVariable Long id) {

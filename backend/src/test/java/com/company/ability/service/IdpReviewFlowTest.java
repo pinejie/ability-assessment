@@ -334,6 +334,30 @@ class IdpReviewFlowTest {
     }
 
     @Test
+    @DisplayName("详情：明细行状态取任务侧真实状态——复盘标完成后发展计划不再显示进行中")
+    void detailStatusFollowsTask() {
+        advanceToExecuting();
+        // 复盘前：明细行状态全 0 进行中
+        PaTestData.loginAs(SELF, "zhangbc");
+        for (IdpPlanVO.DetailRow row : planService.detail(planId).getDetails()) {
+            assertEquals(0, row.getStatus(), "复盘前明细行应为 0 进行中");
+        }
+        // 区间①第一条标完成（计划完成日期改明天 → 落 1 已完成）
+        jdbc.update("UPDATE uf_idp_task SET plan_due_date = ? WHERE plan_id = ? AND period_id = ?",
+                LocalDate.now().plusDays(1), planId, periodId(1));
+        IdpReviewVO.ReviewFillView fill = reviewService.reviewFill(planId, null);
+        reviewService.submitSelfReview(planId, selfReviewReq(fill));
+
+        // 详情明细行：第一条 1 已完成，其余仍 0（明细表 uf_idp_detail.status 自身仍是 0）
+        List<IdpPlanVO.DetailRow> rows = planService.detail(planId).getDetails();
+        assertEquals(2, rows.size());
+        assertEquals(1, rows.get(0).getStatus(), "标完成的任务对应明细行应为 1 已完成");
+        assertEquals(0, rows.get(1).getStatus(), "进行中的任务对应明细行仍为 0");
+        assertEquals(0, intOf("SELECT COUNT(*) FROM uf_idp_detail WHERE plan_id = " + planId
+                + " AND status != 0"), "明细表自身的 status 列不写（展示状态只在读侧汇合）");
+    }
+
+    @Test
     @DisplayName("复盘：标完成但计划完成日期已过 → 自动落 3 逾期完成（不由人选）")
     void overdueDoneLate() {
         advanceToExecuting();

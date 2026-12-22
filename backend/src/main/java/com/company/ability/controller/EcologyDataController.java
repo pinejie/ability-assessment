@@ -464,9 +464,10 @@ public class EcologyDataController {
             // 部门白名单：base 与 count 必须共用同一段条件，否则总数和列表对不上。
             // 参数顺序跟随 SQL —— deptFilter 在 LIKE 之前，所以部门 ID 也要排在前面。
             List<Object> params = new ArrayList<>();
-            String deptFilter = "";
-            // 维度裁剪（2026-12-17）：优先级高于显式 departmentIds——语义就是
-            // 「本维度授权范围下的人」，前端不会两者同传，同传时以维度为准
+            StringBuilder deptFilter = new StringBuilder();
+            // 维度裁剪（2026-12-17 增补；2026-12-22 改交集）：按当前维度授权范围裁剪候选（IDP 发起
+            // 计划的培养对象用）。与显式 departmentIds 同时传时取交集（两个 IN 条件同时生效）——
+            // 发起弹窗选了部门也不能越过维度授权范围，所以不再「以维度为准」丢弃部门条件。
             if (dimensionScoped) {
                 com.company.ability.vo.DimensionScopeVO scope =
                         assessDimensionService.currentScope(com.company.ability.context.DimensionContext.getOrDefault());
@@ -479,9 +480,10 @@ public class EcologyDataController {
                         din.append(din.length() == 0 ? "" : ", ").append("?");
                         params.add(deptId);
                     }
-                    deptFilter = "AND r.departmentid IN (" + din + ") ";
+                    deptFilter.append("AND r.departmentid IN (").append(din).append(") ");
                 }
-            } else if (departmentIds != null && !departmentIds.isEmpty()) {
+            }
+            if (departmentIds != null && !departmentIds.isEmpty()) {
                 StringBuilder in = new StringBuilder();
                 for (Long deptId : departmentIds) {
                     if (deptId == null || deptId <= 0) {
@@ -494,7 +496,7 @@ public class EcologyDataController {
                 if (in.length() == 0) {
                     return Result.success(new PageResult<>(List.of(), 0L, pageNum, pageSize));
                 }
-                deptFilter = "AND r.departmentid IN (" + in + ") ";
+                deptFilter.append("AND r.departmentid IN (").append(in).append(") ");
             }
             params.add(searchPattern);
             params.add(searchPattern);

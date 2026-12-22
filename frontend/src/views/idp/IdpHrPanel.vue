@@ -437,6 +437,11 @@ const restoreRelaunch = async () => {
 }
 
 onMounted(() => {
+  // 裸页（/idp/my 整页、?bare=1 嵌入）不经 MainLayout，没人拉维度列表；
+  // 面板自带维度切换，列表为空就自己补拉一次（带主框架的 /idp/plans 已由布局拉过，这里跳过）
+  if (!dimensionStore.dimensions.length) {
+    dimensionStore.load().catch(() => { /* 失败保留下拉禁用态，列表取数不依赖它 */ })
+  }
   load()
   loadDeptTree()
   restoreRelaunch()

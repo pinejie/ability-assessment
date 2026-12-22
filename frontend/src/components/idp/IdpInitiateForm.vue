@@ -11,12 +11,29 @@
   </el-alert>
   <!-- 第一步：选人 + 周期 -->
   <el-form label-width="90px">
+    <el-form-item label="部门">
+      <el-tree-select
+        v-model="form.departmentId"
+        :data="deptTree"
+        :props="deptTreeProps"
+        node-key="id"
+        check-strictly
+        filterable
+        clearable
+        :disabled="hasPreset"
+        placeholder="不选则不限部门，选了只搜该部门的人"
+        style="width: 100%"
+        @change="onDepartmentChange"
+      />
+    </el-form-item>
     <el-form-item label="培养对象" required>
       <ResourceAutocomplete
         v-model="form.resourceId"
         style="width: 100%"
         placeholder="搜索姓名选择培养对象"
         dimension-scoped
+        :department-id="form.departmentId"
+        :disabled="hasPreset"
         @change="onTargetChange"
       />
     </el-form-item>
@@ -142,20 +159,27 @@
  * 关键口径（04 §3.5）：可选项全部由所填周期过滤派生——改周期即重算，
  * 界面上不出现超出周期的选项（不是先选后报错）；自定义改周期后超界已填日期直接清空。
  */
-import { computed, nextTick, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import ResourceAutocomplete from '@/components/ResourceAutocomplete.vue'
+import { deptTreeProps, useDepartmentTree } from '@/composables/useDepartmentTree'
 import { createIdpPlan, getIdpPaItems } from '@/api/idp'
 import type { IdpRelaunchDraft } from '@/types/idp'
 
 const emit = defineEmits<{ created: [planId: number] }>()
 
 /** 重新发起预填：父页面从接口 11 取已作废计划的 RelaunchDraft 传进来 */
-const props = defineProps<{ prefill?: IdpRelaunchDraft | null }>()
+const props = defineProps<{
+  prefill?: IdpRelaunchDraft | null
+  /** 指定培养对象（「计划发起」列表行内发起用）：只预填人员并带出上级，其余走默认 */
+  presetResource?: { resourceId: number; name?: string } | null
+}>()
 const prefill = computed(() => props.prefill ?? null)
 const prefillWarnings = computed(() => prefill.value?.warnings ?? [])
+const hasPreset = computed(() => !!props.presetResource && !props.prefill)
 
 const form = reactive<{
+  departmentId?: number
   resourceId?: number
   periodType: 1 | 2 | 3
   periodYear: number
@@ -174,9 +198,14 @@ const form = reactive<{
 const customPeriod = ref<[string, string] | null>(null)
 const submitting = ref(false)
 
+// 部门树（2026-12-22）：培养对象联动用——选部门后资源搜索只在该部门下查
+const { treeData: deptTree, load: loadDeptTree } = useDepartmentTree()
+onMounted(() => { void loadDeptTree() })
+
 // ------------------------------------------------ 预填（重新发起）
 
 const resetForm = () => {
+  form.departmentId = undefined
   form.resourceId = undefined
   form.leaderResourceId = undefined
   leaderHint.value = ''
@@ -200,6 +229,7 @@ watch(() => props.prefill, async p => {
   resetForm()
   if (!p) return
   await nextTick()
+  form.departmentId = p.departmentId ?? undefined
   form.resourceId = p.resourceId ?? undefined
   form.periodType = (p.periodType ?? 1) as 1 | 2 | 3
   if (p.periodYear) form.periodYear = p.periodYear
@@ -226,6 +256,7 @@ watch(() => props.prefill, async p => {
     customIntervals.value = p.intervals.map(it => ({ start: it.start, end: it.end }))
   }
 })
+
 
 // ------------------------------------------------ 周期边界（派生选项的数据源）
 
@@ -426,16 +457,19 @@ const onStrategyChange = () => {
 
 /** 上级提示：带不出组织关系时展示原因；带出时显示「按泛微组织关系带出，可修改」 */
 const leaderHint = ref('')
+/** 换人联动请求序号：连续换人只认最后一次请求的结果，旧响应回来直接丢弃 */
+let leaderReqSeq = 0
 
 const onTargetChange = async (resourceId?: number) => {
   // 选定培养对象后带出部门岗位 + 直接上级（paItems 顺手返回）。
-  // 上级仅在未手动选过时预填 —— HR 已选的人不覆盖；上级选择器始终可改。
+  // 每次换人都重算：先清掉旧上级与提示，再按新对象的组织关系带出；选择器始终可手动改。
+  const seq = ++leaderReqSeq
+  form.leaderResourceId = undefined
+  leaderHint.value = ''
   if (!resourceId) return
   try {
     const info = await getIdpPaItems(resourceId)
-    if (form.leaderResourceId) {
-      return
-    }
+    if (seq !== leaderReqSeq) return
     if (info.leaderResourceId) {
       form.leaderResourceId = info.leaderResourceId
       leaderHint.value = info.leaderName
@@ -446,6 +480,34 @@ const onTargetChange = async (resourceId?: number) => {
     }
   } catch { /* 选人后暂不阻塞，发起时服务层校验 */ }
 }
+
+// 清空培养对象（点输入框 × 清掉）时 ResourceAutocomplete 只发 update:modelValue、
+// 不发 change，上面 onTargetChange 收不到——这里补一条：对象被清掉就同步清掉直接上级。
+watch(() => form.resourceId, v => {
+  if (v) return
+  leaderReqSeq++
+  form.leaderResourceId = undefined
+  leaderHint.value = ''
+})
+
+/** 切换部门（2026-12-22 部门联动人员）：已选培养对象可能不在新部门，一律清空，
+ *  连同直接上级/提示一起清（走 form.resourceId 的 watch 也行，这里显式清更直观） */
+const onDepartmentChange = () => {
+  leaderReqSeq++
+  form.resourceId = undefined
+  form.leaderResourceId = undefined
+  leaderHint.value = ''
+}
+
+/** 指定培养对象（计划发起页行内「计划发起」）：预填人员并照常从泛微带出直接上级。
+ *  必须放在 onTargetChange / leaderHint 定义之后（immediate 在 setup 当下执行） */
+watch(() => props.presetResource, async r => {
+  if (!r || props.prefill) return
+  resetForm()
+  await nextTick()
+  form.resourceId = r.resourceId
+  await onTargetChange(r.resourceId)
+}, { immediate: true })
 
 const submit = async () => {
   if (!form.resourceId) {

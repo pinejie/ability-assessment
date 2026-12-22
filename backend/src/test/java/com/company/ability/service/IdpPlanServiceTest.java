@@ -649,7 +649,7 @@ class IdpPlanServiceTest {
         planService.deletePlan(d.getId());
 
         for (String table : new String[]{"uf_idp_review_period",
-                "uf_idp_plan_item", "uf_idp_detail", "uf_idp_draft", "uf_idp_goal",
+                "uf_idp_plan_item", "uf_idp_detail", "uf_idp_draft", "uf_idp_draft_cache", "uf_idp_goal",
                 "uf_idp_log", "uf_idp_task", "uf_idp_review"}) {
             Long n = jdbc.queryForObject(
                     "SELECT COUNT(*) FROM " + table + " WHERE plan_id = ?",

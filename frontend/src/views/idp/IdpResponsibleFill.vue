@@ -12,28 +12,64 @@
 
       <template v-if="tasks.length">
         <p class="idp-evalfill-tip">
-          逐条给出文字评价（可只评部分）；整条不评=不提交。提交后不可修改。
+          逐条给出文字评价（可只评部分，不评的留空）；整条不评=不提交。提交后不可修改。
         </p>
 
-        <div v-for="t in tasks" :key="t.taskId" class="idp-evalfill-task">
-          <div class="idp-evalfill-task-head">
-            <span class="idp-evalfill-cat">{{ catName(t.category) }}</span>
-            <b>{{ t.itemName }}</b>
-            <span v-if="t.evaluated" class="idp-evalfill-done">已评</span>
-            <span class="idp-evalfill-due">
-              计划完成 {{ t.planDueDate || '—' }} · {{ statusName(t.status) }}
-            </span>
-          </div>
-          <div class="idp-evalfill-content">{{ t.content }}</div>
-          <!-- 已评只读：展示本人当时的评语，不可再改 -->
-          <div v-if="t.evaluated" class="idp-evalfill-readonly">
-            {{ t.myComment || '（无文字评语）' }}
-          </div>
-          <el-input
-            v-else v-model="comments[t.taskId]" type="textarea" :rows="3" maxlength="500"
-            placeholder="评价反馈（可选，如「里程碑按期达成 / 建议补充数据核查环节」）"
-          />
-        </div>
+        <!-- 列表版式（2026-12-21 用户定，对齐复盘页表格）：
+             能力项（同能力项合并）| 类别（彩色）| 具体行动/学习内容（带序号多行）| 评价 | 状态 -->
+        <el-table
+          :data="sortedTasks"
+          border
+          stripe
+          row-key="taskId"
+          class="idp-evalfill-table"
+          :span-method="spanMethod"
+          :cell-class-name="cellClass"
+        >
+          <el-table-column label="能力项" width="110" class-name="col-mid">
+            <template #default="{ row }">
+              <span class="idp-evalfill-item-name">{{ row.itemName }}</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="类别" width="120" class-name="col-mid">
+            <template #default="{ row }">
+              <span class="idp-evalfill-cat" :class="`is-cat-${row.category}`">
+                {{ catName(row.category) }}
+              </span>
+            </template>
+          </el-table-column>
+          <el-table-column label="具体行动/学习内容" min-width="300">
+            <template #default="{ row }">
+              <div
+                v-for="(line, li) in contentLines(row.content)"
+                :key="li"
+                class="idp-evalfill-content-line"
+              >
+                <span class="idp-evalfill-content-idx">{{ li + 1 }}.</span>
+                <span class="idp-evalfill-content-text">{{ line }}</span>
+              </div>
+              <span v-if="!contentLines(row.content).length">—</span>
+            </template>
+          </el-table-column>
+          <el-table-column label="评价" min-width="220">
+            <template #default="{ row }">
+              <!-- 已评只读：展示本人当时的评语，不可再改 -->
+              <div v-if="row.evaluated" class="idp-evalfill-readonly">
+                {{ row.myComment || '（无文字评语）' }}
+              </div>
+              <el-input
+                v-else v-model="comments[row.taskId]" type="textarea"
+                :autosize="{ minRows: 1, maxRows: 4 }" maxlength="500"
+                placeholder="评价反馈（可选，如「里程碑按期达成 / 建议补充数据核查环节」）"
+              />
+            </template>
+          </el-table-column>
+          <el-table-column label="状态" width="120" class-name="col-mid">
+            <template #default="{ row }">
+              <span class="idp-evalfill-status">{{ statusName(row.status) }}</span>
+            </template>
+          </el-table-column>
+        </el-table>
 
         <div class="idp-evalfill-actions">
           <el-button
@@ -95,6 +131,53 @@ const pendingCount = computed(() => tasks.value.filter(t => !t.evaluated).length
 const catName = (c: number) => CATS[c] ?? '—'
 const statusName = (s: number) => STATUS[s] ?? '—'
 
+/** 具体行动/学习内容按换行拆行（带序号显示，与复盘页同口径） */
+const contentLines = (content?: string): string[] =>
+  (content ?? '').split('\n').map(s => s.trim()).filter(Boolean)
+
+/** 排序同复盘页：能力项按首次出现顺序，同能力项下按类别 在岗历练 → 他人辅导 → 课堂学习 */
+const sortedTasks = computed<IdpResponsibleTaskRow[]>(() => {
+  const itemOrder = new Map<string, number>()
+  for (const t of tasks.value) if (!itemOrder.has(t.itemName)) itemOrder.set(t.itemName, itemOrder.size)
+  return [...tasks.value].sort((a, b) => {
+    const oa = itemOrder.get(a.itemName) ?? 0
+    const ob = itemOrder.get(b.itemName) ?? 0
+    if (oa !== ob) return oa - ob
+    return Number(a.category) - Number(b.category)
+  })
+})
+
+/** 同能力项连续段（能力项列合并）：itemName → [起始下标, 跨度] */
+const itemSpans = computed(() => {
+  const spans = new Map<string, [number, number]>()
+  const list = sortedTasks.value
+  let i = 0
+  while (i < list.length) {
+    const name = list[i].itemName
+    let j = i + 1
+    while (j < list.length && list[j].itemName === name) j++
+    spans.set(name, [i, j - i])
+    i = j
+  }
+  return spans
+})
+
+/** el-table 合并单元格：能力项（列0）同能力项合并，其余不合并 */
+const spanMethod = ({ rowIndex, columnIndex }: { rowIndex: number; columnIndex: number }) => {
+  if (columnIndex !== 0) return [1, 1]
+  const row = sortedTasks.value[rowIndex]
+  if (!row) return [1, 1]
+  const span = itemSpans.value.get(row.itemName)
+  if (!span) return [1, 1]
+  const [start, count] = span
+  if (rowIndex === start) return [count, 1]
+  return [0, 0]
+}
+
+/** 前两列（能力项/类别）不参与隔行底色（与复盘页同口径） */
+const cellClass = ({ columnIndex }: { columnIndex: number }) =>
+  columnIndex < 2 ? 'col-plain' : ''
+
 const load = async () => {
   loading.value = true
   try {
@@ -134,10 +217,11 @@ const submit = async () => {
 </script>
 
 <style scoped>
+/* 2026-12-19 挂进 IdpLayout：外层已有 24px 页边距，这里不再补内边距；
+   左右缩进与「待办」首页一致（铺满内容区，不再居中限宽） */
 .idp-evalfill {
-  max-width: 860px;
-  margin: 0 auto;
-  padding: 20px 24px 40px;
+  width: 100%;
+  padding: 0 0 40px;
   box-sizing: border-box;
 }
 .idp-evalfill-head {
@@ -161,49 +245,91 @@ const submit = async () => {
   padding: 8px 12px;
   margin: 0 0 10px;
 }
-.idp-evalfill-task {
-  background: var(--color-card, #fff);
-  border: 1px solid var(--color-border, #e5e6eb);
-  border-radius: 8px;
-  padding: 12px;
-  margin-bottom: 10px;
+/* 列表版式对齐复盘页表格（2026-12-21 用户定） */
+.idp-evalfill-table :deep(.el-table__cell) {
+  vertical-align: top;
 }
-.idp-evalfill-task-head {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-wrap: wrap;
-  margin-bottom: 6px;
+.idp-evalfill-table :deep(td.col-mid),
+.idp-evalfill-table :deep(td.col-mid .cell) {
+  vertical-align: middle;
+  text-align: left;
+}
+.idp-evalfill-table :deep(.el-table__cell) .cell {
+  word-break: break-word;
+}
+/* 相邻行底色区分：斑马纹浅蓝 #e8f1fc；前两列（col-plain）不参与隔行底色，固定白底；
+   鼠标悬浮不变色 */
+.idp-evalfill-table {
+  --el-table-row-hover-bg-color: transparent;
+}
+.idp-evalfill-table :deep(.el-table__body tr.el-table__row--striped td.el-table__cell:not(.col-plain)) {
+  background: #e8f1fc;
+}
+.idp-evalfill-table :deep(.el-table__body tr.el-table__row--striped td.el-table__cell.col-plain) {
+  background: #ffffff;
+}
+.idp-evalfill-table :deep(.el-table__cell .cell) {
+  overflow: visible;
+  text-overflow: clip;
+  white-space: normal;
+}
+.idp-evalfill-item-name {
+  font-weight: 500;
+  color: var(--color-text, #1d2129);
 }
 .idp-evalfill-cat {
+  display: inline-block;
   font-size: 12px;
-  color: var(--color-text-muted, #86909c);
-  background: var(--color-bg, #f5f7fa);
+  padding: 2px 8px;
   border-radius: 4px;
-  padding: 1px 6px;
+  white-space: nowrap;
 }
-.idp-evalfill-done {
-  font-size: 12px;
-  color: var(--color-success, #008c1e);
+.idp-evalfill-cat.is-cat-1 {
+  color: #1d4ed8;
+  background: #e8f1ff;
 }
-.idp-evalfill-due {
-  margin-left: auto;
-  font-size: 12px;
-  color: var(--color-text-muted, #86909c);
+.idp-evalfill-cat.is-cat-2 {
+  color: #008c1e;
+  background: #e8ffea;
 }
-.idp-evalfill-content {
+.idp-evalfill-cat.is-cat-3 {
+  color: #d25f00;
+  background: #fff7e8;
+}
+.idp-evalfill-content-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+.idp-evalfill-content-line:last-child {
+  margin-bottom: 0;
+}
+.idp-evalfill-content-idx {
+  flex-shrink: 0;
+  min-width: 16px;
   font-size: 13px;
   color: var(--color-text-secondary, #4e5969);
+  white-space: nowrap;
+}
+.idp-evalfill-content-text {
+  flex: 1;
+  min-width: 0;
   white-space: pre-wrap;
-  margin-bottom: 8px;
+  word-break: break-word;
+}
+.idp-evalfill-status {
+  font-size: 12px;
+  color: var(--color-text-secondary, #4e5969);
 }
 .idp-evalfill-readonly {
   font-size: 13px;
   color: var(--color-text, #1d2129);
   background: var(--color-bg, #f5f7fa);
   border-radius: 6px;
-  padding: 8px 10px;
+  padding: 6px 10px;
   white-space: pre-wrap;
+  word-break: break-word;
 }
 .idp-evalfill-actions {
   margin-top: 16px;

@@ -106,6 +106,21 @@ public final class IdpFillDTO {
         private List<DraftItem> items;
     }
 
+    /**
+     * 接口 6 附加：按能力项暂存（2026-12-19「保存本项」）。
+     *
+     * <p>半成品也允许：items 里的 DraftItem 字段不做必填校验（不加 @Valid 级联），
+     * itemId/itemName/targetLevelName 以计划里该能力项的快照为准（服务端覆盖）。</p>
+     */
+    @Data
+    public static class DraftCacheRequest {
+        @NotNull(message = "能力项 ID 不能为空")
+        private Long itemId;
+
+        @NotEmpty(message = "暂存行至少 1 条")
+        private List<DraftItem> items;
+    }
+
     /** 接口 7 附加：驳回（merging → both_filling，理由必填） */
     @Data
     public static class RejectRequest {

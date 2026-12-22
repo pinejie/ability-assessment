@@ -1140,9 +1140,15 @@ public class IdpReviewServiceImpl implements IdpReviewService {
         Map<Long, String> nameCache = new HashMap<>();
         List<IdpReviewVO.ResponsibleTaskRow> result = new ArrayList<>(rows.size());
         // 任务内容快照一次取全（LIKE 已筛出 taskId，回表按 id 取快照字段）
+        // 2026-12-19：待评价只跟人有关——不按浏览器当前维度过滤（与上面的手写 SQL 同口径），
+        // 否则当前维度与计划维度不一致时任务取不回来，评价页整行被跳过
         List<Long> taskIds = rows.stream().map(TaskCtx::taskId).distinct().toList();
         Map<Long, IdpTask> tasksById = new HashMap<>();
-        for (IdpTask t : taskMapper.selectBatchIds(taskIds)) {
+        List<Object> taskArgs = new ArrayList<>(taskIds);
+        for (IdpTask t : jdbc.query(
+                "SELECT * FROM uf_idp_task WHERE id IN (" + joinPlaceholders(taskIds.size()) + ")",
+                new org.springframework.jdbc.core.BeanPropertyRowMapper<>(IdpTask.class),
+                taskArgs.toArray())) {
             tasksById.put(t.getId(), t);
         }
         for (TaskCtx ctx : rows) {
@@ -1332,8 +1338,13 @@ public class IdpReviewServiceImpl implements IdpReviewService {
 
     // ================================================================ 公共
 
+    /**
+     * 按计划 ID 取计划（2026-12-19 改为「只跟人有关，不跟当前维度有关」）：
+     * 不看浏览器当前维度，找到后把本次请求的维度切到计划自己的维度，
+     * 后续带租户过滤的读写与 HR 判定都按计划所属维度走。
+     */
     private IdpPlan requirePlan(Long planId) {
-        IdpPlan plan = planMapper.selectById(planId);
+        IdpPlan plan = planMapper.selectByIdIgnoreTenant(planId);
         if (plan == null) {
             throw new BusinessException(IdpPlanServiceImpl.ERR_NOT_FOUND, "计划不存在");
         }
@@ -1341,6 +1352,7 @@ public class IdpReviewServiceImpl implements IdpReviewService {
         if (plan.getDeleted() != null && plan.getDeleted() == 1) {
             throw new BusinessException(IdpPlanServiceImpl.ERR_NOT_FOUND, "计划不存在");
         }
+        IdpPlanServiceImpl.switchToPlanDimension(plan);
         return plan;
     }
 

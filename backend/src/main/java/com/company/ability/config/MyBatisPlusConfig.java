@@ -46,6 +46,8 @@ public class MyBatisPlusConfig {
             "uf_idp_goal",
             "uf_idp_plan_item",
             "uf_idp_draft",
+            // 能力项级暂存（sql/85）
+            "uf_idp_draft_cache",
             "uf_idp_detail",
             "uf_idp_task",
             "uf_idp_review_period",

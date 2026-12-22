@@ -34,17 +34,33 @@
               </p>
               <template v-if="row.self">
                 <div class="m-merge-rowcard">
-                  <p class="m-merge-rowcard-content">{{ row.self.content }}</p>
-                  <div class="m-merge-rowcard-meta">
-                    <span>衡量标准：{{ row.self.measure || '—' }}</span>
-                    <span v-if="row.self.dueDate">完成时间：{{ row.self.dueDate }}</span>
+                  <div class="m-merge-field">
+                    <p class="m-merge-field-label">具体行动/学习内容</p>
+                    <!-- 样式对齐终稿：一条一个只读输入框（2026-12-19 用户定）；每条前带序号 -->
+                    <div v-for="(line, li) in contentLines(row.self.content)" :key="li"
+                         class="m-merge-view-content-line">
+                      <span v-if="splitLines(row.self.content).length" class="m-merge-content-no">
+                        {{ li + 1 }}.
+                      </span>
+                      <div class="m-idp-native-textarea m-merge-readonly">{{ line }}</div>
+                    </div>
                   </div>
-                  <p class="m-merge-rowcard-owners">
-                    责任人：{{ row.self.owners?.map(o => o.name).join('、') || '—' }}
-                  </p>
+                  <div class="m-merge-field">
+                    <p class="m-merge-field-label">衡量标准</p>
+                    <p class="m-merge-rowcard-content">{{ row.self.measure || '—' }}</p>
+                  </div>
+                  <div class="m-merge-field">
+                    <p class="m-merge-field-label">责任人</p>
+                    <p class="m-merge-rowcard-owners">{{ row.self.owners?.map(o => o.name).join('、') || '—' }}</p>
+                  </div>
+                  <div class="m-merge-field">
+                    <p class="m-merge-field-label">计划完成时间</p>
+                    <p class="m-merge-rowcard-content">{{ row.self.dueDate || '—' }}</p>
+                  </div>
                 </div>
-                <button v-if="!row.dropped" class="m-merge-adopt" @click="adoptSelf(row)">采用本人</button>
-
+                <div v-if="!row.dropped" class="m-merge-adopt-wrap">
+                  <button class="m-merge-adopt" @click="adoptSelf(row)">采用本人</button>
+                </div>
               </template>
               <p v-else class="m-merge-none">未填写</p>
             </div>
@@ -56,16 +72,33 @@
               </p>
               <template v-if="row.leader">
                 <div class="m-merge-rowcard">
-                  <p class="m-merge-rowcard-content">{{ row.leader.content }}</p>
-                  <div class="m-merge-rowcard-meta">
-                    <span>衡量标准：{{ row.leader.measure || '—' }}</span>
-                    <span v-if="row.leader.dueDate">完成时间：{{ row.leader.dueDate }}</span>
+                  <div class="m-merge-field">
+                    <p class="m-merge-field-label">具体行动/学习内容</p>
+                    <!-- 样式对齐终稿：一条一个只读输入框（2026-12-19 用户定）；每条前带序号 -->
+                    <div v-for="(line, li) in contentLines(row.leader.content)" :key="li"
+                         class="m-merge-view-content-line">
+                      <span v-if="splitLines(row.leader.content).length" class="m-merge-content-no">
+                        {{ li + 1 }}.
+                      </span>
+                      <div class="m-idp-native-textarea m-merge-readonly">{{ line }}</div>
+                    </div>
                   </div>
-                  <p class="m-merge-rowcard-owners">
-                    责任人：{{ row.leader.owners?.map(o => o.name).join('、') || '—' }}
-                  </p>
+                  <div class="m-merge-field">
+                    <p class="m-merge-field-label">衡量标准</p>
+                    <p class="m-merge-rowcard-content">{{ row.leader.measure || '—' }}</p>
+                  </div>
+                  <div class="m-merge-field">
+                    <p class="m-merge-field-label">责任人</p>
+                    <p class="m-merge-rowcard-owners">{{ row.leader.owners?.map(o => o.name).join('、') || '—' }}</p>
+                  </div>
+                  <div class="m-merge-field">
+                    <p class="m-merge-field-label">计划完成时间</p>
+                    <p class="m-merge-rowcard-content">{{ row.leader.dueDate || '—' }}</p>
+                  </div>
                 </div>
-                <button v-if="!row.dropped" class="m-merge-adopt" @click="adoptLeader(row)">采用上级</button>
+                <div v-if="!row.dropped" class="m-merge-adopt-wrap">
+                  <button class="m-merge-adopt" @click="adoptLeader(row)">采用上级</button>
+                </div>
               </template>
               <p v-else class="m-merge-none">未填写</p>
             </div>
@@ -74,14 +107,26 @@
                  不采用 = 内容置空 + 整段置灰禁用，DOM 常驻不卸载） -->
             <div class="m-merge-side is-final" :class="{ 'is-off': row.dropped }">
               <p class="m-merge-side-label">终稿</p>
-              <textarea v-model="row.finalContent" class="m-idp-native-textarea" rows="3" maxlength="500"
-                        placeholder="终稿内容" :disabled="row.dropped" />
-              <input v-model="row.finalMeasure" class="m-idp-native-input" maxlength="200" placeholder="衡量标准"
-                     :disabled="row.dropped" />
+              <p class="m-merge-field-label">具体行动/学习内容 <span class="m-merge-req">至少 1 条</span></p>
+              <div v-for="(_, li) in row.finalContents" :key="li" class="m-merge-content-line">
+                <span class="m-merge-content-no">{{ li + 1 }}.</span>
+                <textarea v-model="row.finalContents[li]" class="m-idp-native-textarea" v-autosize="4"
+                          rows="1" maxlength="500"
+                          placeholder="一条填一件事" :disabled="row.dropped" />
+                <button v-if="row.finalContents.length > 1 && !row.dropped" class="m-merge-del-line"
+                        @click="removeFinalContent(row, li)">删除</button>
+              </div>
+              <button v-if="!row.dropped" class="m-merge-add-line" @click="addFinalContent(row)">+ 添加明细</button>
+              <p class="m-merge-field-label">衡量标准</p>
+              <textarea v-model="row.finalMeasure" class="m-idp-native-textarea" v-autosize="4"
+                        rows="1" maxlength="200"
+                        placeholder="衡量标准（必填）" :disabled="row.dropped" />
+              <p class="m-merge-field-label">责任人</p>
               <div class="m-merge-owners" :class="{ 'is-off': row.dropped }">
                 <IdpOwnerSearch v-model="row.finalOwners" :disabled="row.dropped" />
               </div>
-              <input v-model="row.finalDueDate" class="m-idp-native-input" type="date" placeholder="完成时间"
+              <p class="m-merge-field-label">计划完成时间</p>
+              <input v-model="row.finalDueDate" class="m-idp-native-input m-merge-due" type="date" placeholder="选择日期"
                      :disabled="row.dropped"
                      :min="view?.periodStart" :max="view?.periodEnd" />
               <p v-if="row.dropped" class="m-merge-dropped-note">不采用——终稿不含此行，两份稿记录保留</p>
@@ -129,6 +174,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import IdpOwnerSearch, { type IdpOwnerPicked } from '@/components/idp/IdpOwnerSearch.vue'
 import { getIdpMergeView, mergeIdpPlan, rejectIdpPlan } from '@/api/idp'
+import { vAutosize } from '@/utils/autosizeTextarea'
 import type { IdpDraftItemRow, IdpMergeView } from '@/types/idp'
 
 const route = useRoute()
@@ -147,7 +193,8 @@ interface FinalRow {
   leader: IdpDraftItemRow | null
   /** 不采用：行保留展示（两份稿留痕），终稿不进正式计划 */
   dropped: boolean
-  finalContent: string
+  /** 终稿具体行动/学习内容（一对多，至少 1 条非空；提交时换行拼接存后端 content） */
+  finalContents: string[]
   finalMeasure: string
   finalDueDate?: string
   finalOwners: IdpOwnerPicked[]
@@ -188,6 +235,29 @@ let keySeq = 1
 const toOwners = (it?: IdpDraftItemRow): IdpOwnerPicked[] =>
   (it?.owners ?? []).map(o => ({ resourceId: o.resourceId, name: o.name }))
 
+/** content 换行拆成多条明细（与填写页同口径） */
+const splitLines = (content?: string): string[] =>
+  (content ?? '').split('\n').map(s => s.trim()).filter(Boolean)
+
+/** 只读稿明细行展示：有行就逐行，没有行显示占位「—」 */
+const contentLines = (content?: string): string[] => {
+  const lines = splitLines(content)
+  return lines.length ? lines : ['—']
+}
+
+const toContents = (content?: string): string[] => {
+  const lines = splitLines(content)
+  return lines.length ? lines : ['']
+}
+
+const addFinalContent = (row: FinalRow) => {
+  row.finalContents.push('')
+}
+const removeFinalContent = (row: FinalRow, index: number) => {
+  if (row.finalContents.length <= 1) return
+  row.finalContents.splice(index, 1)
+}
+
 /** 两份草稿按（能力项, 类别）聚合；同格内多行按序配对（与 PC build 同逻辑） */
 const build = (v: IdpMergeView) => {
   const byKey = new Map<string, { self: IdpDraftItemRow[]; leader: IdpDraftItemRow[] }>()
@@ -225,7 +295,7 @@ const build = (v: IdpMergeView) => {
         self,
         leader,
         dropped: false,
-        finalContent: base?.content ?? '',
+        finalContents: toContents(base?.content),
         finalMeasure: base?.measure ?? '',
         finalDueDate: base?.dueDate,
         finalOwners: toOwners(base ?? undefined),
@@ -251,7 +321,7 @@ const adoptedRows = computed(() => flatRows.value.filter(r => !r.dropped))
 
 const adoptSelf = (row: FinalRow) => {
   if (!row.self) return
-  row.finalContent = row.self.content
+  row.finalContents = toContents(row.self.content)
   row.finalMeasure = row.self.measure
   row.finalDueDate = row.self.dueDate
   row.finalOwners = toOwners(row.self)
@@ -259,7 +329,7 @@ const adoptSelf = (row: FinalRow) => {
 
 const adoptLeader = (row: FinalRow) => {
   if (!row.leader) return
-  row.finalContent = row.leader.content
+  row.finalContents = toContents(row.leader.content)
   row.finalMeasure = row.leader.measure
   row.finalDueDate = row.leader.dueDate
   row.finalOwners = toOwners(row.leader)
@@ -272,7 +342,7 @@ const adoptLeader = (row: FinalRow) => {
 const toggleDrop = (row: FinalRow) => {
   row.dropped = !row.dropped
   if (row.dropped) {
-    row.finalContent = ''
+    row.finalContents = ['']
     row.finalMeasure = ''
     row.finalDueDate = undefined
     row.finalOwners = []
@@ -319,7 +389,7 @@ const submitMerge = async () => {
     return
   }
   for (const r of flat) {
-    if (!r.finalContent.trim() || !r.finalMeasure.trim() || !r.finalDueDate || !r.finalOwners.length) {
+    if (!r.finalContents.some(c => c.trim()) || !r.finalMeasure.trim() || !r.finalDueDate || !r.finalOwners.length) {
       ElMessage.warning(`「${r.itemName}」终稿有缺格（内容/衡量/时间/责任人）`)
       return
     }
@@ -341,7 +411,8 @@ const submitMerge = async () => {
         itemId: r.itemId,
         itemName: r.itemName,
         category: r.category,
-        content: r.finalContent.trim(),
+        // 一对多明细拼成一段多行文本（与填写页提交同口径）
+        content: r.finalContents.map(c => c.trim()).filter(Boolean).join('\n'),
         measure: r.finalMeasure.trim(),
         dueDate: r.finalDueDate!,
         ownerIds: r.finalOwners.map(o => o.resourceId),
@@ -515,6 +586,27 @@ const fmt = (s?: string) => (s ? s.replace('T', ' ').slice(0, 16) : '—')
 .m-merge-rowcard:last-of-type {
   margin-bottom: 0;
 }
+/* 属性段（2026-12-19 用户定）：每个属性带 label */
+.m-merge-field {
+  margin-bottom: 6px;
+}
+.m-merge-field:last-child {
+  margin-bottom: 0;
+}
+.m-merge-field-label {
+  margin: 6px 0 3px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--color-text-secondary, #4e5969);
+}
+.m-merge-rowcard .m-merge-field-label {
+  margin-top: 0;
+}
+.m-merge-req {
+  color: var(--color-danger, #f53f3f);
+  font-weight: 400;
+  margin-left: 4px;
+}
 .m-merge-rowcard-content {
   margin: 0 0 4px;
   font-size: 12px;
@@ -523,18 +615,72 @@ const fmt = (s?: string) => (s ? s.replace('T', ' ').slice(0, 16) : '—')
   white-space: pre-wrap;
   word-break: break-word;
 }
-.m-merge-rowcard-meta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 2px 12px;
-  font-size: 11px;
-  color: var(--color-text-secondary, #4e5969);
-  margin-bottom: 3px;
-}
 .m-merge-rowcard-owners {
   margin: 0;
-  font-size: 11px;
-  color: var(--color-text-muted, #86909c);
+  font-size: 12px;
+  color: var(--color-text, #1d2129);
+}
+/* 只读稿「具体行动/学习内容」：与终稿 textarea 同款外观，拼成只读框（非输入控件） */
+.m-merge-view-content-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+.m-merge-view-content-line:last-child {
+  margin-bottom: 0;
+}
+.m-merge-view-content-line .m-merge-readonly {
+  flex: 1;
+  min-width: 0;
+}
+.m-merge-readonly {
+  min-height: 0;
+  resize: none;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+/* 序号：每条内容输入框前（2026-12-19），与输入框顶部对齐 */
+.m-merge-content-no {
+  flex-shrink: 0;
+  min-width: 16px;
+  padding-top: 10px;
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--color-text-secondary, #4e5969);
+  text-align: right;
+  white-space: nowrap;
+}
+/* 终稿内容一对多明细行：textarea + 删除按钮 */
+.m-merge-content-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+.m-merge-content-line .m-idp-native-textarea {
+  flex: 1;
+  min-width: 0;
+}
+.m-merge-del-line {
+  flex-shrink: 0;
+  border: none;
+  background: none;
+  color: var(--color-danger, #f53f3f);
+  font-size: 12px;
+  padding: 8px 2px;
+  cursor: pointer;
+}
+.m-merge-add-line {
+  border: none;
+  background: none;
+  color: var(--color-primary, #2563eb);
+  font-size: 12px;
+  padding: 2px 0 4px;
+  cursor: pointer;
+}
+.m-merge-due {
+  margin-top: 0;
 }
 .m-merge-none {
   margin: 0;
@@ -546,10 +692,20 @@ const fmt = (s?: string) => (s ? s.replace('T', ' ').slice(0, 16) : '—')
   border: 1px dashed var(--color-border, #e5e6eb);
   border-radius: 6px;
 }
+/* 采用本人/采用上级：放在所在稿段最下面靠右（2026-12-19 用户定），距右边缘留内边距 */
+.m-merge-side {
+  display: flex;
+  flex-direction: column;
+}
+.m-merge-adopt-wrap {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 8px;
+  padding-right: 2px;
+}
 .m-merge-adopt {
-  margin-top: 6px;
-  width: 100%;
   min-height: 34px;
+  padding: 4px 16px;
   border: 1px solid var(--color-border, #e5e6eb);
   border-radius: 8px;
   background: var(--color-card, #fff);
@@ -572,7 +728,7 @@ const fmt = (s?: string) => (s ? s.replace('T', ' ').slice(0, 16) : '—')
 .m-idp-native-input {
   width: 100%;
   box-sizing: border-box;
-  margin-top: 8px;
+  margin-top: 4px;
   min-height: 40px;
   padding: 8px 10px;
   border: 1px solid var(--color-border, #e5e6eb);

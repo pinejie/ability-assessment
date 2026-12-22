@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.company.ability.exception.BusinessException;
 import com.company.ability.idp.entity.IdpDetail;
 import com.company.ability.idp.entity.IdpDraft;
+import com.company.ability.idp.entity.IdpDraftCache;
 import com.company.ability.idp.entity.IdpGoal;
 import com.company.ability.idp.entity.IdpLog;
 import com.company.ability.idp.entity.IdpPlan;
@@ -11,6 +12,7 @@ import com.company.ability.idp.entity.IdpPlanItem;
 import com.company.ability.idp.entity.IdpReviewPeriod;
 import com.company.ability.idp.entity.IdpTask;
 import com.company.ability.idp.mapper.IdpDetailMapper;
+import com.company.ability.idp.mapper.IdpDraftCacheMapper;
 import com.company.ability.idp.mapper.IdpDraftMapper;
 import com.company.ability.idp.mapper.IdpGoalMapper;
 import com.company.ability.idp.mapper.IdpLogMapper;
@@ -65,6 +67,7 @@ public class IdpFillServiceImpl implements IdpFillService {
     private final IdpGoalMapper goalMapper;
     private final IdpPlanItemMapper planItemMapper;
     private final IdpDraftMapper draftMapper;
+    private final IdpDraftCacheMapper draftCacheMapper;
     private final IdpDetailMapper detailMapper;
     private final IdpTaskMapper taskMapper;
     private final IdpReviewPeriodMapper periodMapper;
@@ -200,6 +203,17 @@ public class IdpFillServiceImpl implements IdpFillService {
             vo.setSubmitTime(null);
             vo.setItems(List.of());
         }
+        // 能力项级暂存（2026-12-19）：每个能力项一条，前端回填时优先于正式草稿
+        vo.setCaches(draftCacheMapper.selectList(new LambdaQueryWrapper<IdpDraftCache>()
+                        .eq(IdpDraftCache::getPlanId, planId)
+                        .eq(IdpDraftCache::getAuthorRole, role))
+                .stream().map(c -> {
+                    IdpFillVO.DraftCacheGroup g = new IdpFillVO.DraftCacheGroup();
+                    g.setItemId(c.getItemId());
+                    g.setUpdateTime(c.getUpdateTime());
+                    g.setItems(parseDraftItems(c.getDetailJson()));
+                    return g;
+                }).toList());
         vo.setWithdrawUsed(withdrawCount(planId, role) > 0);
 
         // 填写基础信息：能力项清单来自第一部分（双方共用同一份）
@@ -293,6 +307,10 @@ public class IdpFillServiceImpl implements IdpFillService {
         }
         writeLog(planId, "提交草稿", user.resourceId(),
                 (role == ROLE_SELF ? "培养对象" : "直接上级") + "提交发展计划草稿（" + req.getItems().size() + " 行）");
+        // 正式提交成功：清掉本人的能力项暂存（暂存只服务「填到一半」）
+        draftCacheMapper.delete(new LambdaQueryWrapper<IdpDraftCache>()
+                .eq(IdpDraftCache::getPlanId, planId)
+                .eq(IdpDraftCache::getAuthorRole, role));
 
         // T2：双方均提交 → 自动置 2，无人工触发；此时通知上级进合并。
         // 判据不看快照行数：驳回（R9）后原草稿行保留供重填，行还在但那是一轮没走完的旧提交 ——
@@ -305,6 +323,76 @@ public class IdpFillServiceImpl implements IdpFillService {
                     "「" + plan.getPlanName() + "」双方发展计划均已提交，请对比合并。",
                     "/idp/plans/" + planId + "/merge", "/m/idp/plan/" + planId);
         }
+    }
+
+    // ================================================================ 接口 6 附加：能力项级暂存
+
+    /**
+     * 按能力项暂存（2026-12-19「保存本项」）：只覆盖该能力项的暂存行，其他能力项不动。
+     *
+     * <p>半成品允许：不校验四项必填，只拦类别非法 / 责任人格式非法（填了才校验）；
+     * 能力项名称与目标等级以第一部分 plan_item 快照为准，不接受前端改写。
+     * 不推进计划状态、不写 log；计划状态或本人已正式提交（未撤回）时拒绝。</p>
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public LocalDateTime cacheDraftItem(Long planId, IdpFillDTO.DraftCacheRequest req) {
+        LoginUser user = requireLogin();
+        IdpPlan plan = requirePlan(planId);
+        int role = resolveDraftRole(plan, user);
+        requireStatus(plan, IdpPlanServiceImpl.ST_BOTH_FILLING, "暂存");
+
+        IdpPlanItem planItem = planItemMapper.selectOne(new LambdaQueryWrapper<IdpPlanItem>()
+                .eq(IdpPlanItem::getPlanId, planId)
+                .eq(IdpPlanItem::getItemId, req.getItemId()));
+        if (planItem == null) {
+            throw new BusinessException(400, "能力项不属于本计划，请刷新页面后重试");
+        }
+        IdpDraft submitted = draftMapper.selectOne(new LambdaQueryWrapper<IdpDraft>()
+                .eq(IdpDraft::getPlanId, planId)
+                .eq(IdpDraft::getAuthorRole, role));
+        if (submitted != null) {
+            throw new BusinessException(IdpPlanServiceImpl.ERR_STATE_ILLEGAL,
+                    "发展计划已提交，请先撤回再编辑");
+        }
+
+        List<IdpFillDTO.DraftItem> items = req.getItems();
+        for (IdpFillDTO.DraftItem it : items) {
+            if (it == null || it.getCategory() == null || it.getCategory() < 1 || it.getCategory() > 3) {
+                throw new BusinessException(400, "培养类别非法（1 在岗历练 / 2 他人辅导 / 3 课堂学习）");
+            }
+            if (it.getOwnerIds() != null && !it.getOwnerIds().isEmpty()) {
+                try {
+                    IdpOwnerIds.format(it.getOwnerIds());
+                } catch (IdpOwnerIds.OwnerIdsFormatException e) {
+                    throw new BusinessException(400, e.getMessage());
+                }
+            }
+            it.setItemId(planItem.getItemId());
+            it.setItemName(planItem.getItemName());
+            it.setTargetLevelName(planItem.getTargetLevelName());
+        }
+        String json = toJson(items);
+        LocalDateTime now = LocalDateTime.now();
+        IdpDraftCache existing = draftCacheMapper.selectOne(new LambdaQueryWrapper<IdpDraftCache>()
+                .eq(IdpDraftCache::getPlanId, planId)
+                .eq(IdpDraftCache::getAuthorRole, role)
+                .eq(IdpDraftCache::getItemId, req.getItemId()));
+        if (existing != null) {
+            existing.setDetailJson(json);
+            existing.setUpdateTime(now);
+            draftCacheMapper.updateById(existing);
+        } else {
+            IdpDraftCache cache = new IdpDraftCache();
+            cache.setDimensionId(plan.getDimensionId());
+            cache.setPlanId(planId);
+            cache.setAuthorRole(role);
+            cache.setItemId(req.getItemId());
+            cache.setDetailJson(json);
+            cache.setUpdateTime(now);
+            draftCacheMapper.insert(cache);
+        }
+        return now;
     }
 
     /**
@@ -626,8 +714,13 @@ public class IdpFillServiceImpl implements IdpFillService {
 
     // ================================================================ 公共
 
+    /**
+     * 按计划 ID 取计划（2026-12-19 改为「只跟人有关，不跟当前维度有关」）：
+     * 不看浏览器当前维度，找到后把本次请求的维度切到计划自己的维度，
+     * 后续带租户过滤的读写与 HR 判定都按计划所属维度走。
+     */
     private IdpPlan requirePlan(Long planId) {
-        IdpPlan plan = planMapper.selectById(planId);
+        IdpPlan plan = planMapper.selectByIdIgnoreTenant(planId);
         if (plan == null) {
             throw new BusinessException(IdpPlanServiceImpl.ERR_NOT_FOUND, "计划不存在");
         }
@@ -635,6 +728,7 @@ public class IdpFillServiceImpl implements IdpFillService {
         if (plan.getDeleted() != null && plan.getDeleted() == 1) {
             throw new BusinessException(IdpPlanServiceImpl.ERR_NOT_FOUND, "计划不存在");
         }
+        IdpPlanServiceImpl.switchToPlanDimension(plan);
         return plan;
     }
 

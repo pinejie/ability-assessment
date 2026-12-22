@@ -10,12 +10,16 @@
        用查询参数而不是新增一条路由，是为了让「我的评价」这类页面只有一份实现，
        SSO 回跳也是靠 fullPath 往返的，参数能原样带回来。
 
+    3) meta.idp 路由（IDP 独立菜单页）：走 IdpLayout（侧栏标题「IDP系统」），
+       与能力测评的 MainLayout 分开。
+
     其余情况继续走 MainLayout，保持现有体验不变。
   -->
   <router-view v-if="isRouteBare" />
   <div v-else-if="isEmbedBare" class="bare-embed">
     <router-view />
   </div>
+  <IdpLayout v-else-if="isIdpLayout" />
   <MainLayout v-else />
 </template>
 
@@ -23,11 +27,15 @@
 import { computed } from 'vue'
 import { useRoute } from 'vue-router'
 import MainLayout from '@/layouts/MainLayout.vue'
+import IdpLayout from '@/layouts/IdpLayout.vue'
 
 const route = useRoute()
 
 /** 路由级免菜单（评价填写页）：整页自绘，不接受任何外层留白 */
 const isRouteBare = computed(() => route.meta.bare === true)
+
+/** IDP 专用外壳（独立菜单）：AI 能力测评之外的 IDP 页面走 IdpLayout */
+const isIdpLayout = computed(() => route.meta.idp === true)
 
 /**
  * 访问级免菜单（?bare=1）：给泛微门户挂载用。

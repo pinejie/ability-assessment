@@ -1,12 +1,27 @@
 package com.company.ability.idp.mapper;
 
+import com.baomidou.mybatisplus.annotation.InterceptorIgnore;
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.company.ability.idp.entity.IdpPlan;
 import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Select;
 
 /**
  * IDP IdpPlan Mapper
  */
 @Mapper
 public interface IdpPlanMapper extends BaseMapper<IdpPlan> {
+
+    /**
+     * 按 ID 查计划，<b>不带租户（维度）过滤</b>（2026-12-19）。
+     *
+     * <p>个人链路（待办/填写/合并/复盘/评价）只跟人有关：只要是我的计划/待办，
+     * 浏览器当前维度是什么都能打开。调用方必须先经此查到计划，再把
+     * {@code DimensionContext} 切到计划自己的维度——后续所有带租户过滤的查询
+     * 与权限判定都以计划所属维度为准。权限（谁可读/谁可写）仍由各服务层校验。</p>
+     */
+    @InterceptorIgnore(tenantLine = "true")
+    @Select("SELECT * FROM uf_idp_plan WHERE id = #{id}")
+    IdpPlan selectByIdIgnoreTenant(@Param("id") Long id);
 }

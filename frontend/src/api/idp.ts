@@ -4,6 +4,7 @@ import type {
   IdpCandidateRow,
   IdpArchiveView,
   IdpCreateRequest,
+  IdpDraftCacheRequest,
   IdpDraftRequest,
   IdpLevelRow,
   IdpMergeRequest,
@@ -13,6 +14,7 @@ import type {
   IdpPaItemsResult,
   IdpPart1Request,
   IdpPlanDetail,
+  IdpPlanInitiateCandidateRow,
   IdpPlanRow,
   IdpRelaunchDraft,
   IdpResponsibleReviewRequest,
@@ -21,6 +23,8 @@ import type {
   IdpReviewsView,
   IdpSelfReviewRequest,
 } from '@/types/idp'
+import type { PaModelVO } from '@/types/paModel'
+import type { PaPostVO } from '@/types/paPost'
 
 /**
  * 人才发展管理（IDP）API 客户端。
@@ -111,6 +115,11 @@ export const submitIdpDraft = (id: number, data: IdpDraftRequest): Promise<void>
   return request.post(`/idp/plans/${id}/draft`, data)
 }
 
+/** 按能力项暂存（接口 6 附加，「保存本项」）：不校验必填、不推进状态；返回保存时间 */
+export const cacheIdpDraftItem = (id: number, data: IdpDraftCacheRequest): Promise<string> => {
+  return request.post(`/idp/plans/${id}/draft/cache`, data)
+}
+
 /** 撤回草稿（R8）：每人每轮一次 */
 export const withdrawIdpDraft = (id: number): Promise<void> => {
   return request.post(`/idp/plans/${id}/draft/withdraw`)
@@ -193,9 +202,43 @@ export const listIdpCandidates = (departmentId?: number): Promise<IdpCandidateRo
   return request.get('/idp/options/candidates', { params: { departmentId } })
 }
 
+// ------------------------------------------------ 按计划取数（2026-12-19，填第一部分页用）
+// 个人链路只跟人有关：这三个接口后端按计划所属维度查，不看浏览器当前维度
+
+/** 按计划取能力项候选（口径同 GET /idp/options/pa-items） */
+export const getIdpPaItemsForPlan = (planId: number): Promise<IdpPaItemsResult> => {
+  return request.get(`/idp/options/plans/${planId}/pa-items`)
+}
+
+/** 按计划取岗位下拉（generic=true 只要全公司通用岗位） */
+export const listIdpPostsForPlan = (
+  planId: number,
+  departmentId?: number,
+  generic = false,
+): Promise<PaPostVO[]> => {
+  return request.get(`/idp/options/plans/${planId}/posts`, {
+    params: { departmentId, generic },
+  })
+}
+
+/** 按计划取岗位能力模型 */
+export const getIdpPostModelForPlan = (planId: number, postId: number): Promise<PaModelVO> => {
+  return request.get(`/idp/options/plans/${planId}/post-models/${postId}`)
+}
+
 // ------------------------------------------------ 个人工作台（我的发展页）
 
 /** 个人工作台：待办（提醒镜像，办完消失）+ 我的计划 + 下属的计划，按登录人算 */
 export const getIdpMyWorkspace = (): Promise<IdpMyWorkspace> => {
   return request.get('/idp/plans/my')
+}
+
+// ------------------------------------------------ 计划发起页（2026-12-22 新增）
+
+/** 待发起人员列表（分页）：泛微新入职 + HR 勾选要培养；后端数据源未就绪前返回空分页 */
+export const listIdpPlanInitiateCandidates = (params: {
+  pageNum?: number
+  pageSize?: number
+}): Promise<Page<IdpPlanInitiateCandidateRow>> => {
+  return request.get('/idp/plan-initiate/candidates', { params })
 }

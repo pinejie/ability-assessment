@@ -315,9 +315,14 @@ public class IdpPlanServiceImpl implements IdpPlanService {
         where.append(Boolean.TRUE.equals(query.getTrash())
                 ? " AND p.deleted = 1" : " AND p.deleted = 0");
         // 维度隔离（2026-12-17 修）：手写 SQL 不走租户拦截器，必须显式按当前维度过滤——
-        // 否则管理员切到别的维度仍能看到原维度的计划（mapper 查询有隔离，仅列表漏）
-        where.append(" AND p.dimension_id = ?");
-        args.add(dimensionId);
+        // 否则管理员切到别的维度仍能看到原维度的计划（mapper 查询有隔离，仅列表漏）。
+        // 2026-12-19 改：个人链路（mine 我的计划 / subordinate 下属的计划）只跟人有关，
+        // 不再按当前维度过滤（浏览器存着别的维度也能看到自己的计划）；HR 管理视图
+        // （all / trash）维持按当前维度隔离。
+        if ("all".equals(scope) || "trash".equals(scope)) {
+            where.append(" AND p.dimension_id = ?");
+            args.add(dimensionId);
+        }
         if (query.getStatus() != null) {
             where.append(" AND p.status = ?");
             args.add(query.getStatus());
@@ -702,6 +707,17 @@ public class IdpPlanServiceImpl implements IdpPlanService {
         // 本批只用 BaseMapper，明细行转 VO（含责任人姓名解析）
         List<com.company.ability.idp.entity.IdpDetail> details =
                 detailRows(planId);
+        // 展示状态取批次任务侧的真实状态（2026-12-21）：明细表 status 合并时落 0 后从不再更新，
+        // 复盘标完成的状态只在 uf_idp_task 上。同明细多副本取 id 最大（与归档总览/提前完成同口径）
+        Map<Long, Integer> taskStatusByDetail = new HashMap<>();
+        Map<Long, LocalDate> taskFinishByDetail = new HashMap<>();
+        jdbc.query("SELECT detail_id, status, finish_date FROM uf_idp_task WHERE plan_id = ? ORDER BY id",
+                rs -> {
+                    long detailId = rs.getLong("detail_id");
+                    int st = rs.getInt("status");
+                    taskStatusByDetail.put(detailId, st); // 按 id 升序覆盖 → 留最大 id 的状态
+                    taskFinishByDetail.put(detailId, asLocalDate(rs.getObject("finish_date")));
+                }, planId);
         Map<Long, String> nameCache = new HashMap<>();
         List<IdpPlanVO.DetailRow> rows = new ArrayList<>(details.size());
         for (com.company.ability.idp.entity.IdpDetail det : details) {
@@ -719,7 +735,9 @@ public class IdpPlanServiceImpl implements IdpPlanService {
             row.setSupportNeeded(det.getSupportNeeded());
             row.setAchieveWay(det.getAchieveWay());
             row.setReviewNode(det.getReviewNode());
-            row.setStatus(det.getStatus());
+            Integer taskStatus = taskStatusByDetail.get(det.getId());
+            row.setStatus(taskStatus != null ? taskStatus : det.getStatus());
+            row.setFinishDate(taskFinishByDetail.get(det.getId()));
             row.setAdopted(det.getAdopted() == null ? 1 : det.getAdopted());
             row.setSort(det.getSort());
             List<IdpPlanVO.OwnerRef> owners = new ArrayList<>();
@@ -1107,9 +1125,9 @@ public class IdpPlanServiceImpl implements IdpPlanService {
         // 其余各表都有 plan_id 列，直接按计划删。
         jdbc.update("DELETE FROM uf_idp_review_item WHERE task_id IN"
                 + " (SELECT id FROM uf_idp_task WHERE plan_id = ?)", planId);
-        for (String table : new String[]{"uf_idp_detail", "uf_idp_draft", "uf_idp_goal",
-                "uf_idp_log", "uf_idp_plan_item", "uf_idp_review", "uf_idp_review_period",
-                "uf_idp_task"}) {
+        for (String table : new String[]{"uf_idp_detail", "uf_idp_draft", "uf_idp_draft_cache",
+                "uf_idp_goal", "uf_idp_log", "uf_idp_plan_item", "uf_idp_review",
+                "uf_idp_review_period", "uf_idp_task"}) {
             jdbc.update("DELETE FROM " + table + " WHERE plan_id = ?", planId);
         }
         jdbc.update("DELETE FROM uf_idp_plan WHERE id = ?", planId);
@@ -1201,8 +1219,14 @@ public class IdpPlanServiceImpl implements IdpPlanService {
     @Transactional(rollbackFor = Exception.class)
     public void urge(Long planId, IdpPlanDTO.UrgeRequest req) {
         LoginUser user = requireLogin();
-        requireHr(DimensionContext.getOrDefault());
+        // 催办属 HR 管理动作：仍按当前维度隔离（requirePlan 2026-12-19 起不看当前维度，
+        // 这里显式校验计划必须属于当前维度，跨维度一律按「计划不存在」处理）
+        long currentDim = DimensionContext.getOrDefault();
+        requireHr(currentDim);
         IdpPlan plan = requirePlan(planId);
+        if (plan.getDimensionId() == null || plan.getDimensionId() != currentDim) {
+            throw new BusinessException(ERR_NOT_FOUND, "计划不存在");
+        }
         Integer status = jdbc.queryForObject(
                 "SELECT status FROM uf_idp_plan WHERE id = ?", Integer.class, planId);
         if (status == null || status >= ST_FINISHED) {
@@ -1604,8 +1628,18 @@ public class IdpPlanServiceImpl implements IdpPlanService {
         throw new BusinessException(ERR_FORBIDDEN, "无权查看该计划");
     }
 
+    /**
+     * 按计划 ID 取计划（2026-12-19 改为「只跟人有关，不跟当前维度有关」）：
+     * <ul>
+     *   <li>个人链路（待办/详情/填写/复盘/评价）只按计划 ID + 人判定，不看浏览器当前维度——
+     *       之前按 X-Dimension-Id 过滤，浏览器存着别的维度时待办点进去就报「计划不存在」；</li>
+     *   <li>找到计划后把 {@code DimensionContext} 切到<b>计划自己的维度</b>，后续所有带租户
+     *       过滤的读写与「该维度 HR」判定都以计划所属维度为准。</li>
+     * </ul>
+     * 权限仍由调用方校验（本人/上级/责任人/该计划所在维度的 HR/系统管理员）。
+     */
     private IdpPlan requirePlan(Long planId) {
-        IdpPlan plan = planMapper.selectById(planId);
+        IdpPlan plan = planMapper.selectByIdIgnoreTenant(planId);
         if (plan == null) {
             throw new BusinessException(ERR_NOT_FOUND, "计划不存在");
         }
@@ -1614,7 +1648,15 @@ public class IdpPlanServiceImpl implements IdpPlanService {
         if (plan.getDeleted() != null && plan.getDeleted() == 1) {
             throw new BusinessException(ERR_NOT_FOUND, "计划不存在");
         }
+        switchToPlanDimension(plan);
         return plan;
+    }
+
+    /** 后续带租户过滤的查询按计划自己的维度走（个人链路不再依赖浏览器当前维度） */
+    static void switchToPlanDimension(IdpPlan plan) {
+        if (plan != null && plan.getDimensionId() != null) {
+            DimensionContext.set(plan.getDimensionId());
+        }
     }
 
     /** owner 反查参数：planId + LIKE 三联 */

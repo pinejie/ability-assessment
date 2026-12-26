@@ -286,38 +286,60 @@ const submit = async () => {
     ElMessage.warning('请至少填写一条绩效目标')
     return
   }
-  // 岗位未定（自动匹配失败且上级没选）→ 能力项区域整体隐藏，先拦在岗位
-  if (needPostPick.value || !paItems.value.length) {
+  // 岗位未定且无候选 → 只能手填通道（Q-1 无模型场景），不再拦在岗位
+  if (needPostPick.value) {
     ElMessage.warning('请先选择测评岗位，再选择能力项')
     return
   }
+  const noModel = !paItems.value.length
+  // 行级校验先行（与 PC 同口径；行内红字提示不锁提交，提交时升级为拦截）
+  const pickedIds = new Set<number>()
+  for (let i = 0; i < items.value.length; i++) {
+    const r = items.value[i]
+    if (r.itemId === null) continue
+    if (r.itemId === 0 && !(r.itemName ?? '').trim()) {
+      ElMessage.warning(`第 ${i + 1} 行手填能力项必须填写名称`)
+      return
+    }
+    const hint = dupHint(i) || candidateHint(i)
+    if (hint) {
+      ElMessage.warning(hint)
+      return
+    }
+    if (r.itemId! > 0) {
+      if (pickedIds.has(r.itemId!)) {
+        const n = paItems.value.find(c => c.itemId === r.itemId)?.itemName ?? ''
+        ElMessage.warning(`能力项「${n}」重复选择，请删除重复行`)
+        return
+      }
+      pickedIds.add(r.itemId!)
+    }
+  }
   const rows = items.value
-    .filter(r => r.itemId)
-    .map(r => ({
-      itemId: r.itemId!,
-      currentLevelName: r.currentLevelName || undefined,
-      targetLevelName: r.targetLevelName || undefined,
-    }))
+    .filter(r => r.itemId !== null)
+    .map(r => r.itemId === 0
+      ? {
+          itemId: 0,
+          itemSource: 2 as const,
+          itemName: (r.itemName ?? '').trim(),
+          targetLevelName: r.targetLevelName || undefined,
+        }
+      : {
+          itemId: r.itemId!,
+          itemSource: 1 as const,
+          currentLevelName: r.currentLevelName || undefined,
+          targetLevelName: r.targetLevelName || undefined,
+        })
   // 目标等级必填（2026-12-16）：后端 NOT NULL，空值会 400
   const missingTarget = rows.find(r => !r.targetLevelName)
   if (missingTarget) {
-    const n = paItems.value.find(c => c.itemId === missingTarget.itemId)?.itemName ?? ''
+    const n = missingTarget.itemName
+      ?? paItems.value.find(c => c.itemId === missingTarget.itemId)?.itemName ?? ''
     ElMessage.warning(`能力项「${n}」未选择目标等级`)
     return
   }
-  // 与 PC 版同款防重复：后端 (plan_id, item_id) 唯一索引兜底是 500，这里先拦
-  const nameOf = (id: number) =>
-    paItems.value.find(c => c.itemId === id)?.itemName ?? String(id)
-  const pickedIds = new Set<number>()
-  for (const r of rows) {
-    if (pickedIds.has(r.itemId)) {
-      ElMessage.warning(`能力项「${nameOf(r.itemId)}」重复选择，请删除重复行`)
-      return
-    }
-    pickedIds.add(r.itemId)
-  }
   if (!rows.length) {
-    ElMessage.warning('请至少选择一个优先发展能力项')
+    ElMessage.warning(noModel ? '请至少填写一个优先发展能力项' : '请至少选择一个优先发展能力项')
     return
   }
   submitting.value = true
@@ -477,6 +499,24 @@ const submit = async () => {
   margin: 0;
   font-size: 12px;
   color: var(--color-text-secondary, #4e5969);
+}
+/* 手填徽标（§3.6）：区分测评/手填来源 */
+.m-idp-manual-badge {
+  align-self: flex-start;
+  font-size: 12px;
+  line-height: 20px;
+  padding: 0 6px;
+  border-radius: 4px;
+  color: #d25f00;
+  background: rgba(210, 95, 0, 0.08);
+  border: 1px solid rgba(210, 95, 0, 0.35);
+}
+/* 行内即时防重提示：红字不锁提交，提交时才拦（§3.6） */
+.m-idp-row-err {
+  width: 100%;
+  margin: 0;
+  font-size: 12px;
+  color: #f56c6c;
 }
 .m-idp-item-line2 {
   display: flex;

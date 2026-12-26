@@ -3,7 +3,7 @@
     <header class="m-idp-header">
       <button class="m-back" aria-label="返回" @click="router.back()">‹</button>
       <div class="m-idp-head-main">
-        <h1>评价任务进展</h1>
+        <h1>任务复盘确认</h1>
         <p v-if="head" class="m-idp-sub">
           {{ head.resourceName }} · {{ head.modeLabel }}（{{ head.periodStart }} ~ {{ head.periodEnd }}）
         </p>
@@ -13,7 +13,7 @@
     <div v-if="loading" class="m-idp-loading">加载中…</div>
 
     <template v-else-if="head">
-      <p class="m-idp-tip">逐条给出文字评价（可选「跳过本条」）；整条不评=不提交。</p>
+      <p class="m-idp-tip">逐条给出确认意见（可选「跳过本条」）；整条不确认=不提交。</p>
       <div v-for="t in tasks" :key="t.taskId" class="m-idp-card">
         <div class="m-idp-task-head">
           <b>{{ t.itemName }}</b>
@@ -29,17 +29,17 @@
           class="m-idp-native-textarea"
           rows="2"
           maxlength="500"
-          placeholder="进展评价（如：里程碑按期达成 / 建议补充数据核查环节）"
+          placeholder="确认意见（如：里程碑按期达成 / 建议补充数据核查环节）"
         />
       </div>
 
       <button v-if="hasPending" class="m-idp-action is-primary" :disabled="submitting" @click="submit">
-        {{ submitting ? '提交中…' : '提交评价' }}
+        {{ submitting ? '提交中…' : '提交确认' }}
       </button>
-      <p v-else class="m-idp-tip">本区间任务已全部评价。</p>
+      <p v-else class="m-idp-tip">本区间任务已全部确认。</p>
     </template>
 
-    <div v-else class="m-idp-empty">没有需要评价的任务。</div>
+    <div v-else class="m-idp-empty">没有需要确认的任务。</div>
   </div>
 </template>
 
@@ -102,13 +102,13 @@ const submit = async () => {
     .filter(t => (comments[t.taskId] || '').trim())
     .map(t => ({ taskId: t.taskId, comment: (comments[t.taskId] || '').trim() }))
   if (!items.length) {
-    ElMessage.warning('请至少填写一条评价（整条不评=不提交）')
+    ElMessage.warning('请至少填写一条确认意见（整条不确认=不提交）')
     return
   }
   submitting.value = true
   try {
     await submitIdpResponsibleReview({ planId: planId.value, triggerId: triggerId.value, items })
-    ElMessage.success('评价已提交')
+    ElMessage.success('复盘确认已提交')
     router.replace('/m/idp/my')
   } finally {
     submitting.value = false

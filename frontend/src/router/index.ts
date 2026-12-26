@@ -173,6 +173,11 @@ const routes: RouteRecordRaw[] = [
   // PC 端 7 页：无 meta.admin —— 列表页按 scope 自证（all 仅 HR 返 40903），
   // 填写/合并/复盘/评价四类页面靠后端四角色可见性（requireReadable）把门。
   {
+    // IDP 系统首页入口（2026-12-23 定）：/idp 直接落到待办首页
+    path: '/idp',
+    redirect: '/idp/todo',
+  },
+  {
     path: '/idp/plans',
     name: 'IdpPlanList',
     component: () => import('@/views/idp/IdpPlanList.vue'),
@@ -220,14 +225,14 @@ const routes: RouteRecordRaw[] = [
     path: '/idp/responsible',
     name: 'IdpResponsible',
     component: () => import('@/views/idp/IdpResponsible.vue'),
-    meta: { title: '待评价', noDimension: true, idp: true },
+    meta: { title: '待复盘确认', noDimension: true, idp: true },
   },
   {
     // 责任人评价批次填写页（PC 版 M5，2026-12-18）：一批一页，任务平铺一次评完
     path: '/idp/responsible/:planId/:triggerId',
     name: 'IdpResponsibleFill',
     component: () => import('@/views/idp/IdpResponsibleFill.vue'),
-    meta: { title: '评价任务进展', noDimension: true, idp: true },
+    meta: { title: '任务复盘确认', noDimension: true, idp: true },
   },
   {
     // 我的发展（个人工作台，2026-12-18）：待办/我的计划/下属的计划按登录人取数，跨维度。
@@ -275,6 +280,13 @@ const routes: RouteRecordRaw[] = [
     name: 'IdpSubReviews',
     component: () => import('@/views/idp/IdpSubReviewsPage.vue'),
     meta: { title: '下属的复盘', noDimension: true, idp: true },
+  },
+  {
+    // 人才发展（2026-12-23）：IDP 独立菜单入口，内容 = /idp/plans 同款人才发展列表（IdpHrPanel），仅 HR
+    path: '/idp/hr-plans',
+    name: 'IdpHrPlans',
+    component: () => import('@/views/idp/IdpHrPlansPage.vue'),
+    meta: { title: '人才发展', noDimension: true, idp: true },
   },
   {
     // 计划发起（2026-12-22）：泛微新入职 + HR 勾选培养对象人员列表（分页）+ 发起计划入口，仅 HR
@@ -333,13 +345,13 @@ const routes: RouteRecordRaw[] = [
     path: '/m/idp/responsible',
     name: 'IdpResponsibleMobile',
     component: () => import('@/views/idp/IdpResponsibleMobile.vue'),
-    meta: { title: '待评价', bare: true },
+    meta: { title: '待复盘确认', bare: true },
   },
   {
     path: '/m/idp/responsible/:planId/:triggerId',
     name: 'IdpResponsibleFillMobile',
     component: () => import('@/views/idp/IdpResponsibleFillMobile.vue'),
-    meta: { title: '评价任务进展', bare: true },
+    meta: { title: '任务复盘确认', bare: true },
   },
   {
     path: '/m/idp/supervisor',
@@ -390,9 +402,10 @@ router.beforeEach((to) => {
   // IDP：手机打开 PC 链接时换 H5 版。填写/合并/复盘三流程页已写移动版，
   // 直接同名映射；列表类 PC 入口换到固定移动入口（我的计划/待评价/下属计划）。
   if (isMobileUa() && typeof to.name === 'string' && to.name.startsWith('Idp') && !to.name.endsWith('Mobile')) {
-    if (to.name === 'IdpPlanList') {
+    if (to.name === 'IdpPlanList' || to.name === 'IdpHrPlans') {
       // 2026-12-18 人才发展拆为 HR 一级菜单后，手机换到 HR 管理列表（原换「我的计划」，
       // 但手机 UA 进 /idp/plans 的是 HR 通知落点与管理员，不是普通培养对象）
+      // 2026-12-23 IDP 独立菜单「人才发展」(/idp/hr-plans) 同款内容，同样换到移动管理列表
       return { name: 'IdpPlansMobile', query: to.query, replace: true }
     }
     if (to.name === 'IdpPlanDetail') {

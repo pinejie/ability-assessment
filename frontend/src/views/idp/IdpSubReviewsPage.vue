@@ -45,6 +45,7 @@
         :reviews="reviews?.periods ?? null"
         hide-track
         readonly
+        always-show-responsible
       />
       <el-empty
         v-else

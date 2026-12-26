@@ -251,29 +251,13 @@
                         <td class="col-field">具体行动/学习内容</td>
                         <td class="col-cell">
                           <template v-if="row.self">
-                            <div
-                              v-for="(line, li) in contentLines(row.self.content)"
-                              :key="li"
-                              class="idp-nd-cmp-content-line"
-                            >
-                              <span class="idp-nd-cmp-content-no">{{ li + 1 }}.</span>
-                              <span class="idp-nd-cmp-content-text">{{ line }}</span>
-                            </div>
-                            <span v-if="!contentLines(row.self.content).length" class="idp-nd-cmp-empty">—</span>
+                            <span class="idp-nd-cmp-content-text">{{ row.self.content || '—' }}</span>
                           </template>
                           <span v-else class="idp-nd-cmp-empty">{{ group.hasSelf ? '（未填）' : '没选择' }}</span>
                         </td>
                         <td class="col-cell">
                           <template v-if="row.leader">
-                            <div
-                              v-for="(line, li) in contentLines(row.leader.content)"
-                              :key="li"
-                              class="idp-nd-cmp-content-line"
-                            >
-                              <span class="idp-nd-cmp-content-no">{{ li + 1 }}.</span>
-                              <span class="idp-nd-cmp-content-text">{{ line }}</span>
-                            </div>
-                            <span v-if="!contentLines(row.leader.content).length" class="idp-nd-cmp-empty">—</span>
+                            <span class="idp-nd-cmp-content-text">{{ row.leader.content || '—' }}</span>
                           </template>
                           <span v-else class="idp-nd-cmp-empty">{{ group.hasLeader ? '（未填）' : '没选择' }}</span>
                         </td>
@@ -476,43 +460,19 @@
                         <td class="col-field">具体行动/学习内容</td>
                         <td class="col-cell">
                           <template v-if="row.self">
-                            <div
-                              v-for="(line, li) in contentLines(row.self.content)"
-                              :key="li"
-                              class="idp-nd-cmp-content-line"
-                            >
-                              <span class="idp-nd-cmp-content-no">{{ li + 1 }}.</span>
-                              <span class="idp-nd-cmp-content-text">{{ line }}</span>
-                            </div>
-                            <span v-if="!contentLines(row.self.content).length" class="idp-nd-cmp-empty">—</span>
+                            <span class="idp-nd-cmp-content-text">{{ row.self.content || '—' }}</span>
                           </template>
                           <span v-else class="idp-nd-cmp-empty">{{ group.hasSelf ? '（未填）' : '没选择' }}</span>
                         </td>
                         <td class="col-cell">
                           <template v-if="row.leader">
-                            <div
-                              v-for="(line, li) in contentLines(row.leader.content)"
-                              :key="li"
-                              class="idp-nd-cmp-content-line"
-                            >
-                              <span class="idp-nd-cmp-content-no">{{ li + 1 }}.</span>
-                              <span class="idp-nd-cmp-content-text">{{ line }}</span>
-                            </div>
-                            <span v-if="!contentLines(row.leader.content).length" class="idp-nd-cmp-empty">—</span>
+                            <span class="idp-nd-cmp-content-text">{{ row.leader.content || '—' }}</span>
                           </template>
                           <span v-else class="idp-nd-cmp-empty">{{ group.hasLeader ? '（未填）' : '没选择' }}</span>
                         </td>
                         <td class="col-cell is-final" :class="{ 'is-dropped': row.merged?.adopted === 0 }">
                           <template v-if="row.merged && row.merged.adopted !== 0">
-                            <div
-                              v-for="(line, li) in contentLines(row.merged.content)"
-                              :key="li"
-                              class="idp-nd-cmp-content-line"
-                            >
-                              <span class="idp-nd-cmp-content-no">{{ li + 1 }}.</span>
-                              <span class="idp-nd-cmp-content-text">{{ line }}</span>
-                            </div>
-                            <span v-if="!contentLines(row.merged.content).length" class="idp-nd-cmp-empty">—</span>
+                            <span class="idp-nd-cmp-content-text">{{ row.merged.content || '—' }}</span>
                           </template>
                           <span v-else-if="row.merged" class="idp-nd-cmp-empty is-dropped-note">不采用</span>
                           <span v-else class="idp-nd-cmp-empty">{{ group.hasMerged ? '（未填）' : '未合并' }}</span>
@@ -596,7 +556,7 @@
       </template>
 
       <!-- 执行跟踪（2026-12-21 用户定，PC 改列表版式对齐复盘页）：
-           能力项（同能力项合并）| 类别（彩色）| 具体行动/学习内容（带序号多行）| 复盘（必填）| 状态（必填，默认进行中）；
+           能力项（同能力项合并）| 类别（彩色）| 具体行动/学习内容（带序号多行）| 完成情况 | 状态；
            已复盘区间全部只读；未复盘且本人可复盘 = 与复盘页一致的填写（复盘/状态/整体总结），就地提交；
            未复盘但不可复盘（上级/HR/非我的发展入口）= 只读展示当前任务集。手机端紧凑模式保持卡片 -->
       <template v-if="stageKey === 'track'">
@@ -652,7 +612,7 @@
             <!-- PC：复盘页同款表格 -->
             <template v-else>
               <p v-if="trackRowEditable" class="idp-nd-track-tip">
-                复盘、状态必填；状态只填「完成 / 进行中」两态（默认进行中）；逾期与否由系统按计划完成日期自动判定。
+                状态只填「完成 / 进行中」两态（默认进行中）；逾期与否由系统按计划完成日期自动判定。
               </p>
               <div v-if="trackFillLoading" class="idp-nd-empty">加载中…</div>
               <el-table
@@ -678,20 +638,12 @@
                     </span>
                   </template>
                 </el-table-column>
-                <el-table-column label="具体行动/学习内容" min-width="300">
+                <el-table-column label="具体行动/学习内容" min-width="220">
                   <template #default="{ row }">
-                    <div
-                      v-for="(line, li) in contentLines(row.content)"
-                      :key="li"
-                      class="idp-nd-cmp-content-line"
-                    >
-                      <span class="idp-nd-cmp-content-no">{{ li + 1 }}.</span>
-                      <span class="idp-nd-cmp-content-text">{{ line }}</span>
-                    </div>
-                    <span v-if="!contentLines(row.content).length">—</span>
+                    <span class="idp-nd-cmp-content-text">{{ row.content || '—' }}</span>
                   </template>
                 </el-table-column>
-                <el-table-column :label="trackRowEditable ? '复盘（必填）' : '复盘'" min-width="220">
+                <el-table-column label="完成情况" min-width="320">
                   <template #default="{ row }">
                     <el-input
                       v-if="trackRowEditable"
@@ -706,7 +658,7 @@
                     <div v-else class="idp-nd-cmp-view-measure">{{ row.comment || '—' }}</div>
                   </template>
                 </el-table-column>
-                <el-table-column :label="trackRowEditable ? '状态（必填）' : '状态'" width="130" class-name="col-mid">
+                <el-table-column label="状态" width="100" class-name="col-mid">
                   <template #default="{ row }">
                     <el-select
                       v-if="trackRowEditable"
@@ -720,14 +672,27 @@
                     <span v-else class="idp-nd-track-status-text">{{ trackReadonlyStatus(row) }}</span>
                   </template>
                 </el-table-column>
-                <!-- 责任人评价列：仅该区间存在责任人评价内容时出现 -->
-                <el-table-column v-if="trackHasResponsible" label="责任人评价" min-width="200">
+                <!-- 责任人评价列：「下属的计划/下属的复盘」页强制常显（无评价显「未评价」）；
+                     其余页面仅该区间存在责任人评价内容时出现 -->
+                <el-table-column v-if="trackHasResponsible || alwaysShowResponsible" label="责任人复盘确认" min-width="280">
                   <template #default="{ row }">
-                    <div v-for="c in row.respComments ?? []" :key="c.reviewId" class="idp-nd-track-resp">
-                      <span class="idp-nd-track-resp-name">{{ c.name }}</span>
-                      <span class="idp-nd-track-resp-text">{{ c.comment }}</span>
-                    </div>
-                    <span v-if="!(row.respComments?.length)">—</span>
+                    <template v-if="alwaysShowResponsible">
+                      <div v-if="row.respComments?.length" class="idp-nd-track-resp-list is-line">
+                        <div v-for="c in row.respComments" :key="c.reviewId" class="idp-nd-track-resp is-line">
+                          <span class="idp-nd-track-resp-name">{{ c.name }}：</span>
+                          <span class="idp-nd-track-resp-text">{{ c.comment }}</span>
+                          <span class="idp-nd-track-resp-date">{{ c.date || '—' }}</span>
+                        </div>
+                      </div>
+                      <span v-else class="idp-nd-track-resp-none">未确认</span>
+                    </template>
+                    <template v-else>
+                      <div v-for="c in row.respComments ?? []" :key="c.reviewId" class="idp-nd-track-resp">
+                        <span class="idp-nd-track-resp-name">{{ c.name }}</span>
+                        <span class="idp-nd-track-resp-text">{{ c.comment }}</span>
+                      </div>
+                      <span v-if="!(row.respComments?.length)">—</span>
+                    </template>
                   </template>
                 </el-table-column>
               </el-table>
@@ -804,11 +769,23 @@
                         <b :class="t.selfResult === 1 ? 'is-green' : 'is-blue'">{{ t.selfResult === 1 ? '✓ 已完成' : '○ 进行中' }}</b>
                         <span v-if="t.selfComment">{{ t.selfComment }}</span>
                       </div>
-                      <div v-for="c in respFills(expandedReview(p.periodNo)!, t)" :key="c.reviewId" class="idp-nd-track-fill is-resp">
-                        <span class="idp-nd-track-fill-tag is-resp">责任人</span>
-                        <span>{{ c.name }}</span>
-                        <span v-if="c.comment">{{ c.comment }}</span>
-                      </div>
+                      <template v-if="alwaysShowResponsible">
+                        <div v-for="c in respFills(expandedReview(p.periodNo)!, t)" :key="c.reviewId" class="idp-nd-track-fill is-resp is-eval-line">
+                          <span class="idp-nd-track-fill-tag is-resp">责任人</span>
+                          <span class="idp-nd-track-resp-inline"><span class="idp-nd-track-resp-name">{{ c.name }}：</span><span class="idp-nd-track-resp-text">{{ c.comment }}</span><span class="idp-nd-track-resp-date">{{ c.date || '—' }}</span></span>
+                        </div>
+                        <div v-if="!respFills(expandedReview(p.periodNo)!, t).length" class="idp-nd-track-fill is-resp">
+                          <span class="idp-nd-track-fill-tag is-resp">责任人</span>
+                          <span class="idp-nd-track-resp-none">未确认</span>
+                        </div>
+                      </template>
+                      <template v-else>
+                        <div v-for="c in respFills(expandedReview(p.periodNo)!, t)" :key="c.reviewId" class="idp-nd-track-fill is-resp">
+                          <span class="idp-nd-track-fill-tag is-resp">责任人</span>
+                          <span>{{ c.name }}</span>
+                          <span v-if="c.comment">{{ c.comment }}</span>
+                        </div>
+                      </template>
                     </div>
                   </div>
                   <p v-else class="idp-nd-empty">本区间暂无任务</p>
@@ -864,6 +841,9 @@ const props = defineProps<{
   hideTrack?: boolean
   /** 只读（「下属的计划」页用）：不出现任何操作入口（就地复盘、复盘按钮） */
   readonly?: boolean
+  /** 责任人复盘确认列强制常显（「下属的计划/下属的复盘」页用）：无确认显「未确认」，
+   *  有确认按【确认人 / 确认内容 / 确认日期】逐条分块展示（多人确认可见） */
+  alwaysShowResponsible?: boolean
 }>()
 
 type NodeState = 'done' | 'current' | 'todo' | 'cancelled'
@@ -1119,10 +1099,6 @@ const fillCompactBlocks = computed(() => {
 
 /** 类别数字 → A/B/C 字母（与 CAT_NAMES 配套） */
 const CAT_CHAR: Record<number, string> = { 1: 'A', 2: 'B', 3: 'C' }
-
-/** 具体行动/学习内容按换行拆行（序号只是显示，库里存的是换行分隔的整段文本） */
-const contentLines = (content?: string): string[] =>
-  (content ?? '').split('\n').map(s => s.trim()).filter(Boolean)
 
 /** 同能力项同类别内本人/上级按序配对（一端多出来的行另一侧为 null） */
 interface FillPairRow {
@@ -1391,12 +1367,20 @@ const taskCls = (s?: number) => ({ 0: 'st-blue', 1: 'st-green', 2: 'st-orange', 
 /** 本区间任务快照行（后端未升级/无数据时为空数组） */
 const trackTasks = (r: IdpPeriodReviews) => r.trackTasks ?? []
 
-/** 该任务的责任人评价内容（responsibleComments 按 reviewId 对号到评价人展示名） */
+/** 提交时间 → 日期（YYYY-MM-DD），责任人评价的「评价日期」用 */
+const fmtDate = (s?: string) => (s ? s.replace('T', ' ').slice(0, 10) : '')
+
+/** 该任务的责任人评价内容（responsibleComments 按 reviewId 对号到评价人展示名 + 评价日期） */
 const respFills = (r: IdpPeriodReviews, t: IdpTrackTaskRow) => {
   const map = t.responsibleComments ?? {}
   return (r.responsibleReviews ?? [])
     .filter((h) => map[h.reviewId])
-    .map((h) => ({ reviewId: h.reviewId, name: h.displayName ?? h.reviewerName, comment: map[h.reviewId] }))
+    .map((h) => ({
+      reviewId: h.reviewId,
+      name: h.displayName ?? h.reviewerName,
+      comment: map[h.reviewId],
+      date: fmtDate(h.submitTime),
+    }))
 }
 
 /* —— 执行跟踪 · PC 复盘列表版式（2026-12-21 用户定，对齐复盘页） —— */
@@ -1414,7 +1398,7 @@ interface TrackTableRow {
   /** 任务当前状态（未复盘只读时展示用） */
   status?: number
   /** 该任务的责任人评价（只读展示；无评价为空数组） */
-  respComments?: { reviewId: number; name: string; comment: string }[]
+  respComments?: { reviewId: number; name: string; comment: string; date: string }[]
 }
 
 /** 可复盘区间的复盘填写数据（复用复盘页同一接口，任务集一致） */
@@ -2258,6 +2242,49 @@ const periodSummary = (p: PeriodDot) => {
   white-space: pre-wrap;
   word-break: break-word;
 }
+/* 责任人评价（下属页强制常显版，2026-12-23 定稿）：不分列，一段普通文本流
+   「评价人：评价内容  评价日期」按顺序拼排，靠字号/颜色区分三段；长内容自然换行，
+   多人评价之间用虚线分隔 */
+.idp-nd-track-resp-list.is-line {
+  display: block;
+}
+.idp-nd-track-resp.is-line {
+  display: block;
+  line-height: 1.6;
+}
+.idp-nd-track-resp.is-line .idp-nd-track-resp-name,
+.idp-nd-track-fill.is-eval-line .idp-nd-track-resp-name {
+  font-size: 12px;
+  color: var(--color-text-muted, #86909c);
+}
+.idp-nd-track-resp.is-line .idp-nd-track-resp-text,
+.idp-nd-track-fill.is-eval-line .idp-nd-track-resp-text {
+  font-size: 13px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.idp-nd-track-resp-date {
+  margin-left: 8px;
+  font-size: 12px;
+  color: #a9b0ba;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.idp-nd-track-resp-list.is-line .idp-nd-track-resp + .idp-nd-track-resp {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px dashed var(--color-border, #e5e6eb);
+}
+.idp-nd-track-resp-none {
+  color: var(--color-text-muted, #86909c);
+  font-size: 13px;
+}
+.idp-nd-track-resp-inline {
+  flex: 1;
+  min-width: 0;
+  line-height: 1.6;
+  font-size: 13px;
+}
 /* 区间状态色（与详情页复盘块一致） */
 .st-off {
   color: var(--color-text-muted, #86909c);
@@ -2632,23 +2659,7 @@ const periodSummary = (p: PeriodDot) => {
 .idp-nd-cmp-cat-tag.is-cat-1 { color: #1d4ed8; background: #e8f1ff; }
 .idp-nd-cmp-cat-tag.is-cat-2 { color: #008c1e; background: #e8ffea; }
 .idp-nd-cmp-cat-tag.is-cat-3 { color: #d25f00; background: #fff7e8; }
-.idp-nd-cmp-content-line {
-  display: flex;
-  align-items: flex-start;
-  gap: 6px;
-  margin-bottom: 4px;
-}
-.idp-nd-cmp-content-line:last-child { margin-bottom: 0; }
-.idp-nd-cmp-content-no {
-  flex-shrink: 0;
-  min-width: 16px;
-  font-size: 13px;
-  color: var(--color-text-secondary, #4e5969);
-  white-space: nowrap;
-}
 .idp-nd-cmp-content-text {
-  flex: 1;
-  min-width: 0;
   white-space: pre-wrap;
   word-break: break-word;
 }

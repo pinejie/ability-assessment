@@ -129,7 +129,7 @@
               class="m-idp-rev-actions"
             >
               <button v-if="p.canSelfReview" class="m-idp-rev-btn" @click="goReview(p.periodId)">复盘</button>
-              <button v-if="p.canEvaluate" class="m-idp-rev-btn" @click="toggleEval(p.periodId)">评价</button>
+              <button v-if="p.canEvaluate" class="m-idp-rev-btn" @click="toggleEval(p.periodId)">复盘确认</button>
               <button
                 v-if="p.selfReview || p.responsibleReviews?.length"
                 class="m-idp-rev-btn"
@@ -151,17 +151,17 @@
               </div>
               <p v-else class="m-idp-rev-none">本人尚未提交复盘</p>
               <div v-for="r in p.responsibleReviews" :key="r.reviewId" class="m-idp-rev-card is-resp">
-                <div class="m-idp-rev-card-head">责任人评价 · {{ r.displayName ?? r.reviewerName }}<time>{{ fmt(r.submitTime) }}</time></div>
+                <div class="m-idp-rev-card-head">责任人复盘确认 · {{ r.displayName ?? r.reviewerName }}<time>{{ fmt(r.submitTime) }}</time></div>
                 <ul class="m-idp-rev-items">
                   <li v-for="it in r.items" :key="it.taskId">{{ it.comment }}</li>
                 </ul>
               </div>
-              <p v-if="!p.responsibleReviews?.length" class="m-idp-rev-none">暂无责任人评价</p>
+              <p v-if="!p.responsibleReviews?.length" class="m-idp-rev-none">暂无责任人复盘确认</p>
             </template>
 
             <!-- 展开：评价表单（逐任务留言，整条不评=不提交，与 PC 弹窗同约定） -->
             <template v-if="evalPeriodId === p.periodId">
-              <p class="m-idp-eval-note">本区间您负责 {{ p.evaluableTasks?.length ?? 0 }} 项任务（评价可只填部分）</p>
+              <p class="m-idp-eval-note">本区间您负责 {{ p.evaluableTasks?.length ?? 0 }} 项任务（确认意见可只填部分）</p>
               <div v-for="t in p.evaluableTasks ?? []" :key="t.taskId" class="m-idp-eval-task">
                 <div class="m-idp-eval-head">
                   <span class="m-idp-eval-cat">{{ CAT_NAMES[catOf(t.category)] }}</span>
@@ -173,11 +173,11 @@
                   class="m-idp-eval-textarea"
                   rows="2"
                   maxlength="500"
-                  placeholder="评价反馈（可选，留空 = 该条不评）"
+                  placeholder="确认意见（可选，留空 = 该条不确认）"
                 />
               </div>
               <button class="m-idp-action is-primary" :disabled="evaluating" @click="doEval(p)">
-                {{ evaluating ? '提交中…' : '提交评价' }}
+                {{ evaluating ? '提交中…' : '提交确认' }}
               </button>
             </template>
 
@@ -340,13 +340,13 @@ const doEval = async (p: IdpPeriodReviews) => {
     .filter((t) => (evalComments[t.taskId] ?? '').trim())
     .map((t) => ({ taskId: t.taskId, comment: evalComments[t.taskId].trim() }))
   if (!items.length) {
-    ElMessage.warning('至少填写一条评价反馈；整条不评请直接收起')
+    ElMessage.warning('至少填写一条确认意见；整条不确认请直接收起')
     return
   }
   evaluating.value = true
   try {
     await submitIdpResponsibleReview({ planId: planId.value, triggerId: p.triggerId!, items })
-    ElMessage.success('评价已提交')
+    ElMessage.success('复盘确认已提交')
     evalPeriodId.value = null
     reviews.value = await getIdpReviews(planId.value, maskSelf.value)
   } finally {

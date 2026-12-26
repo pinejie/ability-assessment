@@ -3,8 +3,8 @@
     <header class="m-idp-header">
       <button class="m-back" aria-label="返回" @click="router.back()">‹</button>
       <div class="m-idp-head-main">
-        <h1>待评价</h1>
-        <p class="m-idp-sub">作为责任人，对培养对象的任务进展做评价</p>
+        <h1>待复盘确认</h1>
+        <p class="m-idp-sub">作为责任人，对培养对象的任务进展做复盘确认</p>
       </div>
     </header>
 
@@ -28,12 +28,12 @@
           </li>
         </ul>
         <button class="m-idp-action is-plain" @click="openFill(g)">
-          {{ g.items.every(t => t.evaluated) ? '查看评价' : g.items.some(t => t.evaluated) ? '继续评价' : '去评价' }}
+          {{ g.items.every(t => t.evaluated) ? '查看确认' : g.items.some(t => t.evaluated) ? '继续确认' : '去确认' }}
         </button>
       </div>
 
       <div v-if="!groups.length" class="m-idp-empty">
-        暂无待评价任务——被指定为责任人后，对应计划触发评价时会出现在这里。
+        暂无待确认任务——被指定为责任人后，对应计划触发复盘确认时会出现在这里。
       </div>
     </template>
   </div>

@@ -3,8 +3,8 @@
     <div class="idp-resp">
       <div class="idp-resp-head">
         <PaBackLink size="pc" @click="router.back()" />
-        <h1 class="idp-resp-title">待评价</h1>
-        <p class="idp-resp-sub">您负责的发展计划任务，按评价批次开一轮——点「去评价」进该批次的填写页，同批任务一次评完（整条不评可跳过；提交后不可改）。</p>
+        <h1 class="idp-resp-title">待复盘确认</h1>
+        <p class="idp-resp-sub">您负责的发展计划任务，按复盘确认批次开一轮——点「去确认」进该批次的填写页，同批任务一次确认完（整条不确认可跳过；提交后不可改）。</p>
       </div>
 
       <div v-for="g in groups" :key="g.key" class="idp-resp-card">
@@ -28,12 +28,12 @@
         </ul>
         <div class="idp-resp-card-foot">
           <el-button type="primary" plain @click="goFill(g)">
-            {{ g.pendingCount === 0 ? '查看评价' : g.pendingCount < g.items.length ? '继续评价' : '去评价' }}
+            {{ g.pendingCount === 0 ? '查看确认' : g.pendingCount < g.items.length ? '继续确认' : '去确认' }}
           </el-button>
         </div>
       </div>
 
-      <el-empty v-if="!loading && !groups.length" description="暂无待评价任务——被指定为责任人后，对应计划触发评价时会出现在这里。" />
+      <el-empty v-if="!loading && !groups.length" description="暂无待确认任务——被指定为责任人后，对应计划触发复盘确认时会出现在这里。" />
     </div>
   </div>
 </template>

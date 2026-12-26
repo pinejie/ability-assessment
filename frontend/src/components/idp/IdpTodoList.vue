@@ -1,7 +1,7 @@
 <template>
   <div class="idp-todo">
     <p class="tab-desc">
-      需要您办理的事项——消息中心发过提醒的都在这里：填第一部分、填行动计划、合并终稿、区间复盘、任务评价。办完对应待办即消失。
+      需要您办理的事项——消息中心发过提醒的都在这里：填第一部分、填行动计划、合并终稿、区间复盘、任务复盘确认。办完对应待办即消失。
     </p>
 
     <div v-if="todos.length" class="todo-list">
@@ -34,7 +34,7 @@
 <script setup lang="ts">
 /**
  * IDP 待办列表（2026-12-19 从「我的发展」页待办 tab 抽出，独立菜单页与页内 tab 共用）：
- * 待办 = 消息提醒的镜像，办完消失；点行跳到对应办理页；评价类可「忽略」。
+ * 待办 = 消息提醒的镜像，办完消失；点行跳到对应办理页；复盘确认类可「忽略」。
  */
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
@@ -68,7 +68,7 @@ const goTodo = (t: IdpTodoRow) => {
 /** 忽略评价待办（sql/84）：该批次不再出现在待办；新触发照常出新待办 */
 const ignoreEvalTodo = async (t: IdpTodoRow) => {
   try {
-    await ElMessageBox.confirm('忽略后该条评价待办不再显示，仍可在「待评价」页主动评价。新触发的评价会重新出现待办。', '忽略评价待办', {
+    await ElMessageBox.confirm('忽略后该条复盘确认待办不再显示，仍可在「待复盘确认」页主动确认。新触发的复盘确认会重新出现待办。', '忽略复盘确认待办', {
       confirmButtonText: '忽略',
       cancelButtonText: '取消',
       type: 'warning',

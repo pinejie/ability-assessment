@@ -49,8 +49,8 @@
           <tbody>
             <template v-for="group in block.groups" :key="group.category">
             <template v-for="(row, rIdx) in group.rows" :key="row.key">
-              <!-- 字段 1：具体行动/学习内容 -->
-              <tr class="idp-merge-frow is-content">
+              <!-- 字段 1：具体行动/学习内容（块首行 rIdx>0 时画深色上边框，见样式 is-cat-block-start） -->
+              <tr class="idp-merge-frow is-content" :class="{ 'is-cat-block-start': rIdx > 0 }">
                 <td v-if="rIdx === 0" :rowspan="group.rows.length * 5" class="col-cat">
                   <span class="idp-merge-cat-tag" :class="`is-cat-${group.category}`">
                     {{ CAT_NAMES[group.category] }}
@@ -64,56 +64,30 @@
                   </span>
                 </td>
                 <td class="col-field">
-                  具体行动/学习内容 <span class="idp-merge-req">至少 1 条</span>
+                  具体行动/学习内容 <span class="idp-merge-req">必填</span>
                 </td>
                 <td class="col-cell">
                   <template v-if="row.self">
-                    <!-- 样式对齐终稿明细行：一条一个只读输入框；每条前带序号 -->
-                    <div
-                      v-for="(line, li) in contentLines(row.self.content)"
-                      :key="li"
-                      class="idp-merge-view-content-line"
-                    >
-                      <span v-if="splitLines(row.self.content).length" class="idp-merge-content-no">
-                        {{ li + 1 }}.
-                      </span>
-                      <el-input :model-value="line" type="textarea"
-                                :autosize="{ minRows: 1, maxRows: 4 }" readonly />
-                    </div>
+                    <!-- 一行一条行动（2026-12-25 一对一版）：整段只读输入框 -->
+                    <el-input :model-value="row.self.content" type="textarea"
+                              :autosize="{ minRows: 1, maxRows: 4 }" readonly />
                   </template>
                   <span v-else class="idp-merge-view-empty">（未填）</span>
                 </td>
                 <td class="col-cell">
                   <template v-if="row.leader">
-                    <div
-                      v-for="(line, li) in contentLines(row.leader.content)"
-                      :key="li"
-                      class="idp-merge-view-content-line"
-                    >
-                      <span v-if="splitLines(row.leader.content).length" class="idp-merge-content-no">
-                        {{ li + 1 }}.
-                      </span>
-                      <el-input :model-value="line" type="textarea"
-                                :autosize="{ minRows: 1, maxRows: 4 }" readonly />
-                    </div>
+                    <el-input :model-value="row.leader.content" type="textarea"
+                              :autosize="{ minRows: 1, maxRows: 4 }" readonly />
                   </template>
                   <span v-else class="idp-merge-view-empty">（未填）</span>
                 </td>
                 <td class="col-cell is-final" :class="{ 'is-dropped': row.dropped }">
                   <!-- 终稿 DOM 常驻：不采用 = 内容置空 + 禁用置灰，不卸载 -->
-                  <div v-for="(_, li) in row.finalContents" :key="li" class="idp-merge-final-content-line">
-                    <span class="idp-merge-content-no">{{ li + 1 }}.</span>
-                    <el-input v-model="row.finalContents[li]" type="textarea"
-                              :autosize="{ minRows: 1, maxRows: 4 }"
-                              maxlength="500" placeholder="一条填一件事"
-                              :disabled="row.dropped"
-                              :class="{ 'is-missing': !row.dropped && !row.finalContents.some(c => c.trim()) }" />
-                    <el-button v-if="row.finalContents.length > 1 && !row.dropped" link type="danger"
-                               @click="removeFinalContent(row, li)">删除</el-button>
-                  </div>
-                  <el-button v-if="!row.dropped" link type="primary" size="small" @click="addFinalContent(row)">
-                    + 添加明细
-                  </el-button>
+                  <el-input v-model="row.finalContent" type="textarea"
+                            :autosize="{ minRows: 1, maxRows: 4 }"
+                            maxlength="500" placeholder="一条填一件事"
+                            :disabled="row.dropped"
+                            :class="{ 'is-missing': !row.dropped && !row.finalContent.trim() }" />
                 </td>
               </tr>
               <!-- 字段 2：衡量标准 -->
@@ -259,6 +233,7 @@ const MODE_NAMES: Record<'self' | 'leader' | 'both', string> = {
 
 interface FinalRow {
   key: number
+  itemId: number
   itemName: string
   category: 1 | 2 | 3
   mode: 'self' | 'leader' | 'both'
@@ -266,8 +241,8 @@ interface FinalRow {
   leader: IdpDraftItemRow | null
   /** 不采用：行保留展示（两份稿留痕），终稿置灰不进正式计划 */
   dropped: boolean
-  /** 终稿具体行动/学习内容（一对多，至少 1 条非空；提交时换行拼接存后端 content） */
-  finalContents: string[]
+  /** 终稿具体行动/学习内容（一行一条，2026-12-25 一对一版） */
+  finalContent: string
   finalMeasure: string
   finalDueDate?: string
   finalOwners: IdpOwnerPicked[]
@@ -319,29 +294,6 @@ let keySeq = 1
 const toOwners = (it?: IdpDraftItemRow): IdpOwnerPicked[] =>
   (it?.owners ?? []).map(o => ({ resourceId: o.resourceId, name: o.name }))
 
-/** content 换行拆成多条明细（与填写页同口径：一对多，至少 1 行） */
-const splitLines = (content?: string): string[] =>
-  (content ?? '').split('\n').map(s => s.trim()).filter(Boolean)
-
-/** 只读稿明细行展示：有行就逐行，没有行显示占位「—」 */
-const contentLines = (content?: string): string[] => {
-  const lines = splitLines(content)
-  return lines.length ? lines : ['—']
-}
-
-const toContents = (content?: string): string[] => {
-  const lines = splitLines(content)
-  return lines.length ? lines : ['']
-}
-
-const addFinalContent = (row: FinalRow) => {
-  row.finalContents.push('')
-}
-const removeFinalContent = (row: FinalRow, index: number) => {
-  if (row.finalContents.length <= 1) return
-  row.finalContents.splice(index, 1)
-}
-
 /**
  * 终稿完成时间只能在计划周期内选（2026-12-17，与填写页同口径）；
  * 周期边界缺失（旧数据）时不限制，交由后端兜底校验。
@@ -354,17 +306,31 @@ const dueDisabled = (d: Date) => {
   return day < s || day > e
 }
 
+/** 旧版一行多行内容拆成多行单内容（2026-12-25 一对一版：衡量/责任人/时间只带第一行） */
+const expandLines = (items: IdpDraftItemRow[]): IdpDraftItemRow[] => {
+  const out: IdpDraftItemRow[] = []
+  for (const it of items) {
+    const lines = (it.content ?? '').split('\n').map(s => s.trim()).filter(Boolean)
+    if (!lines.length) {
+      out.push(it)
+      continue
+    }
+    lines.forEach((line, i) => out.push({ ...it, content: line, measure: i === 0 ? it.measure : '', dueDate: i === 0 ? it.dueDate : undefined, owners: i === 0 ? it.owners : [] }))
+  }
+  return out
+}
+
 /** 两份草稿按（能力项, 类别）聚合；同格内多行按序配对，剩余的单侧行 */
 const build = (v: IdpMergeView) => {
-  const byKey = new Map<string, { self: IdpDraftItemRow[]; leader: IdpDraftItemRow[] }>()
+  const byKey = new Map<string, { itemId: number; itemName: string; self: IdpDraftItemRow[]; leader: IdpDraftItemRow[] }>()
   const push = (side: 'self' | 'leader', it: IdpDraftItemRow) => {
     const k = `${it.itemName}|${it.category}`
-    const cell = byKey.get(k) ?? { self: [], leader: [] }
+    const cell = byKey.get(k) ?? { itemId: it.itemId, itemName: it.itemName, self: [], leader: [] }
     cell[side].push(it)
     byKey.set(k, cell)
   }
-  for (const it of v.selfItems) push('self', it)
-  for (const it of v.leaderItems) push('leader', it)
+  for (const it of expandLines(v.selfItems)) push('self', it)
+  for (const it of expandLines(v.leaderItems)) push('leader', it)
 
   // 能力项级扩展来自第一部分存的能力项行（障碍/支持/达成方式/回顾节点），按 itemId 对齐
   const extOf = (itemId: number) => v.planItems?.find(p => p.itemId === itemId)
@@ -381,16 +347,17 @@ const build = (v: IdpMergeView) => {
       const mode: FinalRow['mode'] = self && leader ? 'both' : self ? 'self' : 'leader'
       // 仅一方填的行终稿自动带入该方内容（§3.1）
       const base = mode === 'self' ? self : mode === 'leader' ? leader : null
-      const ext = extOf((self ?? leader)!.itemId)
+      const ext = extOf((self ?? leader ?? cell.self[0] ?? cell.leader[0])!.itemId)
       rows.push({
         key: keySeq++,
+        itemId: cell.itemId,
         itemName: itemName!,
         category,
         mode,
         self,
         leader,
         dropped: false,
-        finalContents: toContents(base?.content),
+        finalContent: base?.content?.trim() ?? '',
         finalMeasure: base?.measure ?? '',
         finalDueDate: base?.dueDate,
         finalOwners: toOwners(base ?? undefined),
@@ -435,7 +402,7 @@ const itemMode = (g: { rows: FinalRow[] }) =>
 
 const adoptSelf = (row: FinalRow) => {
   if (!row.self) return
-  row.finalContents = toContents(row.self.content)
+  row.finalContent = (row.self.content ?? '').trim()
   row.finalMeasure = row.self.measure
   row.finalDueDate = row.self.dueDate
   row.finalOwners = toOwners(row.self)
@@ -443,7 +410,7 @@ const adoptSelf = (row: FinalRow) => {
 
 const adoptLeader = (row: FinalRow) => {
   if (!row.leader) return
-  row.finalContents = toContents(row.leader.content)
+  row.finalContent = (row.leader.content ?? '').trim()
   row.finalMeasure = row.leader.measure
   row.finalDueDate = row.leader.dueDate
   row.finalOwners = toOwners(row.leader)
@@ -457,7 +424,7 @@ const adoptLeader = (row: FinalRow) => {
 const toggleDrop = (row: FinalRow) => {
   row.dropped = !row.dropped
   if (row.dropped) {
-    row.finalContents = ['']
+    row.finalContent = ''
     row.finalMeasure = ''
     row.finalDueDate = undefined
     row.finalOwners = []
@@ -505,8 +472,8 @@ const doReject = async () => {
     await rejectIdpPlan(planId.value, rejectReason.value.trim())
     rejectVisible.value = false
     ElMessage.success('已驳回，双方可重新填写')
-    // 提交后统一回「我的发展」（待办所在地），用户定稿 2026-12-18
-    router.replace('/idp/my')
+    // 提交后回待办首页（IDP 独立菜单 /idp/todo），用户定 2026-12-23
+    router.replace('/idp/todo')
   } finally {
     acting.value = false
   }
@@ -520,7 +487,7 @@ const submitMerge = async () => {
     return
   }
   for (const [i, r] of flat.entries()) {
-    if (!r.finalContents.some(c => c.trim()) || !r.finalMeasure.trim() || !r.finalDueDate
+    if (!r.finalContent.trim() || !r.finalMeasure.trim() || !r.finalDueDate
         || !r.finalOwners.length) {
       ElMessage.warning(`第 ${i + 1} 行终稿有缺格（内容/衡量/时间/责任人），已高亮`)
       return
@@ -540,11 +507,11 @@ const submitMerge = async () => {
     }))
     await mergeIdpPlan(planId.value, {
       items: flat.map(r => ({
-        itemId: (r.self ?? r.leader)!.itemId,
+        itemId: (r.self ?? r.leader ?? { itemId: r.itemId })!.itemId,
         itemName: r.itemName,
         category: r.category,
-        // 一对多明细拼成一段多行文本（与填写页提交同口径）
-        content: r.finalContents.map(c => c.trim()).filter(Boolean).join('\n'),
+        // 一行一条行动（2026-12-25 一对一版），不再拼多行
+        content: r.finalContent.trim(),
         measure: r.finalMeasure.trim(),
         dueDate: r.finalDueDate!,
         ownerIds: r.finalOwners.map(o => o.resourceId),
@@ -556,8 +523,8 @@ const submitMerge = async () => {
       droppedItems: dropped.length ? dropped : undefined,
     })
     ElMessage.success('合并完成，计划已生效')
-    // 提交后统一回「我的发展」（待办所在地），用户定稿 2026-12-18
-    router.replace('/idp/my')
+    // 提交后回待办首页（IDP 独立菜单 /idp/todo），用户定 2026-12-23
+    router.replace('/idp/todo')
   } finally {
     submitting.value = false
   }
@@ -680,6 +647,11 @@ const fmt = (s?: string) => (s ? s.replace('T', ' ').slice(0, 16) : '—')
 .idp-merge-frow.is-action td {
   vertical-align: middle;
 }
+/* 类别块（2026-12-25 对齐填写页）：同类别多行时，块内行间去横线（每行 5 个字段行+操作行的
+   上边框全部置透明），块首行画稍深上边框——类别块看起来是一整格；首行上面是表头线不用画 */
+.idp-merge-frow.is-cat-block-start td:not(.col-cat) {
+  border-top: 2px solid #8a93a6;
+}
 /* 721类别标签：按类别着色（在岗历练蓝 / 他人辅导绿 / 课堂学习橙，与新填写页一致） */
 .idp-merge-cat-tag {
   display: inline-block;
@@ -718,35 +690,6 @@ const fmt = (s?: string) => (s ? s.replace('T', ' ').slice(0, 16) : '—')
 .idp-merge-req {
   color: var(--color-danger, #f53f3f);
   margin-left: 4px;
-}
-/* 只读稿「具体行动/学习内容」：与终稿同款多行文本框（2026-12-19 用户定），一条一行，只读；
-   每条前面带序号，文本框占满剩余宽度 */
-.idp-merge-view-content-line {
-  display: flex;
-  align-items: flex-start;
-  gap: 6px;
-  margin-bottom: 6px;
-}
-.idp-merge-view-content-line:last-child {
-  margin-bottom: 0;
-}
-.idp-merge-view-content-line :deep(.el-textarea) {
-  flex: 1;
-  min-width: 0;
-}
-.idp-merge-view-content-line :deep(.el-textarea__inner) {
-  background: #fff;
-  color: var(--color-text, #1d2129);
-}
-.idp-merge-content-no {
-  flex-shrink: 0;
-  min-width: 16px;
-  /* 多行文本框下与第一行文字对齐（padding-top 约等于 textarea 内边距） */
-  padding-top: 5px;
-  font-size: 13px;
-  color: var(--color-text-secondary, #4e5969);
-  text-align: right;
-  white-space: nowrap;
 }
 .idp-merge-view-measure {
   min-height: 34px;

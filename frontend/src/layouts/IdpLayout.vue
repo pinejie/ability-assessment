@@ -67,7 +67,7 @@ interface IdpMenuItem {
   hrOnly?: boolean
 }
 
-/** 菜单配置（2026-12-19 用户定）：待办 / 我的计划 / 我的复盘 / 下属的计划 / 下属的复盘（2026-12-22 新增）/ 计划发起（2026-12-22 新增，仅 HR）。 */
+/** 菜单配置（2026-12-19 用户定）：待办 / 我的计划 / 我的复盘 / 下属的计划 / 下属的复盘（2026-12-22 新增）/ 人才发展（2026-12-23 新增，仅 HR）/ 计划发起（2026-12-22 新增，仅 HR）。 */
 const menuItems: IdpMenuItem[] = [
   { path: '/idp/todo', title: '待办', icon: '📝' },
   { path: '/idp/my-plans', title: '我的计划', icon: '🧭' },
@@ -75,6 +75,7 @@ const menuItems: IdpMenuItem[] = [
   { path: '/idp/sub-plans', title: '下属的计划', icon: '👥' },
   { path: '/idp/sub-reviews', title: '下属的复盘', icon: '📋' },
   { path: '/idp/plan-initiate', title: '计划发起', icon: '🚀', hrOnly: true },
+  { path: '/idp/hr-plans', title: '人才发展', icon: '🌱', hrOnly: true },
 ]
 
 const { isHr } = useHrRole()

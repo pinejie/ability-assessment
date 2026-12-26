@@ -50,6 +50,7 @@
             :bare="bare"
             :mask-self="maskSelf"
             :readonly="readonly"
+            :always-show-responsible="readonly"
             @reviewed="load"
           />
         </el-tab-pane>
@@ -70,6 +71,7 @@
             :bare="bare"
             :mask-self="maskSelf"
             :readonly="readonly"
+            :always-show-responsible="readonly"
             hide-track
             @reviewed="load"
           />

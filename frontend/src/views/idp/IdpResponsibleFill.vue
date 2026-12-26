@@ -3,7 +3,7 @@
     <div class="idp-evalfill">
       <div class="idp-evalfill-head">
         <PaBackLink size="pc" @click="router.back()" />
-        <h1 class="idp-evalfill-title">评价任务进展</h1>
+        <h1 class="idp-evalfill-title">任务复盘确认</h1>
         <p v-if="head" class="idp-evalfill-sub">
           {{ head.planName }} · 培养对象 {{ head.resourceName }}
           · {{ head.modeLabel }}（{{ head.periodStart }} ~ {{ head.periodEnd }}）
@@ -12,7 +12,7 @@
 
       <template v-if="tasks.length">
         <p class="idp-evalfill-tip">
-          逐条给出文字评价（可只评部分，不评的留空）；整条不评=不提交。提交后不可修改。
+          逐条给出确认意见（可只确认部分，不确认的留空）；整条不确认=不提交。提交后不可修改。
         </p>
 
         <!-- 列表版式（2026-12-21 用户定，对齐复盘页表格）：
@@ -38,20 +38,12 @@
               </span>
             </template>
           </el-table-column>
-          <el-table-column label="具体行动/学习内容" min-width="300">
+          <el-table-column label="具体行动/学习内容" min-width="220">
             <template #default="{ row }">
-              <div
-                v-for="(line, li) in contentLines(row.content)"
-                :key="li"
-                class="idp-evalfill-content-line"
-              >
-                <span class="idp-evalfill-content-idx">{{ li + 1 }}.</span>
-                <span class="idp-evalfill-content-text">{{ line }}</span>
-              </div>
-              <span v-if="!contentLines(row.content).length">—</span>
+              <span class="idp-evalfill-content-text">{{ row.content || '—' }}</span>
             </template>
           </el-table-column>
-          <el-table-column label="评价" min-width="220">
+          <el-table-column label="复盘确认" min-width="280">
             <template #default="{ row }">
               <!-- 已评只读：展示本人当时的评语，不可再改 -->
               <div v-if="row.evaluated" class="idp-evalfill-readonly">
@@ -60,7 +52,7 @@
               <el-input
                 v-else v-model="comments[row.taskId]" type="textarea"
                 :autosize="{ minRows: 1, maxRows: 4 }" maxlength="500"
-                placeholder="评价反馈（可选，如「里程碑按期达成 / 建议补充数据核查环节」）"
+                placeholder="确认意见（可选，如「里程碑按期达成 / 建议补充数据核查环节」）"
               />
             </template>
           </el-table-column>
@@ -75,12 +67,12 @@
           <el-button
             v-if="pendingCount" type="primary" size="large" :loading="submitting"
             @click="submit"
-          >提交评价（{{ pendingCount }} 条待评）</el-button>
-          <span v-else class="idp-evalfill-all">本批次任务已全部评价。</span>
+          >提交确认（{{ pendingCount }} 条待确认）</el-button>
+          <span v-else class="idp-evalfill-all">本批次任务已全部确认。</span>
         </div>
       </template>
 
-      <el-empty v-else-if="!loading" description="该评价批次没有您的任务，或批次已不存在。" />
+      <el-empty v-else-if="!loading" description="该复盘确认批次没有您的任务，或批次已不存在。" />
     </div>
   </div>
 </template>
@@ -130,10 +122,6 @@ const pendingCount = computed(() => tasks.value.filter(t => !t.evaluated).length
 
 const catName = (c: number) => CATS[c] ?? '—'
 const statusName = (s: number) => STATUS[s] ?? '—'
-
-/** 具体行动/学习内容按换行拆行（带序号显示，与复盘页同口径） */
-const contentLines = (content?: string): string[] =>
-  (content ?? '').split('\n').map(s => s.trim()).filter(Boolean)
 
 /** 排序同复盘页：能力项按首次出现顺序，同能力项下按类别 在岗历练 → 他人辅导 → 课堂学习 */
 const sortedTasks = computed<IdpResponsibleTaskRow[]>(() => {
@@ -198,7 +186,7 @@ const submit = async () => {
     .filter(t => (comments[t.taskId] || '').trim())
     .map(t => ({ taskId: t.taskId, comment: (comments[t.taskId] || '').trim() }))
   if (!items.length) {
-    ElMessage.warning('请至少填写一条评价（整条不评=不提交）')
+    ElMessage.warning('请至少填写一条确认意见（整条不确认=不提交）')
     return
   }
   submitting.value = true
@@ -206,9 +194,9 @@ const submit = async () => {
     await submitIdpResponsibleReview({
       planId: planId.value, triggerId: triggerId.value, items,
     })
-    ElMessage.success('评价已提交')
-    // 评完直接回「我的发展」：中间列表页不再留在流程里
-    await router.replace('/idp/my')
+    ElMessage.success('复盘确认已提交')
+    // 评完回待办首页（IDP 独立菜单 /idp/todo）：中间列表页不再留在流程里，用户定 2026-12-23
+    await router.replace('/idp/todo')
     window.scrollTo(0, 0)
   } finally {
     submitting.value = false
@@ -296,25 +284,7 @@ const submit = async () => {
   color: #d25f00;
   background: #fff7e8;
 }
-.idp-evalfill-content-line {
-  display: flex;
-  align-items: flex-start;
-  gap: 6px;
-  margin-bottom: 4px;
-}
-.idp-evalfill-content-line:last-child {
-  margin-bottom: 0;
-}
-.idp-evalfill-content-idx {
-  flex-shrink: 0;
-  min-width: 16px;
-  font-size: 13px;
-  color: var(--color-text-secondary, #4e5969);
-  white-space: nowrap;
-}
 .idp-evalfill-content-text {
-  flex: 1;
-  min-width: 0;
   white-space: pre-wrap;
   word-break: break-word;
 }

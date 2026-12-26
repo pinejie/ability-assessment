@@ -23,10 +23,10 @@
       </el-result>
 
       <!-- 填写态（2026-12-21 用户定，列表版式对齐发展计划表）：
-           能力项（同能力项合并）| 类别（彩色）| 具体行动/学习内容（带序号多行）| 复盘（必填）| 状态（必填，默认进行中） -->
+           能力项（同能力项合并）| 类别（彩色）| 具体行动/学习内容（带序号多行）| 完成情况 | 状态 -->
       <template v-else>
         <p class="idp-review-tip">
-          复盘、状态必填；状态只填「完成 / 进行中」两态（默认进行中）；逾期与否由系统按计划完成日期自动判定。
+          状态只填「完成 / 进行中」两态（默认进行中）；逾期与否由系统按计划完成日期自动判定。
         </p>
         <el-table
           :data="taskRows"
@@ -48,20 +48,12 @@
               </span>
             </template>
           </el-table-column>
-          <el-table-column label="具体行动/学习内容" min-width="300">
+          <el-table-column label="具体行动/学习内容" min-width="220">
             <template #default="{ row }">
-              <div
-                v-for="(line, li) in contentLines(row.content)"
-                :key="li"
-                class="idp-review-content-line"
-              >
-                <span class="idp-review-content-idx">{{ li + 1 }}.</span>
-                <span class="idp-review-content-text">{{ line }}</span>
-              </div>
-              <span v-if="!contentLines(row.content).length">—</span>
+              <span class="idp-review-content-text">{{ row.content || '—' }}</span>
             </template>
           </el-table-column>
-          <el-table-column label="复盘（必填）" min-width="220">
+          <el-table-column label="完成情况" min-width="320">
             <template #default="{ row }">
               <el-input
                 v-model="rows[row.taskId].comment"
@@ -74,7 +66,7 @@
               />
             </template>
           </el-table-column>
-          <el-table-column label="状态（必填）" width="130" class-name="col-mid">
+          <el-table-column label="状态" width="100" class-name="col-mid">
             <template #default="{ row }">
               <el-select v-model="rows[row.taskId].result" style="width: 100px" size="small">
                 <el-option label="进行中" :value="0" />
@@ -151,10 +143,6 @@ const load = async () => {
 }
 
 onMounted(load)
-
-/** 具体行动/学习内容按换行拆行（带序号显示，与详情页明细同口径） */
-const contentLines = (content?: string): string[] =>
-  (content ?? '').split('\n').map(s => s.trim()).filter(Boolean)
 
 /**
  * 表格行（能力项顺序按首次出现；同能力项下按类别 在岗历练 → 他人辅导 → 课堂学习）：
@@ -277,8 +265,8 @@ const submit = async () => {
       })),
     })
     ElMessage.success('复盘已提交')
-    // 提交后统一回「我的发展」（待办所在地），用户定稿 2026-12-18
-    router.replace('/idp/my')
+    // 提交后回待办首页（IDP 独立菜单 /idp/todo），用户定 2026-12-23
+    router.replace('/idp/todo')
   } finally {
     submitting.value = false
   }
@@ -365,22 +353,6 @@ const submit = async () => {
 .idp-review-cat.is-cat-3 {
   color: #d25f00;
   background: #fff7e8;
-}
-.idp-review-content-line {
-  display: flex;
-  align-items: flex-start;
-  gap: 6px;
-  margin-bottom: 4px;
-}
-.idp-review-content-line:last-child {
-  margin-bottom: 0;
-}
-.idp-review-content-idx {
-  flex-shrink: 0;
-  min-width: 16px;
-  font-size: 13px;
-  color: var(--color-text-secondary, #4e5969);
-  white-space: nowrap;
 }
 .idp-review-content-text {
   flex: 1;

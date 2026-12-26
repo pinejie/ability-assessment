@@ -9,6 +9,7 @@ import com.company.ability.entity.PaCategory;
 import com.company.ability.entity.PaItem;
 import com.company.ability.entity.PaPost;
 import com.company.ability.entity.PaSheet;
+import com.company.ability.entity.PaTaskDraft;
 import com.company.ability.exception.BusinessException;
 import com.company.ability.mapper.AssessTaskMapper;
 import com.company.ability.mapper.AssessTaskRaterItemMapper;
@@ -16,6 +17,7 @@ import com.company.ability.mapper.AssessTaskRaterMapper;
 import com.company.ability.mapper.PaCategoryMapper;
 import com.company.ability.mapper.PaItemMapper;
 import com.company.ability.mapper.PaPostMapper;
+import com.company.ability.mapper.PaTaskDraftMapper;
 import com.company.ability.security.LoginUser;
 import com.company.ability.security.UserContext;
 import com.company.ability.service.AssessPushService;
@@ -82,6 +84,7 @@ public class PaTaskServiceImpl implements PaTaskService {
     private final PaItemMapper itemMapper;
     private final PaCategoryMapper categoryMapper;
     private final AssessTaskRaterItemMapper raterItemMapper;
+    private final PaTaskDraftMapper draftMapper;
     private final long companyId;
 
     public PaTaskServiceImpl(JdbcTemplate jdbc, AssessTaskMapper taskMapper, AssessTaskRaterMapper raterMapper,
@@ -90,6 +93,7 @@ public class PaTaskServiceImpl implements PaTaskService {
                              PaPostMapper postMapper, PaItemMapper itemMapper,
                              PaCategoryMapper categoryMapper,
                              AssessTaskRaterItemMapper raterItemMapper,
+                             PaTaskDraftMapper draftMapper,
                              @Value("${assess.company-id:1}") long companyId) {
         this.jdbc = jdbc;
         this.taskMapper = taskMapper;
@@ -101,6 +105,7 @@ public class PaTaskServiceImpl implements PaTaskService {
         this.itemMapper = itemMapper;
         this.categoryMapper = categoryMapper;
         this.raterItemMapper = raterItemMapper;
+        this.draftMapper = draftMapper;
         this.companyId = companyId;
     }
 
@@ -241,6 +246,16 @@ public class PaTaskServiceImpl implements PaTaskService {
                 taskId, sheet.getId(), req.getResourceId(), task.getRatingCount(),
                 links.size(), assign.raters.size(), assign.byItem.size(),
                 assign.legacy ? "，旧入参按全部 360 项分发" : "");
+
+        // 10. 发起成功，这份草稿的使命结束。删失败不影响发起（草稿还在大不了下次进页再弹一次）。
+        try {
+            Long creatorId = UserContext.currentResourceIdOrNull();
+            if (creatorId != null) {
+                deleteMine(creatorId);
+            }
+        } catch (Exception e) {
+            log.warn("发起成功后清理草稿失败（不影响发起）: {}", e.getMessage());
+        }
         return result;
     }
 
@@ -387,6 +402,88 @@ public class PaTaskServiceImpl implements PaTaskService {
             info.setMessage("岗位「" + postName(post) + "」下还没有启用的能力项，请先在「岗位能力模型」中配置");
         }
         return info;
+    }
+
+    // ================================================================ 发起草稿（2026-12-26）
+
+    /**
+     * <p>草稿三接口（取/存/删）只服务「填到一半防丢」：<b>不做业务校验</b>、不与任务发生关系，
+     * 校验全部留给发起（create）。租户隔离靠拦截器（表在 TENANT_TABLES），
+     * 个人隔离靠 {@code creator_id = 当前登录人} 显式 eq —— 两个条件缺一不可，
+     * 不能只靠拦截器（「先删后插」的教训见 CLAUDE.md 架构约定）。</p>
+     *
+     * <p>「发起成功清草稿」在 {@link #create} 收尾做（含 relaunch）。</p>
+     */
+    @Override
+    public PaTaskVO.DraftInfo currentDraft() {
+        Long creatorId = UserContext.currentResourceIdOrNull();
+        PaTaskDraft draft = creatorId == null ? null : selectMine(creatorId);
+        if (draft == null) {
+            return null;
+        }
+        // 年度关闭/不存在 = 草稿过期：不返回内容并顺手删行。
+        // 查进行中年度用 jbc 与 requireOpenPeriod 同一条 SQL 口径（company_id + year + dimension_id + status）。
+        List<Map<String, Object>> periods = jdbc.queryForList(
+                "SELECT id FROM uf_assess_period WHERE company_id = ? AND year = ? AND dimension_id = ? AND status = 0",
+                companyId, draft.getYear(), DimensionContext.getOrDefault());
+        if (periods.isEmpty()) {
+            log.info("发起草稿过期删除：creator={}, year={}, dimension={}",
+                    creatorId, draft.getYear(), DimensionContext.getOrDefault());
+            deleteMine(creatorId);
+            return null;
+        }
+        PaTaskVO.DraftInfo info = new PaTaskVO.DraftInfo();
+        info.setYear(draft.getYear());
+        info.setPayloadJson(draft.getPayloadJson());
+        info.setUpdateTime(draft.getUpdateTime());
+        return info;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void saveDraft(PaTaskDTO.DraftSaveRequest req) {
+        Long creatorId = requireLoginForDraft();
+        // 一人一份：先删后插（UNIQUE(dimension_id, creator_id) 兜底并发）。
+        // 删除条件显式带 creator_id + dimension_id，宽松模式（无登录身份调用）下不会跨维度误删
+        // —— 但本接口要求登录，到这里 creatorId 必非空。
+        deleteMine(creatorId);
+        PaTaskDraft draft = new PaTaskDraft();
+        // 红线（CLAUDE.md）：先删后插写路径必须显式带 dimension_id，不依赖租户拦截器
+        // —— 请求缺 X-Dimension-Id 头时拦截器不注入，NOT NULL 列直接 SQLException 500
+        draft.setDimensionId(DimensionContext.getOrDefault());
+        draft.setCreatorId(creatorId);
+        draft.setYear(req.getYear());
+        draft.setPayloadJson(req.getPayloadJson());
+        draftMapper.insert(draft);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void deleteDraft() {
+        Long creatorId = requireLoginForDraft();
+        deleteMine(creatorId);
+    }
+
+    /** 草稿只属于登录人：未登录（内部调用/匿名）直接 401 语义的空指针保护 */
+    private Long requireLoginForDraft() {
+        Long creatorId = UserContext.currentResourceIdOrNull();
+        if (creatorId == null) {
+            throw new BusinessException(40100, "发起草稿需要登录后使用");
+        }
+        return creatorId;
+    }
+
+    private PaTaskDraft selectMine(long creatorId) {
+        // UNIQUE(dimension_id, creator_id) 保证至多一行，不需要 LIMIT
+        return draftMapper.selectOne(new LambdaQueryWrapper<PaTaskDraft>()
+                .eq(PaTaskDraft::getCreatorId, creatorId)
+                .eq(PaTaskDraft::getDimensionId, DimensionContext.getOrDefault()));
+    }
+
+    private void deleteMine(long creatorId) {
+        draftMapper.delete(new LambdaQueryWrapper<PaTaskDraft>()
+                .eq(PaTaskDraft::getCreatorId, creatorId)
+                .eq(PaTaskDraft::getDimensionId, DimensionContext.getOrDefault()));
     }
 
     // ================================================================ 私有

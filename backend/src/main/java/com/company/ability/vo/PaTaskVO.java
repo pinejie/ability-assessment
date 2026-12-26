@@ -2,6 +2,7 @@ package com.company.ability.vo;
 
 import lombok.Data;
 
+import java.time.LocalDateTime;
 import java.util.List;
 
 /**
@@ -460,5 +461,19 @@ public class PaTaskVO {
         private String accessToken;
         private String path;
         private String statusText;
+    }
+
+    /**
+     * 发起草稿（2026-12-26）：给弹窗一句话说明 + 前端自己解析的整份快照。
+     *
+     * <p>{@code payloadJson} 原样透传（后端不解析内部结构），
+     * {@code year} / {@code updateTime} 单独给出来是弹窗文案要用
+     * ——「检测到 2026 年度的未完成草稿，上次保存 14:32」。</p>
+     */
+    @Data
+    public static class DraftInfo {
+        private Integer year;
+        private String payloadJson;
+        private LocalDateTime updateTime;
     }
 }

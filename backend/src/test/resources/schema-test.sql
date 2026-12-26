@@ -600,3 +600,14 @@ CREATE TABLE IF NOT EXISTS uf_idp_log (
     create_time TIMESTAMP DEFAULT SYSDATETIME() NOT NULL
 );
 CREATE INDEX IF NOT EXISTS IX_idp_log ON uf_idp_log(plan_id, create_time);
+
+-- 87: 发起测评草稿（2026-12-26）
+CREATE TABLE IF NOT EXISTS uf_pa_task_draft (
+    id BIGINT AUTO_INCREMENT PRIMARY KEY,
+    dimension_id BIGINT NOT NULL,
+    creator_id BIGINT NOT NULL,
+    year INT NOT NULL,
+    payload_json CLOB NOT NULL,
+    update_time TIMESTAMP DEFAULT SYSDATETIME() NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS UX_pa_task_draft ON uf_pa_task_draft(dimension_id, creator_id);

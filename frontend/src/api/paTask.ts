@@ -10,6 +10,7 @@ import type {
   PaPrecheckResult,
   PaRelaunchDraft,
   PaTaskCreateRequest,
+  PaTaskDraftInfo,
   PaTaskCreateResult,
   PaTaskDeleteResult,
   PaTaskDetail,
@@ -53,6 +54,23 @@ export const getPaLeader = (resourceId: number): Promise<PaLeaderInfo> =>
 /** 按岗位取能力模型信息（能力项数 / 360 项数 / 权重合计） */
 export const getPaPost = (postId: number): Promise<PaPostInfo> =>
   request.get('/pa/assess-tasks/post', { params: { postId } })
+
+// ==================== 发起草稿（2026-12-26） ====================
+
+/**
+ * 取本人的发起草稿：一人一份，无草稿 / 年度已过期（服务端清掉）返回 null。
+ * 进发起页查一次，有就弹「恢复 / 丢弃」。
+ */
+export const getPaTaskDraft = (): Promise<PaTaskDraftInfo | null> =>
+  request.get('/pa/assess-tasks/draft')
+
+/** 保存本人的发起草稿（整份覆盖，服务端不做业务校验） */
+export const savePaTaskDraft = (data: { year: number; payloadJson: string }): Promise<null> =>
+  request.post('/pa/assess-tasks/draft', data)
+
+/** 删除本人的发起草稿（点「丢弃」时调；幂等） */
+export const deletePaTaskDraft = (): Promise<null> =>
+  request.delete('/pa/assess-tasks/draft')
 
 // ==================== 填写 ====================
 

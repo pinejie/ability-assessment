@@ -91,4 +91,22 @@ public class PaTaskDTO {
         /** 360 测评人（去重后）：一份扁平名单，不区分能力项 */
         private List<Long> rater360ResourceIds;
     }
+
+    /**
+     * 保存发起草稿（2026-12-26）：整份表单一次覆盖。
+     *
+     * <p>草稿是给自己恢复用的，<b>不做任何业务校验</b>——年度没选全、360 有空行都照存，
+     * 校验是发起（{@link #create}）的事。年度必填：它单独落列供过期判断，
+     * 前端在选年度之前也不会触发保存（页面还没内容可存）。</p>
+     */
+    @Data
+    public static class DraftSaveRequest {
+
+        @NotNull(message = "年度不能为空")
+        private Integer year;
+
+        /** 整份表单快照（年度/人员/岗位/360 逐项名单，含姓名），原样存取不解析 */
+        @NotNull(message = "表单内容不能为空")
+        private String payloadJson;
+    }
 }

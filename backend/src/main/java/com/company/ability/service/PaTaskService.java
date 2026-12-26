@@ -37,4 +37,23 @@ public interface PaTaskService {
      * 让人非选一个 360 只会产生一份没人填的链接。</p>
      */
     PaTaskVO.PostInfo resolvePost(Long postId);
+
+    // ==================== 发起草稿（2026-12-26） ====================
+
+    /**
+     * 取本人的发起草稿；没有草稿或草稿已过期返回 {@code null}（不报错）。
+     *
+     * <p>过期 = 草稿归属的年度已不在本维度的进行中年度里：年度翻篇后去年的
+     * 选人名单不许拖进新年份（需求方口径）。过期草稿顺手删掉，不让它躺着。</p>
+     */
+    PaTaskVO.DraftInfo currentDraft();
+
+    /**
+     * 保存（覆盖）本人的发起草稿。不做任何业务校验 —— 草稿是「填到一半」的状态，
+     * 校验是发起（{@link #create}）的事。
+     */
+    void saveDraft(PaTaskDTO.DraftSaveRequest req);
+
+    /** 删除本人的发起草稿（前端点「丢弃」时调）。没有草稿也返回成功，幂等 */
+    void deleteDraft();
 }

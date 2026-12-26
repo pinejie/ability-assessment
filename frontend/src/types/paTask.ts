@@ -449,3 +449,38 @@ export interface PaMyTaskItem {
   path: string
   statusText: string
 }
+
+// ==================== 发起草稿（2026-12-26） ====================
+
+/**
+ * 发起页草稿（一人一份）：进页弹「恢复 / 丢弃」。
+ *
+ * `payloadJson` 是前端自己写入的整份表单快照（年度/人员/岗位/360 逐项名单，含姓名），
+ * 后端原样存取不解析；恢复时由前端 JSON.parse。`year` / `updateTime` 单独给出来是
+ * 弹窗文案要用（「检测到 2026 年度的未完成草稿，上次保存 14:32」）。
+ */
+export interface PaTaskDraftInfo {
+  year: number
+  payloadJson: string
+  updateTime: string
+}
+
+/** 发起草稿的表单快照结构（前端自己写、自己读） */
+export interface PaTaskDraftPayload {
+  year: number
+  resourceId: number
+  /** 被测人姓名：恢复标签不依赖反查 */
+  resourceName: string
+  /** 被测人部门：恢复时走 onTargetChange 必须带，否则岗位候选算不出来（2026-12-26 review 补） */
+  departmentId?: number
+  departmentName?: string
+  postId: number
+  /** 逐项名单：itemId → 选中的 resourceIds（含姓名，knownPeople 恢复用） */
+  items: PaTaskDraftItem[]
+}
+
+export interface PaTaskDraftItem {
+  itemId: number
+  /** [resourceId, 姓名] 对：直接平铺，恢复时既塞 resourceIds 又喂 knownPeople */
+  raters: Array<[number, string]>
+}

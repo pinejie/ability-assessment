@@ -216,6 +216,13 @@
                 <span v-if="missingItemNames.length" class="form-hint form-hint-warn">
                   还有 {{ missingItemNames.length }} 项没选人：{{ missingItemNames.join('、') }}
                 </span>
+                <!--
+                  草稿状态条（2026-12-26）：改动即自动暂存，误关页面不丢。
+                  文案三态与人才发展填写页同款（保存中 / 已自动暂存 HH:mm / 未保存会重试）。
+                -->
+                <span v-if="draftStateText" class="draft-state" :class="{ 'draft-state-fail': draftFailed }">
+                  {{ draftStateText }}
+                </span>
               </div>
             </template>
             <span v-else class="rater360-empty-hint">
@@ -338,21 +345,26 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   createPaTask,
+  deletePaTaskDraft,
   getPaLeader,
   getPaPost,
   getPaRelaunchDraft,
+  getPaTaskDraft,
   precheckPaTask,
   relaunchPaTask,
+  savePaTaskDraft,
 } from '@/api/paTask'
 import { listPeriods } from '@/api/assessPeriod'
 import { listPaPosts } from '@/api/paPost'
 import { getCurrentDimensionScope } from '@/api/assessDimension'
 import request from '@/utils/request'
+import { getToken } from '@/utils/auth'
+import { DIMENSION_STORAGE_KEY } from '@/utils/dimensionKey'
 import type {
   PaLeaderInfo,
   PaPostInfo,
@@ -360,6 +372,8 @@ import type {
   PaRelaunchDraft,
   PaRelaunchPerson,
   PaTaskCreateResult,
+  PaTaskDraftInfo,
+  PaTaskDraftPayload,
 } from '@/types/paTask'
 import type { PaPostVO } from '@/types/paPost'
 import type { PeriodItem } from '@/types/common'
@@ -828,6 +842,328 @@ const onRaterChange = (row: Rater360Row) => {
  *
  * 不需要按行算：能走到空面板，就说明这一行的候选已经空了；第 2 种的条件只看搜索有没有命中。
  */
+// ================================================================ 发起草稿（2026-12-26）
+
+/**
+ * 「改一下存一下」：与人才发展填写页同一套体验（签名比对 + 500ms 防抖 + 失败提示）。
+ *
+ * <p>什么时候存：年度/被测人/岗位/任何一行 360 选人变化后 500ms。payload 里带姓名，
+ * 恢复时标签不用反查。</p>
+ *
+ * <p>什么时候不存：页面还没加载完（弹恢复确认前）、重新发起预填（?fromTask=）
+ * 与发起成功之后（草稿使命结束，服务端已删）。恢复与预填过程本身是一连串赋值，
+ * 中间态存进去会把半成品当草稿 —— 用 suppressWatch 压住整段流程。</p>
+ */
+const draftSaving = ref(false)
+const draftFailed = ref(false)
+/** 上次保存成功时间（HH:mm），回显「已自动暂存 14:32」；空 = 还没存过 */
+const draftSavedAt = ref('')
+let draftTimer: number | undefined
+let lastSavedSig = ''
+let suppressWatch = true
+
+const draftPayload = (): PaTaskDraftPayload | null => {
+  if (!form.year) {
+    return null
+  }
+  const target = knownPeople.value.get(form.resourceId ?? -1)
+  return {
+    year: form.year,
+    resourceId: form.resourceId ?? 0,
+    resourceName: target?.lastname ?? String(form.resourceId ?? ''),
+    // 部门必须进快照：恢复时 onTargetChange 靠它定岗位候选范围（候选项随搜索变化，
+    // 不存的话恢复构造的 ResourceOption 缺 departmentId → postChoices 恒空 → 岗位/360 全丢）
+    departmentId: target?.departmentId,
+    departmentName: target?.departmentName,
+    postId: form.postId ?? 0,
+    items: rater360Rows.value.map(row => ({
+      itemId: row.itemId,
+      raters: row.resourceIds.map(id => [id, knownPeople.value.get(id)?.lastname ?? String(id)] as [number, string]),
+    })),
+  }
+}
+
+const draftSigOf = (p: PaTaskDraftPayload) => JSON.stringify(p)
+
+const scheduleDraftSave = () => {
+  if (suppressWatch || !form.year) {
+    return
+  }
+  if (draftTimer !== undefined) {
+    window.clearTimeout(draftTimer)
+  }
+  draftTimer = window.setTimeout(() => {
+    draftTimer = undefined
+    void saveDraftNow()
+  }, 500)
+}
+
+const saveDraftNow = async () => {
+  const payload = draftPayload()
+  if (!payload) {
+    return
+  }
+  const sig = draftSigOf(payload)
+  if (sig === lastSavedSig) {
+    return
+  }
+  draftSaving.value = true
+  try {
+    await savePaTaskDraft({ year: payload.year, payloadJson: sig })
+    lastSavedSig = sig
+    draftFailed.value = false
+    // 「已问过」标记不需要在这清：它按内容签名比对，内容真的变了自然比不中，
+    // 内容没变（进页自动选年度那笔冗余保存）就该继续沉默
+    const now = new Date()
+    draftSavedAt.value = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`
+  } catch {
+    // 静默：下一笔改动会再试。别为每笔保存失败弹消息打断选人。
+    draftFailed.value = true
+  } finally {
+    draftSaving.value = false
+  }
+}
+
+const onDraftChange = () => scheduleDraftSave()
+
+watch(() => [form.year, form.resourceId, form.postId], onDraftChange)
+watch(() => rater360Rows.value.map(r => r.resourceIds.join(',')), onDraftChange)
+
+/** 草稿状态条文案：与 IDP 填写页同款三态 */
+const draftStateText = computed(() => {
+  if (!form.year) {
+    return ''
+  }
+  if (draftSaving.value) {
+    return '保存中…'
+  }
+  if (draftFailed.value) {
+    return '草稿暂未保存，改动后会自动重试'
+  }
+  return draftSavedAt.value ? `已自动暂存 ${draftSavedAt.value}` : ''
+})
+
+const clearDraftUi = () => {
+  suppressWatch = true
+  if (draftTimer !== undefined) {
+    window.clearTimeout(draftTimer)
+    draftTimer = undefined
+  }
+  lastSavedSig = ''
+  draftSavedAt.value = ''
+  draftFailed.value = false
+}
+
+/**
+ * 点「丢弃，重新开始」：删服务端草稿 + 清本地状态（删失败也照清 —— 孤儿草稿进页还能再删）。
+ * 清完必须放开监听，否则本会话自动暂存永久失效（2026-12-26 review：ESC 关弹窗走这里，
+ * suppressWatch 卡死在 true，用户填什么都不存、状态条也不出现，关页全丢）。
+ */
+const discardDraft = async () => {
+  clearDraftUi()
+  suppressWatch = false
+  try {
+    await deletePaTaskDraft()
+  } catch {
+    /* 幂等接口，失败多半是网络抖动；本地已清，下次保存会覆盖 */
+  }
+}
+
+/**
+ * 恢复草稿：按快照把年度/人员/岗位/360 逐项名单摆回页面。
+ *
+ * <p>流程与 loadRelaunchDraft 同构：人名先进 knownPeople（remote 下拉只渲染当次搜索结果，
+ * 不塞的话标签显示裸工号）→ 年度 → 被测人（走 onTargetChange 带出上级/定部门）→
+ * 岗位（走 onPostChange 重铺 360 行）→ 按项回填名单。</p>
+ *
+ * <p>快照里的人/岗位/能力项在这期间可能被改动过（离职、停用、模型调整）：
+ * 能对上的原样恢复，对不上的静默略过 —— 页面上空着的行自己看得见，发起校验兜底。</p>
+ */
+const applyDraft = async (info: PaTaskDraftInfo) => {
+  // 整段恢复是一连串赋值 + 网络往返（onTargetChange/onPostChange），期间任何中间态
+  // 都不能当成用户改动存出去 —— 否则 500ms 防抖在恢复中途触发，半成品会覆盖服务端完整草稿。
+  // 结尾（或异常时）统一放开。丢弃路径走 discardDraft，它自己会放开。
+  suppressWatch = true
+  let restoredCount = 0
+  let payload: PaTaskDraftPayload
+  try {
+    payload = JSON.parse(info.payloadJson) as PaTaskDraftPayload
+  } catch {
+    ElMessage.warning('草稿内容已失效（无法解析），请重新发起')
+    await discardDraft()
+    return
+  }
+
+  // 人名全部先记下：被测人 + 每项的测评人。
+  // 被测人必须带 departmentId（快照 2026-12-26 起存）：onTargetChange 从候选项取部门定岗位候选，
+  // 缺了它 postChoices 恒空、岗位守卫恒假，岗位和 360 名单就全都恢复不回来。
+  // 旧草稿（无部门字段）由下方 onTargetChange 后按 postChoices 判定，岗位对不上会静默略过。
+  if (payload.resourceName) {
+    knownPeople.value.set(payload.resourceId, {
+      id: payload.resourceId,
+      lastname: payload.resourceName,
+      departmentId: payload.departmentId,
+      departmentName: payload.departmentName,
+    })
+  }
+  for (const item of payload.items ?? []) {
+    for (const [id, name] of item.raters ?? []) {
+      if (!knownPeople.value.has(id)) {
+        knownPeople.value.set(id, { id, lastname: name })
+      }
+    }
+  }
+
+  // 年度：草稿过期服务端已拦（返回 null 才会走到这），但快照内部还是再核对一次
+  if (!openPeriods.value.some(p => p.year === payload.year)) {
+    ElMessage.warning('草稿的年度已关闭，已按新表单开始')
+    await discardDraft()
+    return
+  }
+  try {
+    form.year = payload.year
+
+    // 被测人：候选列表先塞人再赋值，走一遍 onTargetChange（带出上级、定部门）
+    const target = knownPeople.value.get(payload.resourceId)
+    if (payload.resourceId && target) {
+      resourceOptions.value = [target]
+      form.resourceId = payload.resourceId
+      await onTargetChange(payload.resourceId)
+    }
+
+    // 岗位：onPostChange 会按岗位重铺 360 行（清空名单），必须等它跑完再填人。
+    // 岗位恢复不了（旧草稿缺部门 / 岗位停用 / 被测人换部门）时点明，别让用户以为全恢复了
+    if (payload.postId && postChoices.value.some(p => p.id === payload.postId)) {
+      form.postId = payload.postId
+      await onPostChange(payload.postId)
+    } else if (payload.postId) {
+      ElMessage.warning('草稿里的岗位已不在当前可选范围，请重新选择岗位（360 名单需重选）')
+    }
+
+    // 按项回填：项已不在页面上的（模型改过）略过
+    const byItem = new Map((payload.items ?? []).map(i => [i.itemId, i]))
+    let restored = 0
+    rater360Rows.value = rater360Rows.value.map(row => {
+      const hit = byItem.get(row.itemId)
+      if (!hit?.raters?.length) {
+        return row
+      }
+      restored += 1
+      return { ...row, resourceIds: hit.raters.map(([id]) => id) }
+    })
+    restoredCount = restored
+
+    lastSavedSig = draftSigOf(payload)
+    draftSavedAt.value = info.updateTime ? info.updateTime.slice(11, 16) : ''
+  } finally {
+    // 无论中途成功/异常，恢复结束都要放开监听 —— 卡死在 true 等于自动暂存永久失效
+    suppressWatch = false
+    scheduleDraftSave()
+    if (restoredCount > 0) {
+      ElMessage.success(`已恢复草稿：${restoredCount} 个能力项的测评人已填回`)
+    }
+  }
+}
+
+/**
+ * 「已问过」标记：上次弹窗时<b>草稿内容的签名</b>。
+ *
+ * <p>不能记 updateTime（2026-12-26 实测踩过）：进页时 loadPeriods 自动选年度会触发
+ * 一轮自动保存，服务端时间被刷新；下次进页 GET 到的时间变了，拿旧时间当标记
+ * 永远比不中，等于没记。内容签名就稳了——内容没变（哪怕又存了一遍）不重复问，
+ * 内容变了（用户真改了东西）下次再问。</p>
+ */
+let draftPromptedSig = ''
+const draftPromptedSigOf = (info: PaTaskDraftInfo) => {
+  try {
+    return draftSigOf(JSON.parse(info.payloadJson) as PaTaskDraftPayload)
+  } catch {
+    return `raw:${info.payloadJson.slice(0, 64)}`
+  }
+}
+
+/** 从 ElMessageBox 的 reject 里区分点的是「取消」还是右上角 ×/ESC/遮罩 */
+const ElMessageBoxActionOf = (e: unknown): 'cancel' | 'close' | 'unknown' => {
+  const msg = e instanceof Error ? e.message : String(e)
+  if (msg.includes('cancel')) {
+    return 'cancel'
+  }
+  if (msg.includes('close')) {
+    return 'close'
+  }
+  return 'unknown'
+}
+
+/**
+ * 进页检测草稿：有就弹「恢复 / 丢弃」。重新发起（?fromTask=）不弹 —— 预填优先，
+ * 但那份草稿也不删：用户预填发完，草稿自然被 create 清掉；没发成回来还能继续。
+ *
+ * <p><b>问过就不再追问</b>（2026-12-26 二次反馈）：关掉弹窗（ESC/×/遮罩）或点了
+ * 「丢弃」之后，本次会话内不再弹——每进一次问一遍比丢草稿更烦。
+ * 关闭 ≠ 丢弃：草稿原样保留，下次用户想接着填时，改动一落（自动暂存跑起来）
+ * 就把「已问」标记清掉，之后再进页又会问一次。</p>
+ */
+const checkDraft = async () => {
+  // （重新发起 ?fromTask= 在 onMounted 已分流，不会进这里）
+  suppressWatch = true
+  let info: PaTaskDraftInfo | null = null
+  try {
+    info = await getPaTaskDraft()
+  } catch {
+    // 草稿接口挂了不影响发起：放行页面，后续改动照常自动存
+  }
+  suppressWatch = false
+  if (!info) {
+    return
+  }
+  // 这份草稿刚刚问过（关闭/丢弃后反复进页不该每次都弹）：
+  // 内容没变（同年度同保存时间）就跳过，安静进页
+  if (draftPromptedSig && draftPromptedSig === draftPromptedSigOf(info)) {
+    return
+  }
+  // 损坏草稿（历史格式变更/手工改库）不能让进页流程挂掉：弹窗里按 0 项展示，
+  // 用户可以走「丢弃」清掉；applyDraft 里还有更细的解析保护兜底
+  let filled = 0
+  try {
+    filled = (JSON.parse(info.payloadJson) as PaTaskDraftPayload)?.items
+      ?.filter(i => i.raters?.length)?.length ?? 0
+  } catch {
+    filled = 0
+  }
+  const savedTime = info.updateTime ? info.updateTime.slice(11, 16) : ''
+  let action: 'restore' | 'discard' | 'dismiss'
+  try {
+    await ElMessageBox.confirm(
+      `检测到 ${info.year} 年度的未完成发起草稿（${filled} 个能力项已选人${savedTime ? `，上次保存 ${savedTime}` : ''}）。` +
+      '恢复后接着上次继续；丢弃则清空重来；暂时不处理可关闭，草稿会保留。',
+      '发现未完成草稿',
+      {
+        confirmButtonText: '恢复草稿',
+        cancelButtonText: '丢弃，重新开始',
+        distinguishCancelAndClose: true,
+        type: 'info',
+      },
+    )
+    action = 'restore'
+  } catch (e) {
+    // distinguishCancelAndClose 后 cancel（丢弃）与 close（ESC/×/遮罩）分得开：
+    // 只有明确点了「丢弃」才删草稿；关掉只是这次不问，草稿留着
+    action = ElMessageBoxActionOf(e) === 'cancel' ? 'discard' : 'dismiss'
+  }
+
+  if (action === 'restore') {
+    await applyDraft(info)
+    return
+  }
+  if (action === 'discard') {
+    await discardDraft()
+    return
+  }
+  // dismiss：草稿保留、本次会话不再弹。哪个草稿问过了记签名——
+  // 用户改动后自动暂存落库，签名变了，下次进页值得再问一次
+  draftPromptedSig = draftPromptedSigOf(info)
+}
+
 const raterEmptyText = computed(() => {
   if (!raterKeyword.value) {
     return '输入姓名或拼音搜索'
@@ -970,6 +1306,10 @@ const submit = async () => {
     relaunchTaskId.value = null
     relaunchWarnings.value = []
     relaunchReplacedBy.value = null
+    // 草稿使命结束：服务端 create 里已删，这里把「已自动暂存」状态一并清掉；
+    // 放开监听——「再发起一个」接着填的下一份要能正常自动暂存
+    clearDraftUi()
+    suppressWatch = false
     // 地址上的 fromTask 也要抹掉：留着它，刷新一下又会按原任务重新预填一遍，
     // 而那条任务此刻已经重新发起过了，看起来就像「没发成功」
     if (route.query.fromTask) {
@@ -1118,6 +1458,47 @@ onMounted(async () => {
   const fromTask = Number(route.query.fromTask)
   if (Number.isFinite(fromTask) && fromTask > 0) {
     await loadRelaunchDraft(fromTask)
+    suppressWatch = false
+    return
+  }
+  // 重新发起的预填也是「一连串赋值」，结束前同样不该把中间态存成草稿
+  await checkDraft()
+})
+
+onBeforeUnmount(() => {
+  if (draftTimer !== undefined) {
+    window.clearTimeout(draftTimer)
+    draftTimer = undefined
+  }
+  // 关页冲刷：防抖窗口内（≤500ms）的最后一批改动不等下一笔了，直接用 fetch keepalive
+  // 发出去（关页后异步请求会被浏览器砍，keepalive 是唯一可靠的通道）。
+  // 载荷与 saveDraftNow 同源（draftPayload → sig），失败静默 —— 别在关页时弹任何东西。
+  if (!suppressWatch && form.year) {
+    const payload = draftPayload()
+    if (payload) {
+      const sig = draftSigOf(payload)
+      if (sig !== lastSavedSig) {
+        try {
+          const token = getToken()
+          const dimensionId = localStorage.getItem(DIMENSION_STORAGE_KEY)
+          const base = import.meta.env.VITE_API_BASE_URL
+          if (token && dimensionId && base) {
+            void fetch(`${base}/pa/assess-tasks/draft`, {
+              method: 'POST',
+              keepalive: true,
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${token}`,
+                'X-Dimension-Id': dimensionId,
+              },
+              body: JSON.stringify({ year: payload.year, payloadJson: sig }),
+            })
+          }
+        } catch {
+          /* keepalive 失败就丢：下一笔改动会正常走 axios 全量覆盖 */
+        }
+      }
+    }
   }
 })
 </script>
@@ -1241,6 +1622,17 @@ onMounted(async () => {
 /* 这两处的 form-hint 是整块说明，不是跟在输入框后面，去掉左边距 */
 .rater360-summary .form-hint {
   margin-left: 0;
+}
+
+/* 草稿状态条：小字灰绿，失败转橙。别用大红——「没存上」不是要人立刻处理的错误 */
+.draft-state {
+  margin-left: 0;
+  font-size: 12px;
+  color: #4fae7d;
+}
+
+.draft-state-fail {
+  color: #e6a23c;
 }
 
 .rater360-empty-hint {

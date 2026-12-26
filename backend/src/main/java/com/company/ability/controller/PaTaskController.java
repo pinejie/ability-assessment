@@ -8,6 +8,7 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -61,5 +62,31 @@ public class PaTaskController {
     @GetMapping("/post")
     public Result<PaTaskVO.PostInfo> post(@RequestParam Long postId) {
         return Result.success(taskService.resolvePost(postId));
+    }
+
+    // ==================== 发起草稿（2026-12-26） ====================
+
+    /**
+     * <p>草稿按「维度 + 发起人」一人一份：进发起页查询，有就弹「恢复 / 丢弃」。
+     * 无草稿、草稿已过期（年度关闭）返回 data=null，前端按无草稿处理。</p>
+     */
+    @Operation(summary = "取本人的发起草稿（无/过期返回 null）")
+    @GetMapping("/draft")
+    public Result<PaTaskVO.DraftInfo> draft() {
+        return Result.success(taskService.currentDraft());
+    }
+
+    @Operation(summary = "保存本人的发起草稿（整份覆盖，不做业务校验）")
+    @PostMapping("/draft")
+    public Result<Void> saveDraft(@Valid @RequestBody PaTaskDTO.DraftSaveRequest req) {
+        taskService.saveDraft(req);
+        return Result.success("草稿已保存", null);
+    }
+
+    @Operation(summary = "删除本人的发起草稿（幂等）")
+    @DeleteMapping("/draft")
+    public Result<Void> deleteDraft() {
+        taskService.deleteDraft();
+        return Result.success("草稿已删除", null);
     }
 }

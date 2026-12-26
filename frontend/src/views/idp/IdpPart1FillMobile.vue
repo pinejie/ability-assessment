@@ -46,14 +46,24 @@
         <template v-else>
           <p v-if="paPostId" class="m-idp-tip">测评岗位：{{ paPostName }}（能力项来自该岗位的能力模型）</p>
           <div v-for="(item, i) in items" :key="i" class="m-idp-item-row">
-            <select v-model="item.itemId" class="m-idp-native-select"
-                    :aria-label="`能力项 ${i + 1}`" @change="onItemPicked(i)">
-              <option :value="null" disabled>选择能力项</option>
-              <option v-for="c in paItems" :key="c.itemId" :value="c.itemId">
-                {{ c.itemName }}
-              </option>
-            </select>
-            <p class="m-idp-item-current">当前：{{ item.currentLevelName || '暂无' }}</p>
+            <template v-if="paItems.length">
+              <select v-model="item.itemId" class="m-idp-native-select"
+                      :aria-label="`能力项 ${i + 1}`" @change="onItemPicked(i)">
+                <option :value="null" disabled>选择能力项</option>
+                <option v-for="c in paItems" :key="c.itemId" :value="c.itemId">
+                  {{ c.itemName }}
+                </option>
+                <option :value="0">其他（手工填写）</option>
+              </select>
+            </template>
+            <template v-else>
+              <span class="m-idp-manual-badge">手填</span>
+            </template>
+            <!-- 手填通道：名称文本输入；无模型（Q-1）时直接就是输入框 -->
+            <input v-if="item.itemId === 0" v-model="item.itemName" class="m-idp-native-input"
+                   maxlength="200" :placeholder="paItems.length ? '填写能力项名称（≤200字）' : '填写能力项名称'"
+                   :aria-label="`能力项 ${i + 1} 名称`">
+            <p class="m-idp-item-current">当前：{{ item.itemId === 0 ? '暂无' : (item.currentLevelName || '暂无') }}</p>
             <template v-if="levelsOf(item).length">
               <div class="m-idp-item-line2">
                 目标等级：
@@ -66,6 +76,18 @@
                 </select>
               </div>
             </template>
+            <!-- 无模型（Q-1）：没有档位可选，目标等级退化为文本输入 -->
+            <template v-else>
+              <div class="m-idp-item-line2">
+                目标等级：
+                <input v-model="item.targetLevelName" class="m-idp-native-input"
+                       maxlength="50" placeholder="填写目标等级（必填）"
+                       :aria-label="`能力项 ${i + 1} 目标等级`">
+              </div>
+            </template>
+            <p v-if="dupHint(i) || candidateHint(i)" class="m-idp-row-err">
+              {{ dupHint(i) || candidateHint(i) }}
+            </p>
             <button class="m-idp-row-del" :aria-label="`删除能力项 ${i + 1}`"
                     @click="items.splice(i, 1)">删</button>
           </div>
@@ -87,8 +109,8 @@
 /**
  * M2.1 填写第一部分（移动，2026-12-11 补）：PC 版 IdpPart1Fill 的 H5 等价页。
  * 原生 input/select（04 §五：手机系统自带控件好用），校验与提交口径与 PC 完全一致。
- * 2026-12-11 需求同步改：目标/能力项不限条数默认 1 条必填；能力项只下拉选，
- * 自动匹配不到岗位时先必选测评岗位（该部门+通用岗位）。
+ * 能力项双通道（2026-12-26 需求 v0.3.4，UI 规范 §3.6）：下拉末尾固定「其他（手工填写）」
+ * → 名称文本输入行；行内即时防重提示不锁提交。无模型时（Q-1）直接手填。
  */
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -101,10 +123,12 @@ import {
   submitIdpPart1,
 } from '@/api/idp'
 import type { PaPostVO } from '@/types/paPost'
-import type { IdpPaItemRow, IdpPlanDetail } from '@/types/idp'
+import type { IdpLevelRow, IdpPaItemRow, IdpPlanDetail } from '@/types/idp'
 
+/** itemId=0 表示手填通道；null 表示未选择（测评/手填二选一后确定） */
 interface Row {
   itemId: number | null
+  itemName?: string
   currentLevelName?: string
   targetLevelName?: string
 }
@@ -136,11 +160,37 @@ const postLabel = (p: PaPostVO) =>
   p.departmentName ? `${p.departmentName} · ${p.postName}` : `${p.postName}（通用）`
 
 const addRow = () => {
-  items.value.push({ itemId: null })
+  // Q-1 无模型：候选为空 → 新行直接是手填行（没有下拉可选）
+  items.value.push({ itemId: paItems.value.length ? null : 0, itemName: '' })
 }
 
-const levelsOf = (row: Row) =>
-  paItems.value.find(c => c.itemId === row.itemId)?.levels ?? []
+/** 手填行的目标等级档位：候选就绪时沿用该岗位模型档位（档位按模型统一，取第一项） */
+const manualLevels = computed<IdpLevelRow[]>(() => paItems.value[0]?.levels ?? [])
+
+const levelsOf = (row: Row): IdpLevelRow[] =>
+  row.itemId === 0
+    ? manualLevels.value
+    : paItems.value.find(c => c.itemId === row.itemId)?.levels ?? []
+
+/** 行内防重提示（§3.6）：与其它行手填名重复 → 定位到第几行 */
+const dupHint = (i: number): string => {
+  const row = items.value[i]
+  if (row.itemId !== 0 || !row.itemName?.trim()) return ''
+  const name = row.itemName.trim().toLowerCase()
+  const other = items.value.findIndex((r, j) =>
+    j !== i && r.itemId === 0 && r.itemName?.trim().toLowerCase() === name)
+  return other >= 0 ? `能力项名称与第 ${other + 1} 行重复` : ''
+}
+
+/** 手填名撞候选列表（§3.6）：红字引导回列表选择，不锁提交，后端复检兜底 */
+const candidateHint = (i: number): string => {
+  const row = items.value[i]
+  if (row.itemId !== 0 || !row.itemName?.trim() || !paItems.value.length) return ''
+  const name = row.itemName.trim().toLowerCase()
+  return paItems.value.some(c => c.itemName.trim().toLowerCase() === name)
+    ? '该能力项已存在于候选列表，请直接从列表选择'
+    : ''
+}
 
 /** 按岗位 id 加载能力模型 → 能力项候选（换岗位时清掉已选行，防跨岗位串数据） */
 const loadModelItems = async (postId: number, postName: string) => {
@@ -179,6 +229,12 @@ const onPostPicked = async () => {
 
 const onItemPicked = (i: number) => {
   const row = items.value[i]
+  if (row.itemId === 0) {
+    // 切到手填通道：清测评残留，名称重新输入，当前等级固定「暂无」
+    row.itemName = ''
+    row.currentLevelName = undefined
+    return
+  }
   const picked = paItems.value.find(c => c.itemId === row.itemId)
   if (!picked) return
   row.currentLevelName = picked.currentLevelName

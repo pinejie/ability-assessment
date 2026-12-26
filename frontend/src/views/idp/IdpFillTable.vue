@@ -33,13 +33,13 @@
         </template>
       </el-result>
 
-      <!-- 编辑态（2026-12-19 新版·表格列表版，对比用）：
-           一行 = 能力项 + 721 类型 的组合（每行都显示能力项，不做纵向合并）；
-           具体行动/学习内容为子明细（每条一个多行框，可增删），衡量标准/责任人/计划完成时间必填。 -->
+      <!-- 编辑态（2026-12-25 一对一版）：
+           一行 = 一条具体行动/学习内容，每行各带 衡量标准/责任人/计划完成时间（复盘与状态也按行独立）；
+           能力项 × 721类别 下可加多条行动行（+ 添加行动行）。 -->
       <template v-else>
         <p class="idp-ft-tip">
-          能力项已在第一部分选好；每个能力项按 70-20-10 分三条数据（在岗历练、他人辅导、课堂学习）。
-          「具体行动/学习内容」每条至少填 1 条（可新增删除），衡量标准、责任人、计划完成时间<b>全部必填</b>。
+          能力项已在第一部分选好；每个能力项按 70-20-10 分三类（在岗历练、他人辅导、课堂学习）。
+          一行 = 一条具体行动/学习内容，<b>衡量标准、责任人、计划完成时间按行各填各的</b>（全部必填）。
           填到一半会自动暂存（离开输入框或选完日期/责任人即保存本能力项）。
         </p>
 
@@ -59,13 +59,6 @@
               <span class="idp-ft-item-name">{{ row.itemName }}</span>
             </template>
           </el-table-column>
-          <el-table-column label="721类型" width="120" class-name="col-mid">
-            <template #default="{ row }">
-              <span class="idp-ft-cat" :class="`is-cat-${row.category}`">
-                {{ CAT_NAMES[row.category] }}
-              </span>
-            </template>
-          </el-table-column>
           <el-table-column label="当前等级" width="100" class-name="col-mid">
             <template #default="{ row }">
               <span class="idp-ft-level">{{ row.currentLevelName || '暂无' }}</span>
@@ -76,38 +69,31 @@
               <span class="idp-ft-level is-target">{{ row.targetLevelName || '—' }}</span>
             </template>
           </el-table-column>
-          <el-table-column label="具体行动/学习内容（必填）" min-width="300">
+          <el-table-column label="721类型" width="130" class-name="col-mid">
             <template #default="{ row }">
-              <div class="idp-ft-content">
-                <div
-                  v-for="(_, li) in row.contents"
-                  :key="li"
-                  class="idp-ft-content-line"
-                >
-                  <span class="idp-ft-content-idx">{{ li + 1 }}.</span>
-                  <el-input
-                    v-model="row.contents[li]"
-                    type="textarea"
-                    :autosize="{ minRows: 1, maxRows: 4 }"
-                    maxlength="500"
-                    :class="{ 'is-missing': isMissing(row, 'content') }"
-                    placeholder="一条填一件事"
-                    @change="onFieldChange(row)"
-                  />
-                  <el-button
-                    v-if="row.contents.length > 1"
-                    link
-                    type="danger"
-                    @click="removeContent(row, li)"
-                  >删除</el-button>
-                </div>
-                <el-button link type="primary" size="small" @click="addContent(row)">
-                  + 添加明细
-                </el-button>
-              </div>
+              <span class="idp-ft-cat" :class="`is-cat-${row.category}`">
+                {{ CAT_NAMES[row.category] }}
+              </span>
+              <!-- 加行（2026-12-25 用户定）：+ 在该行下方插同类别新行 -->
+              <span class="idp-ft-cat-ops">
+                <el-icon class="idp-ft-cat-add" title="加一条行动" @click="addRowAfter(row)"><Plus /></el-icon>
+              </span>
             </template>
           </el-table-column>
-          <el-table-column label="衡量标准（必填）" min-width="190" class-name="col-mid">
+          <el-table-column label="具体行动/学习内容" min-width="280">
+            <template #default="{ row }">
+              <el-input
+                v-model="row.content"
+                type="textarea"
+                :autosize="{ minRows: 1, maxRows: 4 }"
+                maxlength="500"
+                :class="{ 'is-missing': isMissing(row, 'content') }"
+                placeholder="一条填一件事"
+                @change="onFieldChange(row)"
+              />
+            </template>
+          </el-table-column>
+          <el-table-column label="衡量标准" min-width="180" class-name="col-mid">
             <template #default="{ row }">
               <el-input
                 v-model="row.measure"
@@ -120,7 +106,7 @@
               />
             </template>
           </el-table-column>
-          <el-table-column label="责任人（必填）" min-width="190" class-name="col-mid">
+          <el-table-column label="责任人" min-width="180" class-name="col-mid">
             <template #default="{ row }">
               <IdpOwnerSearch
                 v-model="row.owners"
@@ -130,7 +116,7 @@
               />
             </template>
           </el-table-column>
-          <el-table-column label="计划完成时间（必填）" width="170" class-name="col-mid">
+          <el-table-column label="计划完成时间" width="160" class-name="col-mid">
             <template #default="{ row }">
               <el-date-picker
                 v-model="row.dueDate"
@@ -144,6 +130,17 @@
               />
             </template>
           </el-table-column>
+          <el-table-column label="操作" width="90" class-name="col-mid">
+            <template #default="{ row }">
+              <el-button
+                v-if="siblingCount(row) > 1"
+                link
+                type="danger"
+                size="small"
+                @click="removeRow(row)"
+              >删除</el-button>
+            </template>
+          </el-table-column>
         </el-table>
 
         <div class="idp-ft-actions">
@@ -154,7 +151,7 @@
             {{ saveStateText }}
           </span>
           <span class="idp-ft-note" v-if="rows.length">
-            每行三项必填（具体行动/学习内容至少 1 条）；完成时间须在计划周期内；双方提交后自动进入合并。
+            一行一条行动，四项按行必填；完成时间须在计划周期内；双方提交后自动进入合并。
           </span>
           <span class="idp-ft-note" v-else>尚未选择能力项，无法填写发展计划。</span>
         </div>
@@ -177,6 +174,7 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
+import { Plus } from '@element-plus/icons-vue'
 import PaBackLink from '@/components/PaBackLink.vue'
 import IdpOwnerSearch, { type IdpOwnerPicked } from '@/components/idp/IdpOwnerSearch.vue'
 import { cacheIdpDraftItem, getIdpMyDraft, submitIdpDraft, withdrawIdpDraft } from '@/api/idp'
@@ -192,8 +190,8 @@ interface EditRow {
   currentLevelName?: string
   targetLevelName?: string
   category: 1 | 2 | 3
-  /** 具体行动/学习内容（一对多，至少 1 条非空） */
-  contents: string[]
+  /** 具体行动/学习内容（一行一条，2026-12-25 一对一版） */
+  content: string
   measure: string
   dueDate?: string
   owners: IdpOwnerPicked[]
@@ -247,13 +245,18 @@ const dueDisabled = (d: Date) => {
 
 /** 一行四项是否填全（与提交校验同口径） */
 const rowComplete = (row: EditRow) =>
-  row.contents.some(c => c.trim()) && !!row.measure.trim() && !!row.dueDate && row.owners.length > 0
+  !!row.content.trim() && !!row.measure.trim() && !!row.dueDate && row.owners.length > 0
 
-/** 缺格行加底色（校验后未填全的行） */
-const rowClass = ({ row }: { row: EditRow }) =>
-  missingFields.value.has(row.key) && !rowComplete(row) ? 'is-missing-row' : ''
+/** 缺格行加底色（校验后未填全的行）+ 类别块首行标记（块与块之间画稍深分隔线用） */
+const rowClass = ({ row }: { row: EditRow }) => {
+  const cls: string[] = []
+  if (missingFields.value.has(row.key) && !rowComplete(row)) cls.push('is-missing-row')
+  const spans = rowCatSpans.value.get(row.key)
+  if (spans) cls.push('is-cat-block-start')
+  return cls.join(' ')
+}
 
-/** 同能力项连续段（能力项/当前等级/目标等级三列合并单元格用）：itemId → [起始下标, 跨度] */
+/** 同能力项连续段（能力项/当前等级/目标等级三列合并用）：itemId → [起始下标, 跨度] */
 const itemSpans = computed(() => {
   const spans = new Map<number, [number, number]>()
   const list = rows.value
@@ -268,15 +271,48 @@ const itemSpans = computed(() => {
   return spans
 })
 
-/** 前四列（能力项/721类型/当前等级/目标等级）不参与隔行底色（2026-12-21 用户定） */
+/** 同能力项同类别连续段（721类型列合并用；点 + 加的行连续排在该段内）：`${itemId}|${category}` → [起始下标, 跨度] */
+const catSpans = computed(() => {
+  const spans = new Map<string, [number, number]>()
+  const list = rows.value
+  let i = 0
+  while (i < list.length) {
+    const key = `${list[i].itemId}|${list[i].category}`
+    let j = i + 1
+    while (j < list.length && `${list[j].itemId}|${list[j].category}` === key) j++
+    spans.set(key, [i, j - i])
+    i = j
+  }
+  return spans
+})
+
+/** 行 key → 是否类别块首行（块边界分隔线用；给该行打 is-cat-block-start 类） */
+const rowCatSpans = computed(() => {
+  const map = new Map<number, boolean>()
+  for (const [, [start]] of catSpans.value) {
+    map.set(rows.value[start].key, true)
+  }
+  return map
+})
+
+/** 前四列（能力项/当前等级/目标等级/721类型）不参与隔行底色（2026-12-21 用户定） */
 const planCellClass = ({ columnIndex }: { columnIndex: number }) =>
   columnIndex < 4 ? 'col-plain' : ''
 
-/** el-table 合并单元格（2026-12-21 用户定）：能力项(列0)/当前等级(列2)/目标等级(列3) 同能力项合并 */
+/**
+ * el-table 合并单元格（2026-12-25 用户定）：
+ * 能力项(0)/当前等级(1)/目标等级(2) 按同能力项合并；721类型(3) 按同能力项+同类别合并。
+ */
 const planSpanMethod = ({ rowIndex, columnIndex }: { rowIndex: number; columnIndex: number }) => {
-  if (columnIndex !== 0 && columnIndex !== 2 && columnIndex !== 3) return [1, 1]
   const row = rows.value[rowIndex]
   if (!row) return [1, 1]
+  if (columnIndex === 3) {
+    const span = catSpans.value.get(`${row.itemId}|${row.category}`)
+    if (!span) return [1, 1]
+    const [start, count] = span
+    return rowIndex === start ? [count, 1] : [0, 0]
+  }
+  if (columnIndex !== 0 && columnIndex !== 1 && columnIndex !== 2) return [1, 1]
   const span = itemSpans.value.get(row.itemId)
   if (!span) return [1, 1]
   const [start, count] = span
@@ -289,24 +325,47 @@ const isMissing = (row: EditRow, field: 'content' | 'measure' | 'dueDate' | 'own
   if (!missingFields.value.has(row.key)) return false
   if (field === 'owners') return row.owners.length === 0
   if (field === 'dueDate') return !row.dueDate
-  if (field === 'content') return !row.contents.some(c => c.trim())
+  if (field === 'content') return !row.content.trim()
   return !row.measure.trim()
 }
 
-/** 内容明细：至少 1 条，可增删（增删即触发该能力项自动保存） */
-const addContent = (row: EditRow) => {
-  row.contents.push('')
-  scheduleSave(row.itemId)
-}
-const removeContent = (row: EditRow, index: number) => {
-  if (row.contents.length <= 1) return
-  row.contents.splice(index, 1)
+/**
+ * 行增删（2026-12-25 一对一版）：一行 = 一条行动，「+加一行」在该行下方插同能力项同类别的新行；
+ * 每个能力项每类别至少保留 1 行（删到 1 行不给删），增删即触发该能力项自动保存。
+ */
+const siblingCount = (row: EditRow) =>
+  rows.value.filter(r => r.itemId === row.itemId && r.category === row.category).length
+
+const addRowAfter = (row: EditRow) => {
+  const idx = rows.value.findIndex(r => r.key === row.key)
+  if (idx < 0) return
+  const newRow: EditRow = {
+    key: keySeq++,
+    itemId: row.itemId,
+    itemName: row.itemName,
+    currentLevelName: row.currentLevelName,
+    targetLevelName: row.targetLevelName,
+    category: row.category,
+    content: '',
+    measure: '',
+    dueDate: undefined,
+    owners: [],
+  }
+  rows.value.splice(idx + 1, 0, newRow)
   scheduleSave(row.itemId)
 }
 
+const removeRow = (row: EditRow) => {
+  if (siblingCount(row) <= 1) return
+  const itemId = row.itemId
+  rows.value = rows.value.filter(r => r.key !== row.key)
+  scheduleSave(itemId)
+}
+
 /**
- * 固定网格回填（与旧页同口径）：每个能力项固定展开在岗历练/他人辅导/课堂学习三行。
- * 能力项级暂存优先于正式草稿；content 按换行拆回多条明细。
+ * 固定网格回填（2026-12-25 一对一版）：每个能力项固定展开在岗历练/他人辅导/课堂学习三行。
+ * 能力项级暂存优先于正式草稿；同能力项同类别多条草稿逐条一行（旧版一行的多行内容拆回多行，
+ * 共用的衡量/责任人/时间带到第一行，其余行留空待填）。
  */
 const hydrate = (d: IdpMyDraft) => {
   missingFields.value.clear()
@@ -316,10 +375,6 @@ const hydrate = (d: IdpMyDraft) => {
   savingItems.value = new Set()
   savedAt.value = {}
   const out: EditRow[] = []
-  const splitLines = (content?: string) => {
-    const lines = (content ?? '').split('\n').map(s => s.trim()).filter(Boolean)
-    return lines.length ? lines : ['']
-  }
   const toRow = (
     pi: { itemId: number; itemName: string; currentLevelName?: string; targetLevelName?: string },
     cat: 1 | 2 | 3,
@@ -331,7 +386,7 @@ const hydrate = (d: IdpMyDraft) => {
     currentLevelName: pi.currentLevelName,
     targetLevelName: pi.targetLevelName,
     category: cat,
-    contents: splitLines(hit?.content),
+    content: (hit?.content ?? '').trim(),
     measure: hit?.measure ?? '',
     dueDate: hit?.dueDate,
     owners: (hit?.owners ?? []).map(o => ({ resourceId: o.resourceId, name: o.name })),
@@ -345,8 +400,19 @@ const hydrate = (d: IdpMyDraft) => {
     const cached = cacheByItem.get(pi.itemId)
     const source = cached ?? d.items
     for (const cat of CATS) {
-      const hit = source.find(it => it.itemId === pi.itemId && it.category === cat)
-      out.push(toRow(pi, cat, hit))
+      const hits = source.filter(it => it.itemId === pi.itemId && it.category === cat)
+      if (!hits.length) {
+        out.push(toRow(pi, cat))
+        continue
+      }
+      // 旧版一行的多行内容拆回多行：衡量/责任人/时间带第一行，其余行留空
+      const first = hits[0]
+      const extraLines = (first.content ?? '').split('\n').map(s => s.trim()).filter(Boolean)
+      out.push(toRow(pi, cat, { ...first, content: extraLines[0] ?? '' }))
+      for (const line of extraLines.slice(1)) {
+        out.push({ ...toRow(pi, cat), content: line })
+      }
+      for (const hit of hits.slice(1)) out.push(toRow(pi, cat, hit))
     }
   }
   for (const it of d.items) {
@@ -379,11 +445,11 @@ const load = async () => {
 
 // ------------------------------------------------ 能力项级自动暂存（与旧页同口径）
 
-/** 一个能力项的行数据 → 暂存接口入参（整项 3 条一起存，按项覆盖） */
+/** 一个能力项的行数据 → 暂存接口入参（一行一条存，按项覆盖） */
 const groupCacheItems = (itemId: number): IdpDraftCacheItemRequest[] =>
   rows.value.filter(r => r.itemId === itemId).map(r => ({
     category: r.category,
-    content: r.contents.map(c => c.trim()).filter(Boolean).join('\n'),
+    content: r.content.trim(),
     measure: r.measure.trim(),
     dueDate: r.dueDate || undefined,
     ownerIds: r.owners.map(o => o.resourceId),
@@ -481,7 +547,7 @@ const submit = async () => {
   const missing: string[] = []
   for (const r of rows.value) {
     const lacks: string[] = []
-    if (!r.contents.some(c => c.trim())) lacks.push(missingLabels.content)
+    if (!r.content.trim()) lacks.push(missingLabels.content)
     if (!r.measure.trim()) lacks.push(missingLabels.measure)
     if (!r.dueDate) lacks.push(missingLabels.dueDate)
     if (!r.owners.length) lacks.push(missingLabels.owners)
@@ -507,14 +573,15 @@ const submit = async () => {
         itemName: r.itemName,
         targetLevelName: r.targetLevelName,
         category: r.category,
-        content: r.contents.map(c => c.trim()).filter(Boolean).join('\n'),
+        content: r.content.trim(),
         measure: r.measure.trim(),
         dueDate: r.dueDate!,
         ownerIds: r.owners.map(o => o.resourceId),
       })),
     })
     ElMessage.success('发展计划已提交')
-    router.replace('/idp/my')
+    // 提交后回待办首页（IDP 独立菜单 /idp/todo），用户定 2026-12-23
+    router.replace('/idp/todo')
   } catch (e) {
     autosaveStopped = false
     throw e
@@ -622,6 +689,27 @@ const hmOf = (s?: string) => {
 .idp-ft-cat.is-cat-3 {
   color: #d25f00;
   background: #fff7e8;
+}
+/* 721类型格内的加行图标（2026-12-25 用户定）：文字后跟 +（加一条行动） */
+.idp-ft-cat-ops {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 6px;
+  vertical-align: middle;
+}
+.idp-ft-cat-add {
+  cursor: pointer;
+  font-size: 14px;
+  color: var(--color-primary, #2563eb);
+}
+.idp-ft-cat-add:hover {
+  opacity: 0.75;
+}
+/* 类别块与块之间的稍深分隔线（2026-12-25 用户定）：块首行在 721类型列到操作列画深色上边框，
+   块内行间仍是默认浅线；第一行不是块边界（上面有表头线），排除掉 */
+.idp-fill-table-page .idp-ft-table
+  :deep(tr.el-table__row.is-cat-block-start:not(:first-child) td.el-table__cell:not(.col-plain)) {
+  border-top: 2px solid #8a93a6;
 }
 .idp-ft-level {
   font-size: 12px;

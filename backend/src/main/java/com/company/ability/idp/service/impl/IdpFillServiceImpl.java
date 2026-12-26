@@ -42,6 +42,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * IDP 填写流转实现（接口 4~8 + 撤回/驳回）。
@@ -100,15 +101,35 @@ public class IdpFillServiceImpl implements IdpFillService {
             goal.setContent(req.getGoals().get(i));
             goalMapper.insert(goal);
         }
+        // 手填名撞测评候选列表拦截（Q-4）：「模型里明明有」的项被记成手填会弄脏来源统计
+        Set<String> candidateNames = loadCandidateNames(plan);
+        // 名称防重全集（跨来源）：测评选的名字由 uf_pa_item 快照解析，这里统一收集比对
+        Set<String> resolvedNames = new HashSet<>();
+        for (IdpFillDTO.Part1Item src : req.getItems()) {
+            String resolved = resolveItemName(src);
+            if (!resolvedNames.add(resolved.toLowerCase())) {
+                throw new BusinessException(400, "能力项名称重复：「" + resolved + "」，请删除重复项后再提交");
+            }
+        }
+        // 手填项落负数自增 id（-1、-2…按请求内顺序）：第二部分「保存本项」暂存、
+        // 合并页扩展字段都按 item_id 关联行，全 0 会让多条手填项互相覆盖/串行；
+        // 负数不指向任何测评能力项（下游取类别/档位统一判 > 0），item_source=2 照常统计
+        int manualSeq = 0;
         for (int i = 0; i < req.getItems().size(); i++) {
             IdpFillDTO.Part1Item src = req.getItems().get(i);
+            boolean manual = resolveSource(src) == 2;
+            String resolvedName = resolveItemName(src);
+            if (manual && candidateNames.contains(resolvedName.toLowerCase())) {
+                throw new BusinessException(400, "该能力项已存在于候选列表，请直接从列表选择：「" + resolvedName + "」");
+            }
             IdpPlanItem item = new IdpPlanItem();
             item.setDimensionId(dimensionId);
             item.setPlanId(planId);
             item.setSort(i + 1);
-            item.setItemId(src.getItemId());
-            item.setItemName(resolveItemName(src));
-            item.setCurrentLevelName(blankToNull(src.getCurrentLevelName()));
+            item.setItemId(manual ? --manualSeq : src.getItemId());
+            item.setItemSource(manual ? 2 : 1);
+            item.setItemName(resolvedName);
+            item.setCurrentLevelName(manual ? null : blankToNull(src.getCurrentLevelName()));
             item.setTargetLevelName(blankToNull(src.getTargetLevelName()));
             item.setBarriers(blankToNull(src.getBarriers()));
             item.setSupportNeeded(blankToNull(src.getSupportNeeded()));
@@ -128,7 +149,7 @@ public class IdpFillServiceImpl implements IdpFillService {
                 "/idp/plans/" + planId + "/fill", "/m/idp/plan/" + planId + "/fill");
     }
 
-    /** 手填项必须有名字；选定项的名字以 uf_pa_item 快照为准（页面不再传名，防串改） */
+    /** 手填项必须有名字（去首尾空格）；选定项的名字以 uf_pa_item 快照为准（页面不再传名，防串改） */
     private String resolveItemName(IdpFillDTO.Part1Item src) {
         if (src.getItemId() != null && src.getItemId() > 0) {
             String name = jdbc.queryForObject(
@@ -141,33 +162,85 @@ public class IdpFillServiceImpl implements IdpFillService {
         if (src.getItemName() == null || src.getItemName().isBlank()) {
             throw new BusinessException(400, "手填能力项必须填写名称");
         }
-        return src.getItemName();
+        return src.getItemName().trim();
     }
+
+    /**
+     * 该计划培养对象岗位对应的能力模型候选名称集合（小写、去空格），用于拦截
+     * 「手填名撞候选列表」（Q-4：模型里明明有的项被记成手填会弄脏来源统计）。
+     * 匹配口径与 IdpOptionServiceImpl.paItems 一致：部门岗位优先，其次通用岗位（department_id IS NULL）。
+     * 未配模型 / 没有部门岗位 → 空集合（没有可撞的候选，不拦）。
+     */
+    private Set<String> loadCandidateNames(IdpPlan plan) {
+        // 全程容错查（query 而非 queryForObject）：缺部门/岗位/模型不是错误，只是「没有可撞的候选」
+        Map<String, Object> person = jdbc.queryForMap(
+                "SELECT departmentid, jobtitle FROM HrmResource WHERE id = ?", plan.getResourceId());
+        Object deptId = person.get("departmentid");
+        Object jobtitle = person.get("jobtitle");
+        String postName = jobtitle == null ? null : jdbc.query(
+                "SELECT jobtitlemark FROM HrmJobTitles WHERE id = ?",
+                rs -> rs.next() ? rs.getString(1) : null, jobtitle);
+        if (deptId == null || postName == null || postName.isBlank()) {
+            return Set.of();
+        }
+        Long postId = jdbc.query(
+                "SELECT TOP 1 id FROM uf_pa_post WHERE post_name = ? AND status = 1"
+                        + " AND (department_id = ? OR department_id IS NULL)"
+                        + " ORDER BY department_id DESC, sort, id",
+                rs -> rs.next() ? rs.getLong(1) : null, postName, ((Number) deptId).longValue());
+        if (postId == null) {
+            return Set.of();
+        }
+        return jdbc.queryForList(
+                "SELECT item_name FROM uf_pa_item WHERE post_id = ? AND status = 1", String.class, postId)
+                .stream().filter(n -> n != null && !n.isBlank())
+                .map(n -> n.trim().toLowerCase()).collect(Collectors.toSet());
+    }
+
 
     private static void validatePart1(IdpFillDTO.Part1Request req) {
         // 2026-12-11 需求：绩效目标不设上限，仅要求至少 1 条（@NotEmpty 已拦）
-        // 重复选择在这里拦下：UX_idp_plan_item_item(plan_id, item_id) 唯一索引兜底
-        // 是 500「服务暂不可用」，对用户不友好（2026-12-10 实测同一能力项选两次触发）
+        // 防重（Q-4 已定 2026-12-25）：同计划内按名称去空格比对，跨来源同拦——
+        // 原 UX_idp_plan_item_item(plan_id, item_id) 唯一索引已废弃（防重全在这里做，
+        // 原索引兜底是 500「服务暂不可用」，对用户不友好）；手填项请求里 item_id 仍传 0，
+        // 落库时才转负数自增（见 submitPart1 写库循环）
         Set<Long> picked = new HashSet<>();
-        Set<String> manualNames = new HashSet<>();
+        Set<String> allNames = new HashSet<>();
         for (IdpFillDTO.Part1Item item : req.getItems()) {
             if (item.getItemId() == null || item.getItemId() < 0) {
                 throw new BusinessException(400, "能力项 ID 非法");
             }
+            boolean manual = resolveSource(item) == 2;
             // 目标等级必填（2026-12-16）：uf_idp_plan_item.target_level_name NOT NULL，
             // 空值放过去 insert 直接撞库 500，先在这里拦成可读的 400
-            if (item.getItemId() > 0
-                    && (item.getTargetLevelName() == null || item.getTargetLevelName().isBlank())) {
+            if (item.getTargetLevelName() == null || item.getTargetLevelName().isBlank()) {
                 throw new BusinessException(400, "请为每个能力项选择目标等级");
             }
-            if (item.getItemId() > 0 && !picked.add(item.getItemId())) {
+            if (!manual && !picked.add(item.getItemId())) {
                 throw new BusinessException(400, "能力项重复选择，请删除重复项后再提交");
             }
-            if (item.getItemId() == 0 && item.getItemName() != null
-                    && !manualNames.add(item.getItemName().trim())) {
-                throw new BusinessException(400, "手填能力项名称重复，请删除重复项后再提交");
+            String name = manual ? item.getItemName() : null;
+            if (manual && (name == null || name.isBlank())) {
+                throw new BusinessException(400, "手填能力项必须填写名称");
+            }
+            if (name != null) name = name.trim();
+            // 名称防重：测评选 + 手填混用同命中（测评项名称由 resolveItemName 从库取，
+            // 这里手填名先自比；跨来源对撞在 submitPart1 写入循环里再统一拦一次）
+            if (name != null && !name.isBlank() && !allNames.add(name.toLowerCase())) {
+                throw new BusinessException(400, "能力项名称重复：「" + name + "」，请删除重复项后再提交");
             }
         }
+    }
+
+    /** 来源解析：显式 itemSource 优先；缺省按 itemId 兼容历史调用（>0=测评 / 0=手填） */
+    private static int resolveSource(IdpFillDTO.Part1Item item) {
+        if (item.getItemSource() != null) {
+            if (item.getItemSource() != 1 && item.getItemSource() != 2) {
+                throw new BusinessException(400, "能力项来源非法（1=测评选择 / 2=手工填写）");
+            }
+            return item.getItemSource();
+        }
+        return item.getItemId() > 0 ? 1 : 2;
     }
 
     // ================================================================ 接口 5：我的填写页
@@ -225,6 +298,7 @@ public class IdpFillServiceImpl implements IdpFillService {
                     row.setSort(i.getSort());
                     row.setItemId(i.getItemId());
                     row.setItemName(i.getItemName());
+                    row.setItemSource(i.getItemSource());
                     row.setCurrentLevelName(i.getCurrentLevelName());
                     row.setTargetLevelName(i.getTargetLevelName());
                     row.setBarriers(i.getBarriers());
@@ -561,6 +635,7 @@ public class IdpFillServiceImpl implements IdpFillService {
                     row.setId(i.getId());
                     row.setItemId(i.getItemId());
                     row.setItemName(i.getItemName());
+                    row.setItemSource(i.getItemSource());
                     row.setBarriers(i.getBarriers());
                     row.setSupportNeeded(i.getSupportNeeded());
                     row.setAchieveWay(i.getAchieveWay());

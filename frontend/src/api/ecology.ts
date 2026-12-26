@@ -27,3 +27,50 @@ export interface SubCompanyTreeNode {
 export const listSubCompanyTree = (): Promise<SubCompanyTreeNode[]> => {
   return request.get('/sub-companies/tree')
 }
+
+/** 人员搜索结果行（/search/resources） */
+export interface ResourceSearchRow {
+  id: number
+  lastname: string
+  departmentid: number
+  jobtitle?: number
+  departmentName?: string
+  subcompanyid1?: number
+  companyName?: string
+}
+
+/**
+ * 人员搜索参数（发起弹窗的「培养对象」下拉用）。
+ * includeSubDepartments：部门选上级时把下级部门一并纳入（后端按 supdepid 树展开）。
+ */
+export interface ResourceSearchParams {
+  keyword: string
+  pageNum?: number
+  pageSize?: number
+  departmentIds?: string | number
+  dimensionScoped?: boolean
+  includeSubDepartments?: boolean
+}
+
+/**
+ * 分页搜索人员（姓名/拼音）。
+ * 返回 { list, total, ... }；keyword 传空串表示不过滤姓名（部门下拉点开时拉全量用）。
+ */
+export const searchResources = (params: ResourceSearchParams): Promise<{
+  list: ResourceSearchRow[]
+  total: number
+  pageNum: number
+  pageSize: number
+}> => {
+  const query: Record<string, string | number> = {
+    keyword: params.keyword,
+    pageNum: params.pageNum ?? 1,
+    pageSize: params.pageSize ?? 10,
+  }
+  if (params.departmentIds !== undefined && params.departmentIds !== '') {
+    query.departmentIds = params.departmentIds
+  }
+  if (params.dimensionScoped) query.dimensionScoped = 'true'
+  if (params.includeSubDepartments) query.includeSubDepartments = 'true'
+  return request.get('/search/resources', { params: query })
+}

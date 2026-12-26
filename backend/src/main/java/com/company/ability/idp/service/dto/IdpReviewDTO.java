@@ -51,9 +51,9 @@ public final class IdpReviewDTO {
         @NotNull(message = "计划不能为空")
         private Long planId;
         /** 评价触发批次（一次触发=一轮评价） */
-        @NotNull(message = "评价批次不能为空")
+        @NotNull(message = "复盘确认批次不能为空")
         private Long triggerId;
-        @NotEmpty(message = "评价明细不能为空（整条不评请直接不提交）")
+        @NotEmpty(message = "确认明细不能为空（整条不评请直接不提交）")
         private List<ResponsibleReviewItem> items;
     }
 
@@ -62,7 +62,7 @@ public final class IdpReviewDTO {
         @NotNull(message = "任务 ID 不能为空")
         private Long taskId;
         /** 评价（可空） */
-        @Size(max = 500, message = "评价不能超过 500 字")
+        @Size(max = 500, message = "确认内容不能超过 500 字")
         private String comment;
     }
 
@@ -71,7 +71,7 @@ public final class IdpReviewDTO {
     public static class IgnoreEvalRequest {
         @NotNull(message = "计划不能为空")
         private Long planId;
-        @NotNull(message = "评价批次不能为空")
+        @NotNull(message = "复盘确认批次不能为空")
         private Long triggerId;
     }
 }

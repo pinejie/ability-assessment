@@ -358,8 +358,13 @@ public class IdpPlanServiceImpl implements IdpPlanService {
         List<Object> pageArgs = new ArrayList<>(args);
         pageArgs.add((long) (pageNum - 1) * pageSize);
         pageArgs.add((long) pageSize);
+        // 排序（2026-12-23 用户定）：先按年度倒序（自定义周期无 period_year 时取周期起始年），
+        // 再按培养对象姓名（拼音库 collation 升序），最后 id 兜底保证分页稳定
         List<IdpPlan> rows = jdbc.query(
-                "SELECT p.* FROM uf_idp_plan p" + where + " ORDER BY p.create_time DESC, p.id DESC"
+                "SELECT p.* FROM uf_idp_plan p LEFT JOIN HrmResource hrm ON hrm.id = p.resource_id"
+                        + where
+                        + " ORDER BY COALESCE(p.period_year, YEAR(p.period_start)) DESC,"
+                        + " hrm.lastname ASC, p.id DESC"
                         + " OFFSET ? ROWS FETCH NEXT ? ROWS ONLY",
                 (rs, i) -> {
                     IdpPlan plan = new IdpPlan();
@@ -610,6 +615,7 @@ public class IdpPlanServiceImpl implements IdpPlanService {
                     row.setSort(i.getSort());
                     row.setItemId(i.getItemId());
                     row.setItemName(i.getItemName());
+                    row.setItemSource(i.getItemSource());
                     row.setCurrentLevelName(i.getCurrentLevelName());
                     row.setTargetLevelName(i.getTargetLevelName());
                     return row;
@@ -913,12 +919,12 @@ public class IdpPlanServiceImpl implements IdpPlanService {
                     }
                 })
                 .distinct().toList();
-        String content = "「" + plan.getPlanName() + "」计划已结束，您负责的任务待评价。";
+        String content = "「" + plan.getPlanName() + "」计划已结束，您负责的任务待复盘确认。";
         String pcPath = "/idp/responsible/" + plan.getId() + "/" + trigger.getId();
         String mobilePath = "/m/idp/responsible/" + plan.getId() + "/" + trigger.getId();
         for (Long ownerId : ownerIds) {
             try {
-                pushService.writeSingle(ownerId, null, "IDP 责任人待评价",
+                pushService.writeSingle(ownerId, null, "IDP 责任人待复盘确认",
                         content, null,
                         new com.company.ability.service.AssessPushService.FillPaths(
                                 pcPath, mobilePath),
@@ -1430,8 +1436,8 @@ public class IdpPlanServiceImpl implements IdpPlanService {
                 boolean overdue = deadline != null && deadline.isBefore(today);
                 String label = ctx.mode() == IdpReviewServiceImpl.EVAL_MODE_AFTER_REVIEW
                         ? "计划已结束" : "区间 " + ctx.periodNo();
-                todos.add(todoRow(IdpTodoVO.T_EVALUATE, "评价", ctx.planId(), ctx.planName(),
-                        label + "，您负责的 " + ctx.taskCount() + " 项任务待评价"
+                todos.add(todoRow(IdpTodoVO.T_EVALUATE, "复盘确认", ctx.planId(), ctx.planName(),
+                        label + "，您负责的 " + ctx.taskCount() + " 项任务待复盘确认"
                                 + (ctx.mode() == IdpReviewServiceImpl.EVAL_MODE_AFTER_REVIEW ? ""
                                 : overdue ? "（已过截止日）" : ""),
                         ctx.periodNo(), ctx.taskCount(), ctx.triggerId(),

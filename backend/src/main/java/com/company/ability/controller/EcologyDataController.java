@@ -16,10 +16,14 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * 泛微数据控制器
@@ -445,6 +449,11 @@ public class EcologyDataController {
      * <p>{@code dimensionScoped}（2026-12-17 增补）：按当前维度授权范围裁剪候选（IDP 发起
      * 计划的培养对象用）。restricted=true 只搜授权部门下的人；restricted=false 不限——
      * 该维度没配授权分部时唯一合法的进维者就是系统管理员，范围语义本来就是「不限」。</p>
+     *
+     * <p>{@code includeSubDepartments}（2026-12-23 增补）：{@code departmentIds} 选中上级部门时，
+     * 是否把它的全部下级部门也算进来（按 HrmDepartment.supdepid 树展开，只走未停用部门）。
+     * 缺省 false = 只认直属部门，与旧行为一致；IDP 发起计划的培养对象下拉传 true
+     * （「该部门的人」含下级部门）。</p>
      */
     @Operation(summary = "分页搜索人员（支持姓名和拼音）")
     @GetMapping("/search/resources")
@@ -453,7 +462,8 @@ public class EcologyDataController {
             @RequestParam(defaultValue = "1") Integer pageNum,
             @RequestParam(defaultValue = "10") Integer pageSize,
             @RequestParam(required = false) List<Long> departmentIds,
-            @RequestParam(required = false, defaultValue = "false") boolean dimensionScoped) {
+            @RequestParam(required = false, defaultValue = "false") boolean dimensionScoped,
+            @RequestParam(required = false, defaultValue = "false") boolean includeSubDepartments) {
         try {
             PageRequest pageRequest = new PageRequest();
             pageRequest.setPageNum(pageNum);
@@ -484,8 +494,13 @@ public class EcologyDataController {
                 }
             }
             if (departmentIds != null && !departmentIds.isEmpty()) {
+                // includeSubDepartments：选中上级部门时把下级部门一并纳入（按 supdepid 树展开）。
+                // 只展开未停用部门（与部门树同口径），但选中的部门本身无条件保留。
+                List<Long> effectiveDeptIds = includeSubDepartments
+                        ? expandDepartmentsWithDescendants(departmentIds)
+                        : departmentIds;
                 StringBuilder in = new StringBuilder();
-                for (Long deptId : departmentIds) {
+                for (Long deptId : effectiveDeptIds) {
                     if (deptId == null || deptId <= 0) {
                         continue;
                     }
@@ -527,6 +542,44 @@ public class EcologyDataController {
     }
 
     // ==================== 辅助方法 ====================
+
+    /**
+     * 把选中的部门按 supdepid 树展开为「自身 + 全部下级部门」。
+     *
+     * <p>只遍历未停用部门（与部门树同口径）；选中的根部门无条件保留（哪怕已停用，
+     * 调用方显式点它就要看它）。部门规模只有几百行，一次全量拉回内存展开，不做递归 SQL。
+     * 环/自指用 visited 集合兜住，不会死循环。</p>
+     */
+    private List<Long> expandDepartmentsWithDescendants(List<Long> roots) {
+        List<Long> validRoots = roots.stream()
+                .filter(id -> id != null && id > 0)
+                .distinct()
+                .toList();
+        if (validRoots.isEmpty()) {
+            return List.of();
+        }
+        Map<Long, List<Long>> children = new HashMap<>();
+        jdbcTemplate.query(
+                "SELECT id, supdepid FROM HrmDepartment WHERE ISNULL(canceled, 0) = 0",
+                (org.springframework.jdbc.core.RowCallbackHandler) rs -> {
+                    long id = rs.getLong("id");
+                    long sup = rs.getLong("supdepid");
+                    if (!rs.wasNull() && sup > 0 && sup != id) {
+                        children.computeIfAbsent(sup, k -> new ArrayList<>()).add(id);
+                    }
+                });
+        Set<Long> expanded = new LinkedHashSet<>(validRoots);
+        Deque<Long> queue = new ArrayDeque<>(validRoots);
+        while (!queue.isEmpty()) {
+            Long current = queue.poll();
+            for (Long child : children.getOrDefault(current, List.of())) {
+                if (expanded.add(child)) {
+                    queue.add(child);
+                }
+            }
+        }
+        return new ArrayList<>(expanded);
+    }
 
     /**
      * 构建公司层级路径

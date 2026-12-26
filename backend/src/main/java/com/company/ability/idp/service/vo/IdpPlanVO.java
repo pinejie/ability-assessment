@@ -114,6 +114,8 @@ public final class IdpPlanVO {
         private Integer sort;
         private Long itemId;
         private String itemName;
+        /** 来源（Q-4 已定 2026-12-25）：1=测评选择 / 2=手工填写（前端「手填」徽标用） */
+        private Integer itemSource;
         private String currentLevelName;
         private String targetLevelName;
         /** 能力模型类别名快照（uf_pa_item → uf_pa_category，第二步页面按大类分块用；查不到=null） */

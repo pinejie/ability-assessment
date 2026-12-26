@@ -28,11 +28,14 @@ public class IdpPlanItem {
     /** 组内展示序号（不限 1-5） */
     private Integer sort;
 
-    /** uf_pa_item.id；未配能力模型时上级手填，存 0 */
+    /** uf_pa_item.id；手填项存 0（身份以 item_name + item_source 为准） */
     private Long itemId;
 
-    /** 快照（手填时即手填名） */
+    /** 快照（手填时即手填名，写入前去首尾空格） */
     private String itemName;
+
+    /** 来源（Q-4 已定 2026-12-25）：1=测评选择 / 2=手工填写 */
+    private Integer itemSource;
 
     /** 当前等级快照；查不到（未测评/未出分）为 null */
     private String currentLevelName;

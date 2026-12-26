@@ -432,10 +432,11 @@ public class IdpReviewServiceImpl implements IdpReviewService {
 
         Map<Long, String> nameCache = new HashMap<>();
         long uid = user.resourceId();
-        // 2026-12-15 定稿：本人（我的发展口径）看自己的复盘记录时责任人评价整个
-        // 不显示（含执行跟踪里任务的责任人评语），其他角色不变——不下发即前端
-        // 整块消失，无需逐处置空
-        boolean hideRespForSelf = viewerRole == V_SELF && maskSelf;
+        // 2026-12-25 起（改名「复盘确认」）：责任人复盘确认对培养对象本人也可见——
+        // 原 2026-12-15 的「本人（我的发展口径）整体隐藏」口径废除（恒 false）；
+        // 任务责任人栏 *** 打码走 maskOwners，两语义拆开、打码维持不变
+        boolean hideRespForSelf = false;
+        boolean maskOwners = viewerRole == V_SELF && maskSelf;
 
         List<IdpReviewVO.PeriodReviews> result = new ArrayList<>(periods.size());
         for (IdpReviewPeriod rp : periods) {
@@ -523,7 +524,7 @@ public class IdpReviewServiceImpl implements IdpReviewService {
                 track = currentTasksOf(planId, tasksByPeriod);
             }
             row.setTrackTasks(trackTasks(track,
-                    row.getSelfReview(), responsible, nameCache, hideRespForSelf));
+                    row.getSelfReview(), responsible, nameCache, maskOwners));
             result.add(row);
         }
         return result;
@@ -609,9 +610,8 @@ public class IdpReviewServiceImpl implements IdpReviewService {
 
     /**
      * 执行跟踪块状展示行：区间任务快照全量 + 本人/责任人复盘填写。
-     * <p>2026-12-15 定稿：本人（我的发展口径）不下发责任人评价，评语块随之消失；
-     * 责任人评价评语取自传入的评价头（已按口径过滤）；owners（任务责任人栏）
-     * 本人视角显示 ***（2026-12-15 业务方要求），其他角色真名。</p>
+     * <p>2026-12-25 起：责任人评价（复盘确认）对本人也下发（2026-12-15 的隐藏口径废除）；
+     * owners（任务责任人栏）本人视角仍显示 ***（2026-12-15 业务方要求），其他角色真名。</p>
      */
     private List<IdpReviewVO.TrackTaskRow> trackTasks(List<IdpTask> tasks,
                                                       IdpReviewVO.ReviewHead selfReview,
@@ -1202,7 +1202,7 @@ public class IdpReviewServiceImpl implements IdpReviewService {
                 .eq(IdpEvalTrigger::getPlanId, plan.getId()));
         if (trigger == null) {
             throw new BusinessException(IdpPlanServiceImpl.ERR_STATE_ILLEGAL,
-                    "评价批次不存在或已失效");
+                    "复盘确认批次不存在或已失效");
         }
         IdpReviewPeriod period = periodMapper.selectById(trigger.getPeriodId());
         if (period == null) {
@@ -1227,7 +1227,7 @@ public class IdpReviewServiceImpl implements IdpReviewService {
                 Integer.class, ownedArgs.toArray());
         if (owned == null || owned != distinctTaskIds.size()) {
             throw new BusinessException(IdpPlanServiceImpl.ERR_FORBIDDEN,
-                    "评价列表里含非本人负责的任务");
+                    "确认列表里含非本人负责的任务");
         }
 
         // 本批次已评过（明细行存在）的任务不允许再评——评价头 period_id=批次 period_id，
@@ -1244,7 +1244,7 @@ public class IdpReviewServiceImpl implements IdpReviewService {
                 Integer.class, doneArgs.toArray());
         if (alreadyDone != null && alreadyDone > 0) {
             throw new BusinessException(IdpPlanServiceImpl.ERR_DUPLICATE,
-                    "所选任务中有已评过的，请刷新后只评未评的任务");
+                    "所选任务中有已确认过的，请刷新后只确认未确认的任务");
         }
 
         IdpReview review = new IdpReview();
@@ -1267,12 +1267,13 @@ public class IdpReviewServiceImpl implements IdpReviewService {
                 reviewItemMapper.insert(row);
             } catch (org.springframework.dao.DuplicateKeyException e) {
                 throw new BusinessException(IdpPlanServiceImpl.ERR_DUPLICATE,
-                        "所选任务中有已评过的，请刷新后只评未评的任务");
+                        "所选任务中有已确认过的，请刷新后只确认未确认的任务");
             }
         }
+        // log 动作名保持「责任人评价」不变（历史记录映射/查询靠它，前端 ACTION_AT 消费）
         writeLog(plan.getId(), "责任人评价", uid,
                 "区间 " + period.getPeriodNo() + "（" + period.getPeriodStart()
-                        + " ~ " + period.getPeriodEnd() + "）评价 " + items.size() + " 条任务");
+                        + " ~ " + period.getPeriodEnd() + "）确认 " + items.size() + " 条任务");
     }
 
     @Override
@@ -1285,7 +1286,7 @@ public class IdpReviewServiceImpl implements IdpReviewService {
                 .eq(IdpEvalTrigger::getPlanId, plan.getId()));
         if (trigger == null) {
             throw new BusinessException(IdpPlanServiceImpl.ERR_STATE_ILLEGAL,
-                    "评价批次不存在或已失效");
+                    "复盘确认批次不存在或已失效");
         }
         IdpEvalIgnore ignore = new IdpEvalIgnore();
         ignore.setDimensionId(plan.getDimensionId());
@@ -1317,7 +1318,7 @@ public class IdpReviewServiceImpl implements IdpReviewService {
                 })
                 .distinct().toList();
         String content = "「" + plan.getPlanName() + "」" + what
-                + "，您负责的任务待评价。";
+                + "，您负责的任务待复盘确认。";
         String pcPath = triggerId == null
                 ? "/idp/responsible"
                 : "/idp/responsible/" + plan.getId() + "/" + triggerId;
@@ -1326,7 +1327,7 @@ public class IdpReviewServiceImpl implements IdpReviewService {
                 : "/m/idp/responsible/" + plan.getId() + "/" + triggerId;
         for (Long ownerId : ownerIds) {
             try {
-                pushService.writeSingle(ownerId, null, "IDP 责任人待评价",
+                pushService.writeSingle(ownerId, null, "IDP 责任人待复盘确认",
                         content, null,
                         new AssessPushService.FillPaths(pcPath, mobilePath),
                         AssessPushService.Hint.CLICK_AND_ENTRY);

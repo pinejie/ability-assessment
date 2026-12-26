@@ -42,8 +42,8 @@
            具体行动/学习内容一对多（至少 1 条，可增删）。 -->
       <template v-else>
         <p class="m-idp-note m-7020-tip">
-          能力项已在第一部分选好；每个能力项按 70-20-10 分三条数据（在岗历练、他人辅导、课堂学习）。
-          每条数据填「具体行动/学习内容」（至少 1 条，可新增删除）、衡量标准、责任人、计划完成时间，<b>全部必填</b>。
+          能力项已在第一部分选好；每个能力项按 70-20-10 分三类（在岗历练、他人辅导、课堂学习）。
+          一行 = 一条具体行动/学习内容，<b>衡量标准、责任人、计划完成时间按行各填各的</b>（全部必填）。
           填到一半会自动暂存（离开输入框或选完日期/责任人即保存本能力项），下次进入自动带回。
         </p>
         <div v-if="groups.length" class="m-fill-groups">
@@ -96,23 +96,19 @@
               >
                 <div class="m-fill-row-head">
                   <span class="m-row-cat" :class="`is-cat-${row.category}`">{{ CAT_NAMES[row.category] }}</span>
+                  <!-- 删行（2026-12-25 用户定）：非首行在类别标签旁显示 ×；加行按钮在组尾 -->
+                  <span v-if="siblingCount(row) > 1" class="m-row-cat-del"
+                        @click="removeRow(row)">×</span>
                 </div>
 
                 <div class="m-fill-field">
-                  <label class="m-fill-label">具体行动/学习内容 <span class="m-fill-req">至少 1 条</span></label>
-                  <div v-for="(_, li) in row.contents" :key="li" class="m-fill-content-line">
-                    <!-- 明细序号：按当前明细位置实时算，增删自动重排（2026-12-19 用户定） -->
-                    <span class="m-fill-content-idx">{{ li + 1 }}.</span>
-                    <!-- 默认 1 行，随内容自动长高，最多 4 行（2026-12-19 用户定） -->
-                    <textarea v-model="row.contents[li]" class="m-idp-native-textarea"
-                              :class="{ 'is-missing': isMissing(row, 'content') }"
-                              v-autosize="4"
-                              maxlength="500" rows="1" placeholder="一条填一件事"
-                              @change="onFieldChange(row)"></textarea>
-                    <button v-if="row.contents.length > 1" class="m-fill-del-line"
-                            @click="removeContent(row, li)">删除</button>
-                  </div>
-                  <button class="m-fill-add-line" @click="addContent(row)">+ 添加明细</button>
+                  <label class="m-fill-label">具体行动/学习内容</label>
+                  <!-- 一行一条行动（2026-12-25 一对一版）：衡量/责任人/时间按行各填 -->
+                  <textarea v-model="row.content" class="m-idp-native-textarea"
+                            :class="{ 'is-missing': isMissing(row, 'content') }"
+                            v-autosize="4"
+                            maxlength="500" rows="1" placeholder="一条填一件事"
+                            @change="onFieldChange(row)"></textarea>
                 </div>
 
                 <div class="m-fill-field">
@@ -156,6 +152,11 @@
                          @change="onFieldChange(row)">
                 </div>
               </div>
+              <div class="m-fill-addrow">
+                <button class="m-fill-add-line" @click="addRowAfter(group.rows[group.rows.length - 1])">
+                  + 加一条行动（同上一条类别）
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -163,7 +164,7 @@
         <button class="m-idp-action is-primary" :disabled="submitting || !rows.length" @click="submit">
           {{ submitting ? '提交中…' : '提交发展计划' }}
         </button>
-        <p class="m-idp-note">每个能力项三类明细全部必填；双方提交后自动进入合并。</p>
+        <p class="m-idp-note">一行一条行动，衡量标准/责任人/计划完成时间按条各填；双方提交后自动进入合并。</p>
       </template>
     </template>
 
@@ -197,8 +198,8 @@ interface EditRow {
   currentLevelName?: string
   targetLevelName?: string
   category: 1 | 2 | 3
-  /** 具体行动/学习内容（一对多，至少 1 条非空） */
-  contents: string[]
+  /** 具体行动/学习内容（一行一条，2026-12-25 一对一版） */
+  content: string
   measure: string
   dueDate?: string
   owners: { resourceId: number; name: string }[]
@@ -277,7 +278,7 @@ const groups = computed(() => {
 
 /** 一行四项是否填全（与提交校验同口径） */
 const rowComplete = (row: EditRow) =>
-  row.contents.some(c => c.trim()) && !!row.measure.trim() && !!row.dueDate && row.owners.length > 0
+  !!row.content.trim() && !!row.measure.trim() && !!row.dueDate && row.owners.length > 0
 
 /** 该能力项已填全的行数（组标题右侧进度「已填 x/3」） */
 const groupDone = (group: { rows: EditRow[] }) => group.rows.filter(rowComplete).length
@@ -324,19 +325,41 @@ const isMissing = (row: EditRow, field: 'content' | 'measure' | 'dueDate' | 'own
   if (!missingFields.value.has(row.key)) return false
   if (field === 'owners') return row.owners.length === 0
   if (field === 'dueDate') return !row.dueDate
-  if (field === 'content') return !row.contents.some(c => c.trim())
+  if (field === 'content') return !row.content.trim()
   return !row.measure.trim()
 }
 
-/** 内容明细：至少 1 条，可增删（增删即触发该能力项自动保存） */
-const addContent = (row: EditRow) => {
-  row.contents.push('')
+/** 行增删（2026-12-25 一对一版）：每能力项每类别至少留 1 行，删到 1 行不给删 */
+const siblingCount = (row: EditRow) =>
+  rows.value.filter(r => r.itemId === row.itemId && r.category === row.category).length
+
+/** 在指定行下方插同能力项同类别的新行（组尾按钮取组内最后一行，即「同上一条类别」） */
+const addRowAfter = (row: EditRow) => {
+  const idx = rows.value.findIndex(r => r.key === row.key)
+  if (idx < 0) return
+  const newRow: EditRow = {
+    key: keySeq++,
+    itemId: row.itemId,
+    itemName: row.itemName,
+    currentLevelName: row.currentLevelName,
+    targetLevelName: row.targetLevelName,
+    category: row.category,
+    content: '',
+    measure: '',
+    dueDate: undefined,
+    owners: [],
+    ownerKeyword: '',
+    ownerOptions: [],
+  }
+  rows.value.splice(idx + 1, 0, newRow)
   scheduleSave(row.itemId)
 }
-const removeContent = (row: EditRow, index: number) => {
-  if (row.contents.length <= 1) return
-  row.contents.splice(index, 1)
-  scheduleSave(row.itemId)
+
+const removeRow = (row: EditRow) => {
+  if (siblingCount(row) <= 1) return
+  const itemId = row.itemId
+  rows.value = rows.value.filter(r => r.key !== row.key)
+  scheduleSave(itemId)
 }
 
 /** 责任人搜索：与 ResourceAutocomplete 同一接口，按行内嵌下拉（手机上比浮层好用） */
@@ -368,9 +391,9 @@ const removeOwner = (row: EditRow, id: number) => {
 }
 
 /**
- * 固定网格回填（2026-12-19 用户定）：能力项已在第一部分选好，每个能力项固定展开
- * 在岗历练/他人辅导/课堂学习三行。已有草稿按（能力项, 类别）回填；
- * content 按换行拆回多条明细；不在能力项清单里的旧行追加为单独一格，避免提交时丢失。
+ * 固定网格回填（2026-12-25 一对一版）：能力项已在第一部分选好，每个能力项固定展开
+ * 在岗历练/他人辅导/课堂学习三行。已有草稿按（能力项, 类别）回填，同类别多条逐条一行；
+ * 旧版一行的多行内容拆回多行（衡量/责任人/时间带第一行）；不在能力项清单里的旧行追加为单独一格。
  */
 const hydrate = (d: IdpMyDraft) => {
   missingFields.value.clear()
@@ -380,10 +403,6 @@ const hydrate = (d: IdpMyDraft) => {
   savingItems.value = new Set()
   savedAt.value = {}
   const out: EditRow[] = []
-  const splitLines = (content?: string) => {
-    const lines = (content ?? '').split('\n').map(s => s.trim()).filter(Boolean)
-    return lines.length ? lines : ['']
-  }
   const toRow = (
     pi: { itemId: number; itemName: string; currentLevelName?: string; targetLevelName?: string },
     cat: 1 | 2 | 3,
@@ -395,7 +414,7 @@ const hydrate = (d: IdpMyDraft) => {
     currentLevelName: pi.currentLevelName,
     targetLevelName: pi.targetLevelName,
     category: cat,
-    contents: splitLines(hit?.content),
+    content: (hit?.content ?? '').trim(),
     measure: hit?.measure ?? '',
     dueDate: hit?.dueDate,
     owners: (hit?.owners ?? []).map(o => ({ resourceId: o.resourceId, name: o.name })),
@@ -411,8 +430,19 @@ const hydrate = (d: IdpMyDraft) => {
   for (const pi of d.planItems) {
     const source = cacheByItem.get(pi.itemId) ?? d.items
     for (const cat of CATS) {
-      const hit = source.find(it => it.itemId === pi.itemId && it.category === cat)
-      out.push(toRow(pi, cat, hit))
+      const hits = source.filter(it => it.itemId === pi.itemId && it.category === cat)
+      if (!hits.length) {
+        out.push(toRow(pi, cat))
+        continue
+      }
+      // 旧版一行的多行内容拆回多行：衡量/责任人/时间带第一行，其余行留空
+      const first = hits[0]
+      const extraLines = (first.content ?? '').split('\n').map(s => s.trim()).filter(Boolean)
+      out.push(toRow(pi, cat, { ...first, content: extraLines[0] ?? '' }))
+      for (const line of extraLines.slice(1)) {
+        out.push({ ...toRow(pi, cat), content: line })
+      }
+      for (const hit of hits.slice(1)) out.push(toRow(pi, cat, hit))
     }
   }
   for (const it of d.items) {
@@ -447,11 +477,11 @@ const load = async () => {
 
 // ------------------------------------------------ 能力项级自动暂存（2026-12-19）
 
-/** 一个能力项的行数据 → 暂存接口入参（整项 3 条一起存，按项覆盖） */
+/** 一个能力项的行数据 → 暂存接口入参（一行一条存，按项覆盖） */
 const groupCacheItems = (itemId: number): IdpDraftCacheItemRequest[] =>
   rows.value.filter(r => r.itemId === itemId).map(r => ({
     category: r.category,
-    content: r.contents.map(c => c.trim()).filter(Boolean).join('\n'),
+    content: r.content.trim(),
     measure: r.measure.trim(),
     dueDate: r.dueDate || undefined,
     ownerIds: r.owners.map(o => o.resourceId),
@@ -544,7 +574,7 @@ const submit = async () => {
   const missing: string[] = []
   for (const r of rows.value) {
     const lacks: string[] = []
-    if (!r.contents.some(c => c.trim())) lacks.push(missingLabels.content)
+    if (!r.content.trim()) lacks.push(missingLabels.content)
     if (!r.measure.trim()) lacks.push(missingLabels.measure)
     if (!r.dueDate) lacks.push(missingLabels.dueDate)
     if (!r.owners.length) lacks.push(missingLabels.owners)
@@ -577,8 +607,8 @@ const submit = async () => {
         itemName: r.itemName,
         targetLevelName: r.targetLevelName,
         category: r.category,
-        // 一对多明细拼成一段多行文本（后端 content 为 nvarchar(max)）
-        content: r.contents.map(c => c.trim()).filter(Boolean).join('\n'),
+        // 一行一条行动（2026-12-25 一对一版），不再拼多行
+        content: r.content.trim(),
         measure: r.measure.trim(),
         dueDate: r.dueDate!,
         ownerIds: r.owners.map(o => o.resourceId),
@@ -967,40 +997,26 @@ const hmOf = (s?: string) => {
   color: var(--color-danger, #f53f3f);
   margin-left: 4px;
 }
-.m-fill-content-line {
-  display: flex;
-  align-items: flex-start;
-  gap: 6px;
-}
-.m-fill-content-line .m-idp-native-textarea {
-  flex: 1;
-  min-width: 0;
-}
-/* 明细序号：与文本框首行对齐 */
-.m-fill-content-idx {
-  flex: 0 0 auto;
-  min-width: 16px;
-  line-height: 40px;
-  font-size: 14px;
-  color: var(--color-text-secondary, #4e5969);
-}
-.m-fill-del-line {
-  flex-shrink: 0;
-  border: none;
-  background: none;
+/* 类别标签旁的删行 ×（2026-12-25 用户定）：非首行才显示 */
+.m-row-cat-del {
+  margin-left: 8px;
   color: var(--color-danger, #f53f3f);
-  font-size: 12px;
-  padding: 8px 2px;
+  font-size: 16px;
   cursor: pointer;
+  line-height: 1;
 }
 .m-fill-add-line {
-  align-self: flex-start;
   border: none;
   background: none;
   color: var(--color-primary, #2563eb);
   font-size: 13px;
   padding: 4px 0;
   cursor: pointer;
+}
+/* 组内加行按钮（2026-12-25 一对一版）：组体底部一枚，加同上一条类别的行 */
+.m-fill-addrow {
+  display: flex;
+  padding: 4px 2px 2px;
 }
 .m-idp-native-input,
 .m-idp-native-textarea {

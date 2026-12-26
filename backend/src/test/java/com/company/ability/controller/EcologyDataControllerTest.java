@@ -68,7 +68,7 @@ class EcologyDataControllerTest {
     @Test
     @DisplayName("不按年度/人员映射过滤（被测人与 360 测评人都能搜全量在岗人员）")
     void searchKeepsFullPool() {
-        controller.pageSearchResources("王", 1, 30, null, false);
+        controller.pageSearchResources("王", 1, 30, null, false, false);
 
         String baseSql = captureBaseSql();
         assertThat(baseSql).doesNotContain("uf_pa_person_post");
@@ -78,7 +78,7 @@ class EcologyDataControllerTest {
     @Test
     @DisplayName("只绑定 keyword 两个参数，其后是分页的 offset/size")
     void bindsOnlyKeywordParams() {
-        controller.pageSearchResources("王", 1, 30, null, false);
+        controller.pageSearchResources("王", 1, 30, null, false, false);
 
         ArgumentCaptor<Object[]> params = ArgumentCaptor.forClass(Object[].class);
         verify(jdbcTemplate, atLeastOnce()).queryForList(anyString(), params.capture());
@@ -94,17 +94,17 @@ class EcologyDataControllerTest {
     @Test
     @DisplayName("传了 departmentIds 才加部门条件；不传则完全不过滤（360 仍搜全量）")
     void departmentFilterOnlyWhenGiven() {
-        controller.pageSearchResources("王", 1, 30, null, false);
+        controller.pageSearchResources("王", 1, 30, null, false, false);
         assertThat(captureBaseSql()).doesNotContain("r.departmentid IN");
 
-        controller.pageSearchResources("王", 1, 30, List.of(), false);
+        controller.pageSearchResources("王", 1, 30, List.of(), false, false);
         assertThat(captureBaseSql()).doesNotContain("r.departmentid IN");
     }
 
     @Test
     @DisplayName("部门白名单同时进 base 与 count，且参数排在 LIKE 之前")
     void departmentFilterInBothSqlAndParamsFirst() {
-        controller.pageSearchResources("王", 1, 30, List.of(57L), false);
+        controller.pageSearchResources("王", 1, 30, List.of(57L), false, false);
 
         String baseSql = captureBaseSql();
         assertThat(baseSql).contains("r.departmentid IN (?)");
@@ -122,15 +122,110 @@ class EcologyDataControllerTest {
     @Test
     @DisplayName("多个部门展开成多个占位符，不拼字符串（否则 57 会匹配到 157）")
     void multipleDepartmentsUsePlaceholders() {
-        controller.pageSearchResources("王", 1, 30, List.of(57L, 88L), false);
+        controller.pageSearchResources("王", 1, 30, List.of(57L, 88L), false, false);
 
         assertThat(captureBaseSql()).contains("r.departmentid IN (?, ?)");
+    }
+
+    // ================================================================ 含下级部门（includeSubDepartments，IDP 发起培养对象）
+
+    @Test
+    @DisplayName("includeSubDepartments=true：选中上级部门时按 supdepid 树展开成 自身+全部下级（IDP 培养对象下拉）")
+    void includeSubDepartmentsExpandsDescendants() {
+        stubDeptTree(new long[][]{{363, 0}, {364, 363}, {365, 363}, {366, 364}, {522, 363}, {999, 0}});
+
+        controller.pageSearchResources("王", 1, 1000, List.of(363L), false, true);
+
+        String baseSql = captureBaseSql();
+        // 363 + 364 + 365 + 366 + 522 共 5 个；无关部门 999 不进来
+        assertThat(baseSql).contains("r.departmentid IN (?, ?, ?, ?, ?)");
+        assertThat(captureCountSql()).contains("r.departmentid IN (?, ?, ?, ?, ?)");
+
+        ArgumentCaptor<Object[]> params = ArgumentCaptor.forClass(Object[].class);
+        verify(jdbcTemplate, atLeastOnce()).queryForList(anyString(), params.capture());
+        // 部门参数在 LIKE 之前
+        assertThat(params.getValue()).hasSize(2 + 5 + 2);
+        assertThat(List.of(params.getValue()).subList(0, 5))
+                .containsExactlyInAnyOrder(363L, 364L, 365L, 366L, 522L);
+    }
+
+    @Test
+    @DisplayName("includeSubDepartments=false（缺省）：仍只认直属部门，不查部门树")
+    void withoutIncludeSubDepartmentsKeepsLiteralFilter() {
+        controller.pageSearchResources("王", 1, 30, List.of(363L), false, false);
+
+        assertThat(captureBaseSql()).contains("r.departmentid IN (?)");
+        verify(jdbcTemplate, org.mockito.Mockito.never())
+                .query(anyString(), any(org.springframework.jdbc.core.RowCallbackHandler.class));
+    }
+
+    @Test
+    @DisplayName("部门树有自指/环：visited 兜底，不会死循环")
+    void includeSubDepartmentsHandlesCycles() {
+        stubDeptTree(new long[][]{{1, 2}, {2, 1}, {1, 1}, {3, 1}});
+
+        controller.pageSearchResources("王", 1, 10, List.of(1L), false, true);
+
+        ArgumentCaptor<Object[]> params = ArgumentCaptor.forClass(Object[].class);
+        verify(jdbcTemplate, atLeastOnce()).queryForList(anyString(), params.capture());
+        assertThat(List.of(params.getValue()).subList(0, 3))
+                .containsExactlyInAnyOrder(1L, 2L, 3L);
+    }
+
+    @Test
+    @DisplayName("includeSubDepartments=true 但部门 ID 全非法：直接返回空页，不查部门树也不查人员")
+    void includeSubDepartmentsWithIllegalRootsYieldsEmptyPage() {
+        Result<PageResult<Map<String, Object>>> r =
+                controller.pageSearchResources("王", 1, 30, List.of(0L, -1L), false, true);
+
+        assertThat(r.getData().getList()).isEmpty();
+        verify(jdbcTemplate, org.mockito.Mockito.never())
+                .queryForList(anyString(), any(Object[].class));
+        verify(jdbcTemplate, org.mockito.Mockito.never())
+                .query(anyString(), any(org.springframework.jdbc.core.RowCallbackHandler.class));
+    }
+
+    @Test
+    @DisplayName("includeSubDepartments=true 与 dimensionScoped（维度裁剪）同时生效，取交集")
+    void includeSubDepartmentsIntersectsDimensionScope() {
+        stubDeptTree(new long[][]{{363, 0}, {364, 363}});
+        com.company.ability.vo.DimensionScopeVO scope = new com.company.ability.vo.DimensionScopeVO();
+        scope.setRestricted(true);
+        scope.setDepartmentIds(List.of(364L));
+        when(assessDimensionService.currentScope(DIM)).thenReturn(scope);
+
+        controller.pageSearchResources("王", 1, 5, List.of(363L), true, true);
+
+        String baseSql = captureBaseSql();
+        // 维度裁剪条件在前（364），部门展开条件在后（363, 364）——两个 IN 同时生效
+        assertThat(baseSql).contains("r.departmentid IN (?)");
+        assertThat(baseSql).contains("r.departmentid IN (?, ?)");
+
+        ArgumentCaptor<Object[]> params = ArgumentCaptor.forClass(Object[].class);
+        verify(jdbcTemplate, atLeastOnce()).queryForList(anyString(), params.capture());
+        assertThat(List.of(params.getValue()).subList(0, 3))
+                .containsExactly(364L, 363L, 364L);
+    }
+
+    /** 桩掉部门树查询：直接调用 RowCallbackHandler 喂入 (id, supdepid) 行 */
+    private void stubDeptTree(long[][] rows) {
+        org.mockito.Mockito.doAnswer(invocation -> {
+            org.springframework.jdbc.core.RowCallbackHandler handler = invocation.getArgument(1);
+            for (long[] row : rows) {
+                java.sql.ResultSet rs = org.mockito.Mockito.mock(java.sql.ResultSet.class);
+                when(rs.getLong("id")).thenReturn(row[0]);
+                when(rs.getLong("supdepid")).thenReturn(row[1]);
+                handler.processRow(rs);
+            }
+            return null;
+        }).when(jdbcTemplate).query(anyString(),
+                any(org.springframework.jdbc.core.RowCallbackHandler.class));
     }
 
     @Test
     @DisplayName("全是不合法部门 ID 时返回空页，不能退化成「不过滤」")
     void illegalDepartmentIdsYieldEmptyPage() {
-        Result<PageResult<Map<String, Object>>> r = controller.pageSearchResources("王", 1, 30, List.of(0L, -1L), false);
+        Result<PageResult<Map<String, Object>>> r = controller.pageSearchResources("王", 1, 30, List.of(0L, -1L), false, false);
 
         assertThat(r.getData().getList()).isEmpty();
         assertThat(r.getData().getTotal()).isZero();
@@ -142,7 +237,7 @@ class EcologyDataControllerTest {
     @Test
     @DisplayName("count 语句必须带 HrmResource 别名 r，否则总数与列表对不上")
     void countSqlUsesAlias() {
-        controller.pageSearchResources("王", 1, 30, null, false);
+        controller.pageSearchResources("王", 1, 30, null, false, false);
 
         ArgumentCaptor<String> sqls = ArgumentCaptor.forClass(String.class);
         verify(jdbcTemplate, atLeastOnce()).queryForObject(sqls.capture(), eq(Long.class), any(Object[].class));
@@ -159,7 +254,7 @@ class EcologyDataControllerTest {
         when(jdbcTemplate.queryForObject(anyString(), eq(Long.class), any(Object[].class)))
                 .thenThrow(new RuntimeException("boom"));
 
-        Result<PageResult<Map<String, Object>>> r = controller.pageSearchResources("王", 2, 10, null, false);
+        Result<PageResult<Map<String, Object>>> r = controller.pageSearchResources("王", 2, 10, null, false, false);
 
         assertThat(r.getData().getList()).isEmpty();
         assertThat(r.getData().getTotal()).isZero();
@@ -176,7 +271,7 @@ class EcologyDataControllerTest {
         scope.setDepartmentIds(List.of(54L, 57L));
         when(assessDimensionService.currentScope(DIM)).thenReturn(scope);
 
-        controller.pageSearchResources("王", 1, 5, null, true);
+        controller.pageSearchResources("王", 1, 5, null, true, false);
 
         String baseSql = captureBaseSql();
         assertThat(baseSql).contains("r.departmentid IN (?, ?)");
@@ -196,7 +291,7 @@ class EcologyDataControllerTest {
         scope.setDepartmentIds(List.of());
         when(assessDimensionService.currentScope(DIM)).thenReturn(scope);
 
-        Result<PageResult<Map<String, Object>>> r = controller.pageSearchResources("王", 1, 5, null, true);
+        Result<PageResult<Map<String, Object>>> r = controller.pageSearchResources("王", 1, 5, null, true, false);
 
         assertThat(r.getData().getList()).isEmpty();
         assertThat(r.getData().getTotal()).isZero();
@@ -211,7 +306,7 @@ class EcologyDataControllerTest {
         scope.setRestricted(false);
         when(assessDimensionService.currentScope(DIM)).thenReturn(scope);
 
-        controller.pageSearchResources("王", 1, 5, null, true);
+        controller.pageSearchResources("王", 1, 5, null, true, false);
 
         assertThat(captureBaseSql()).doesNotContain("r.departmentid IN");
     }
@@ -224,7 +319,7 @@ class EcologyDataControllerTest {
         scope.setDepartmentIds(List.of(54L));
         when(assessDimensionService.currentScope(DIM)).thenReturn(scope);
 
-        controller.pageSearchResources("王", 1, 5, List.of(88L), true);
+        controller.pageSearchResources("王", 1, 5, List.of(88L), true, false);
 
         ArgumentCaptor<Object[]> params = ArgumentCaptor.forClass(Object[].class);
         verify(jdbcTemplate, atLeastOnce()).queryForList(anyString(), params.capture());

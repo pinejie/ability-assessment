@@ -104,13 +104,13 @@ class IdpEvalModeTest {
         PaTestData.loginAs(SELF, "zhangbc");
         reviewService.submitSelfReview(planId, allInProgress(reviewService.reviewFill(planId, periodId(planId, 1))));
         assertEquals(1, triggerCount(planId, 1), "按时提交开批次");
-        assertEquals(1, pushCount(OWNER, "IDP 责任人待评价"), "按时提交推送责任人");
+        assertEquals(1, pushCount(OWNER, "IDP 责任人待复盘确认"), "按时提交推送责任人");
 
         // 区间②逾期补填 → 不开批次、不推送
         PaTestData.loginAs(SELF, "zhangbc");
         reviewService.submitSelfReview(planId, allInProgress(reviewService.reviewFill(planId, periodId(planId, 2))));
         assertEquals(1, triggerCount(planId, 1), "逾期补填不开新批次");
-        assertEquals(1, pushCount(OWNER, "IDP 责任人待评价"), "逾期补填不推送");
+        assertEquals(1, pushCount(OWNER, "IDP 责任人待复盘确认"), "逾期补填不推送");
     }
 
     @Test
@@ -148,7 +148,7 @@ class IdpEvalModeTest {
         Long lastPeriodId = jdbc.queryForObject(
                 "SELECT MAX(id) FROM uf_idp_review_period WHERE plan_id = ?", Long.class, planId);
         assertEquals(lastPeriodId, triggerPeriodOf(planId, 2), "period_id=末区间");
-        assertEquals(1, pushCount(OWNER, "IDP 责任人待评价"), "手动结束推送责任人");
+        assertEquals(1, pushCount(OWNER, "IDP 责任人待复盘确认"), "手动结束推送责任人");
 
         // 重复手动结束不可能（状态已 4），但同 plan+period+mode 唯一索引兜底验证：
         // 再造一次同键插入会撞唯一索引（业务上由 createEvalTrigger 捕获处理）
@@ -171,7 +171,7 @@ class IdpEvalModeTest {
         }
         assertEquals(4, statusOf(planId), "末区间复盘 → 计划结束");
         assertEquals(1, triggerCount(planId, 2), "自然结束开一轮");
-        assertEquals(1, pushCount(OWNER, "IDP 责任人待评价"), "自然结束推送责任人");
+        assertEquals(1, pushCount(OWNER, "IDP 责任人待复盘确认"), "自然结束推送责任人");
 
         // 责任人：已结束计划仍可评（评价与封存解耦）
         PaTestData.loginAs(OWNER, "wangjia");

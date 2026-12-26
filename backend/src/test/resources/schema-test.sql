@@ -457,6 +457,7 @@ CREATE TABLE IF NOT EXISTS uf_idp_plan_item (
     sort INT NOT NULL,
     item_id BIGINT NOT NULL,
     item_name VARCHAR(200) NOT NULL,
+    item_source TINYINT NOT NULL DEFAULT 1,
     current_level_name VARCHAR(50),
     target_level_name VARCHAR(50) NOT NULL,
     barriers VARCHAR(500),
@@ -465,7 +466,8 @@ CREATE TABLE IF NOT EXISTS uf_idp_plan_item (
     review_node VARCHAR(200)
 );
 CREATE UNIQUE INDEX IF NOT EXISTS UX_idp_plan_item_sort ON uf_idp_plan_item(plan_id, sort);
-CREATE UNIQUE INDEX IF NOT EXISTS UX_idp_plan_item_item ON uf_idp_plan_item(plan_id, item_id);
+-- UX_idp_plan_item_item 已废弃（86 号脚本，Q-4 双通道：手填项 item_id 全 0 会互相撞约束），
+-- 防重改应用层按 item_name 去空格比对（IdpFillService.submitPart1）
 
 CREATE TABLE IF NOT EXISTS uf_idp_draft (
     id BIGINT AUTO_INCREMENT PRIMARY KEY,

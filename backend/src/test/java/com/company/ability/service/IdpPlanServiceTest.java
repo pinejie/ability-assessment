@@ -373,6 +373,57 @@ class IdpPlanServiceTest {
     }
 
     @Test
+    @DisplayName("列表排序：年度倒序 → 培养对象姓名升序 → id 兜底（2026-12-23 用户定）")
+    void listOrderByYearThenName() {
+        // 同年两人用 张被测/赵乙（拼音 zhang<zhao 与 H2 码点 张<赵 同向，测试库排序确定性成立；
+        // 生产 SQL Server lastname 列为 Chinese_PRC_CI_AS 拼音序）
+        // 计划：张被测 2027 / 赵乙 2027 / 王甲 2026 / 张被测 2025 / 赵乙自定义 2024（period_year 空，取周期起始年）
+        IdpPlanDTO.CreateRequest a = baseReq(1, null);
+        a.setPeriodYear(2027);
+        a.setMonthNos(List.of(1, 2, 3));
+        long zhang2027 = planService.create(a).getId();
+
+        IdpPlanDTO.CreateRequest b = baseReq(1, null);
+        b.setResourceId(PaTestData.RATER_B);
+        b.setLeaderResourceId(HR);
+        b.setPeriodYear(2027);
+        b.setMonthNos(List.of(1, 2, 3));
+        long zhao2027 = planService.create(b).getId();
+
+        IdpPlanDTO.CreateRequest c = baseReq(1, null);
+        c.setResourceId(PaTestData.RATER_A);
+        c.setLeaderResourceId(HR);
+        c.setPeriodYear(2026);
+        c.setMonthNos(List.of(1, 2, 3));
+        long wang2026 = planService.create(c).getId();
+
+        IdpPlanDTO.CreateRequest d = baseReq(1, null);
+        d.setPeriodYear(2025);
+        d.setMonthNos(List.of(1, 2, 3));
+        long zhang2025 = planService.create(d).getId();
+
+        IdpPlanDTO.CreateRequest e = customBaseReq();
+        e.setResourceId(PaTestData.RATER_B);
+        e.setLeaderResourceId(HR);
+        e.setReviewStrategy(1);
+        e.setMonthNos(List.of(1));
+        e.setPeriodStart(LocalDate.of(2024, 1, 1));
+        e.setPeriodEnd(LocalDate.of(2024, 12, 31));
+        e.setEvalMode(1);
+        long zhao2024 = planService.create(e).getId();
+
+        IdpPlanDTO.ListQuery q = new IdpPlanDTO.ListQuery();
+        q.setScope("all");
+        List<IdpPlanVO.Row> rows = planService.list(q).getList();
+        assertEquals(5, rows.size());
+        // 年度倒序：2027（张被测/赵乙 姓名升序）→ 2026 王甲 → 2025 张被测 → 2024 赵乙（自定义周期取起始年）
+        assertEquals(List.of(zhang2027, zhao2027, wang2026, zhang2025, zhao2024),
+                rows.stream().map(IdpPlanVO.Row::getId).toList());
+        assertEquals(List.of("张被测", "赵乙", "王甲", "张被测", "赵乙"),
+                rows.stream().map(IdpPlanVO.Row::getResourceName).toList());
+    }
+
+    @Test
     @DisplayName("详情：责任人可见、无关人不可见")
     void detailVisibility() {
         IdpPlanDTO.CreateRequest req = baseReq(2, 1);

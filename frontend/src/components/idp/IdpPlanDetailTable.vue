@@ -11,55 +11,47 @@
     :span-method="planSpanMethod"
     :cell-class-name="planCellClass"
   >
-    <el-table-column label="能力项" width="110" class-name="col-mid">
+    <el-table-column label="能力项" width="90" class-name="col-mid">
       <template #default="{ row }">
         <span class="idp-plan-item-name">{{ row.itemName }}</span>
       </template>
     </el-table-column>
-    <el-table-column label="类别" width="120" class-name="col-mid">
+    <el-table-column label="当前等级" width="80" class-name="col-mid">
+      <template #default="{ row }">
+        <span class="idp-plan-level">{{ itemInfoOf(row).currentLevelName || '暂无' }}</span>
+      </template>
+    </el-table-column>
+    <el-table-column label="目标等级" width="80" class-name="col-mid">
+      <template #default="{ row }">
+        <span class="idp-plan-level is-target">{{ itemInfoOf(row).targetLevelName || '—' }}</span>
+      </template>
+    </el-table-column>
+    <el-table-column label="类别" width="80" class-name="col-mid">
       <template #default="{ row }">
         <span class="idp-plan-cat" :class="`is-cat-${row.category}`">
           {{ CAT_NAMES[catOf(row.category)] }}
         </span>
       </template>
     </el-table-column>
-    <el-table-column label="当前等级" width="100" class-name="col-mid">
+    <el-table-column label="具体行动/学习内容" min-width="420">
       <template #default="{ row }">
-        <span class="idp-plan-level">{{ itemInfoOf(row).currentLevelName || '暂无' }}</span>
+        <div class="idp-plan-wrap">{{ row.content || '—' }}</div>
       </template>
     </el-table-column>
-    <el-table-column label="目标等级" width="100" class-name="col-mid">
-      <template #default="{ row }">
-        <span class="idp-plan-level is-target">{{ itemInfoOf(row).targetLevelName || '—' }}</span>
-      </template>
-    </el-table-column>
-    <el-table-column label="具体行动/学习内容" min-width="300">
-      <template #default="{ row }">
-        <div
-          v-for="(line, li) in contentLines(row.content)"
-          :key="li"
-          class="idp-plan-content-line"
-        >
-          <span class="idp-plan-content-idx">{{ li + 1 }}.</span>
-          <span class="idp-plan-content-text">{{ line }}</span>
-        </div>
-        <span v-if="!contentLines(row.content).length">—</span>
-      </template>
-    </el-table-column>
-    <el-table-column label="衡量标准" min-width="190">
+    <el-table-column label="衡量标准" min-width="240">
       <template #default="{ row }">
         <div class="idp-plan-wrap">{{ row.measure || '—' }}</div>
       </template>
     </el-table-column>
-    <el-table-column label="责任人" min-width="120" class-name="col-mid">
+    <el-table-column label="责任人" width="90" class-name="col-mid">
       <template #default="{ row }">
         <div class="idp-plan-wrap">{{ ownerNames(row) }}</div>
       </template>
     </el-table-column>
-    <el-table-column label="计划完成时间" width="120" class-name="col-mid">
+    <el-table-column label="计划完成时间" width="105" class-name="col-mid">
       <template #default="{ row }">{{ row.dueDate || '—' }}</template>
     </el-table-column>
-    <el-table-column v-if="showFinishDate" label="实际完成时间" width="120" class-name="col-mid">
+    <el-table-column v-if="showFinishDate" label="实际完成时间" width="105" class-name="col-mid">
       <template #default="{ row }">{{ row.finishDate || '—' }}</template>
     </el-table-column>
     <el-table-column v-if="showStatus" label="状态" width="100" class-name="col-mid">
@@ -122,10 +114,6 @@ const ownerNames = (row: IdpDetailRow) => row.owners?.map(o => o.name).join('、
 const itemInfoOf = (row: IdpDetailRow): { currentLevelName?: string; targetLevelName?: string } =>
   props.planItems?.find(p => p.itemId === row.itemId) ?? {}
 
-/** 具体行动/学习内容按换行拆行（带序号展示，序号只是显示，库里存的是换行分隔的整段文本） */
-const contentLines = (content?: string): string[] =>
-  (content ?? '').split('\n').map(s => s.trim()).filter(Boolean)
-
 const rows = computed(() => {
   const list = (props.details ?? []).filter(d => d.adopted !== 0)
   const itemOrder = new Map<number, number>()
@@ -161,13 +149,13 @@ const itemSpans = computed(() => {
   return spans
 })
 
-/** 前四列（能力项/类别/当前等级/目标等级）不参与隔行底色（2026-12-21 用户定） */
+/** 前四列（能力项/当前等级/目标等级/类别）不参与隔行底色（2026-12-21 用户定） */
 const planCellClass = ({ columnIndex }: { columnIndex: number }) =>
   columnIndex < 4 ? 'col-plain' : ''
 
-/** el-table 合并单元格：能力项(列0)/当前等级(列2)/目标等级(列3) 同能力项合并，其余不合并 */
+/** el-table 合并单元格：能力项(列0)/当前等级(列1)/目标等级(列2) 同能力项合并，其余不合并 */
 const planSpanMethod = ({ rowIndex, columnIndex }: { rowIndex: number; columnIndex: number }) => {
-  if (columnIndex !== 0 && columnIndex !== 2 && columnIndex !== 3) return [1, 1]
+  if (columnIndex !== 0 && columnIndex !== 1 && columnIndex !== 2) return [1, 1]
   const row = rows.value[rowIndex]
   if (!row) return [1, 1]
   const span = itemSpans.value.get(row.itemId)
@@ -183,6 +171,15 @@ const detailStatusCls = (s?: number) => TASK_STATUS[s ?? 0]?.cls ?? 'is-blue'
 
 <style scoped>
 /* 发展计划：列表展示（2026-12-21 对齐新版填写表格版式） */
+/* 表头（2026-12-25 用户定）：四向居中、单行不折行、去内边距 */
+.idp-plan-table :deep(th.el-table__cell) {
+  text-align: center;
+  vertical-align: middle;
+}
+.idp-plan-table :deep(th.el-table__cell .cell) {
+  padding: 0;
+  white-space: nowrap;
+}
 .idp-plan-table :deep(.el-table__cell) {
   vertical-align: top;
 }
@@ -242,28 +239,6 @@ const detailStatusCls = (s?: number) => TASK_STATUS[s ?? 0]?.cls ?? 'is-blue'
 }
 .idp-plan-level.is-target {
   color: var(--color-primary, #2563eb);
-}
-.idp-plan-content-line {
-  display: flex;
-  align-items: flex-start;
-  gap: 6px;
-  margin-bottom: 4px;
-}
-.idp-plan-content-line:last-child {
-  margin-bottom: 0;
-}
-.idp-plan-content-idx {
-  flex-shrink: 0;
-  min-width: 16px;
-  font-size: 13px;
-  color: var(--color-text-secondary, #4e5969);
-  white-space: nowrap;
-}
-.idp-plan-content-text {
-  flex: 1;
-  min-width: 0;
-  white-space: pre-wrap;
-  word-break: break-word;
 }
 .idp-plan-wrap {
   white-space: pre-wrap;

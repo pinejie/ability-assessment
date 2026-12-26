@@ -142,7 +142,7 @@ class IdpReviewFlowTest {
                 + " AND action = '区间复盘'"));
         // 责任人收到待评价通知（区间①已复盘）
         assertEquals(1, intOf("SELECT COUNT(*) FROM uf_push_msg WHERE receiver_id = " + OWNER
-                + " AND title = 'IDP 责任人待评价'"));
+                + " AND title = 'IDP 责任人待复盘确认'"));
         // 计划仍在执行中
         assertEquals(3, statusOf(planId));
     }
@@ -927,7 +927,7 @@ class IdpReviewFlowTest {
         BusinessException e = assertThrows(BusinessException.class,
                 () -> reviewService.submitResponsibleReview(late));
         assertEquals(40902, e.getCode());
-        assertEquals("评价批次不存在或已失效", e.getMessage());
+        assertEquals("复盘确认批次不存在或已失效", e.getMessage());
 
         // 本人补填区间②也被拦（40902，原有闸门不变：只有执行中的计划可提交复盘）
         PaTestData.loginAs(SELF, "zhangbc");
@@ -972,7 +972,7 @@ class IdpReviewFlowTest {
     // ================================================================ 复盘记录脱敏与按钮（2026-12-13）
 
     @Test
-    @DisplayName("复盘记录：我的发展口径下本人看不到责任人评价；菜单入口/上级/责任人本人/HR 看真名；按钮标志正确")
+    @DisplayName("复盘记录：本人（含我的发展口径）看得到责任人评价（2026-12-25 改）；上级/责任人本人/HR 看真名；按钮标志正确")
     void reviewsMaskingAndFlags() {
         advanceToExecuting();
         makePeriod1OnTime();
@@ -984,24 +984,31 @@ class IdpReviewFlowTest {
         PaTestData.loginAs(OWNER, "wangjia");
         reviewService.submitResponsibleReview(responsibleReq());
 
-        // 本人（我的发展口径 maskSelf=true）：责任人评价整个不显示（2026-12-15 定稿），
-        // 自己的复盘照常；执行跟踪里任务的责任人评语也随评价头消失
+        // 本人（我的发展口径 maskSelf=true）：2026-12-25 起责任人评价（复盘确认）对本人可见，
+        // 真名；自己的复盘照常；任务责任人栏 *** 打码维持不变
         PaTestData.loginAs(SELF, "zhangbc");
         IdpReviewVO.ReviewsView selfView = reviewService.reviews(planId, true);
         assertEquals(1, selfView.getViewerRole());
         assertTrue(selfView.getMaskSelf());
         IdpReviewVO.PeriodReviews selfP1 = selfView.getPeriods().stream()
                 .filter(p -> p.getPeriodNo() == 1).findFirst().orElseThrow();
-        assertTrue(selfP1.getResponsibleReviews().isEmpty(),
-                "我的发展口径下本人不应看到责任人评价");
+        assertEquals("王甲", selfP1.getResponsibleReviews().get(0).getDisplayName(),
+                "我的发展口径下本人也看责任人真名（复盘确认可见）");
         assertNotNull(selfP1.getSelfReview(), "本人复盘照常下发");
-        assertTrue(selfP1.getTrackTasks().stream().allMatch(t -> t.getResponsibleComments().isEmpty()),
-                "本人视角下任务行不应带责任人评语");
+        // 责任人只评了 sort=1 那条（responsibleItems 口径）→ track 里该条带评语、其余不带
+        Long reviewedTaskId = jdbc.queryForObject(
+                "SELECT id FROM uf_idp_task WHERE plan_id = ? AND period_id = ? AND sort = 1",
+                Long.class, planId, periodId(1));
+        assertTrue(selfP1.getTrackTasks().stream()
+                        .filter(t -> t.getTaskId().equals(reviewedTaskId))
+                        .allMatch(t -> t.getResponsibleComments() != null
+                                && !t.getResponsibleComments().isEmpty()),
+                "本人视角任务行带责任人评语（复盘确认可见）");
         assertFalse(selfP1.getTrackTasks().isEmpty());
         assertTrue(selfP1.getTrackTasks().stream().allMatch(t -> t.getOwners().equals(List.of("***"))),
-                "我的发展口径下本人看任务责任人栏显示 ***（2026-12-15 业务方要求）");
+                "我的发展口径下本人看任务责任人栏显示 ***（2026-12-15 业务方要求，维持不变）");
 
-        // 本人（菜单「人才发展」口径 maskSelf=false）：责任人真名——2026-12-15 收窄后的默认
+        // 本人（菜单「人才发展」口径 maskSelf=false）：同样真名可见
         IdpReviewVO.ReviewsView menuView = reviewService.reviews(planId, false);
         assertFalse(menuView.getMaskSelf());
         IdpReviewVO.PeriodReviews menuP1 = menuView.getPeriods().stream()
@@ -1063,7 +1070,7 @@ class IdpReviewFlowTest {
     }
 
     @Test
-    @DisplayName("复盘记录：多位责任人评价在本人视角整体隐藏、他人视角可见")
+    @DisplayName("复盘记录：多位责任人评价在本人视角也可见（2026-12-25 改）、他人视角可见")
     void reviewsMaskingMultipleOwners() {
         advanceToExecuting();
         makePeriod1OnTime();
@@ -1089,13 +1096,13 @@ class IdpReviewFlowTest {
         req.setItems(List.of(item));
         reviewService.submitResponsibleReview(req);
 
-        // 本人视角（我的发展口径）：责任人评价整体隐藏
+        // 本人视角（我的发展口径）：2026-12-25 起也可见，两条都在、真名
         PaTestData.loginAs(SELF, "zhangbc");
         IdpReviewVO.ReviewsView view = reviewService.reviews(planId, true);
         IdpReviewVO.PeriodReviews p1 = view.getPeriods().stream()
                 .filter(p -> p.getPeriodNo() == 1).findFirst().orElseThrow();
-        assertTrue(p1.getResponsibleReviews().isEmpty(),
-                "本人视角不应看到任何责任人评价");
+        assertEquals(2, p1.getResponsibleReviews().size(),
+                "本人视角可见全部责任人评价（复盘确认）");
 
         // 上级视角：两条评价都在，真名
         PaTestData.loginAs(LEADER, "u" + LEADER);

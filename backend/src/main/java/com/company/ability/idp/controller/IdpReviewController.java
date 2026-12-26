@@ -75,7 +75,7 @@ public class IdpReviewController {
     public Result<Void> submitResponsibleReview(
             @Valid @RequestBody IdpReviewDTO.ResponsibleReviewRequest req) {
         reviewService.submitResponsibleReview(req);
-        return Result.success("评价已提交", null);
+        return Result.success("复盘确认已提交", null);
     }
 
     @Operation(summary = "忽略评价待办（按人按批次持久；新触发仍会出新待办）")

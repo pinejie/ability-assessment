@@ -23,6 +23,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -173,6 +174,117 @@ class IdpFillFlowTest {
         assertTrue(e.getMessage().contains("重复"));
         assertEquals(0, statusOf(planId));
         assertEquals(0, count("SELECT COUNT(*) FROM uf_idp_plan_item WHERE plan_id = " + planId));
+    }
+
+    @Test
+    @DisplayName("第一部分：手填项落 item_source=2、当前等级强制清空；测评项 source=1（Q-4 双通道）")
+    void part1ManualItemSourcePersisted() {
+        seedPaItem();
+        PaTestData.loginAs(LEADER, "u" + LEADER);
+        IdpFillDTO.Part1Request req = part1Req();
+        IdpFillDTO.Part1Item manual = new IdpFillDTO.Part1Item();
+        manual.setItemId(0L);
+        manual.setItemSource(2);
+        manual.setItemName("  跨部门项目推进  ");
+        manual.setTargetLevelName("优秀");
+        manual.setCurrentLevelName("3.2"); // 手填项带不出测评分数，服务端应强制清空
+        req.setItems(List.of(req.getItems().get(0), manual));
+        fillService.submitPart1(planId, req);
+        assertEquals(1, statusOf(planId));
+        Map<String, Object> row = jdbc.queryForMap(
+                "SELECT item_source, item_name, current_level_name, item_id FROM uf_idp_plan_item"
+                        + " WHERE plan_id = ? AND item_id < 0", planId);
+        assertEquals(2, ((Number) row.get("item_source")).intValue());
+        assertEquals("跨部门项目推进", row.get("item_name")); // 去首尾空格
+        assertNull(row.get("current_level_name"));
+        // 手填项落负数自增 id（暂存/合并按 item_id 关联行，全 0 会互相覆盖）
+        assertTrue(((Number) row.get("item_id")).longValue() < 0);
+        Map<String, Object> picked = jdbc.queryForMap(
+                "SELECT item_source FROM uf_idp_plan_item WHERE plan_id = ? AND item_id = ?", planId, paItemId);
+        assertEquals(1, ((Number) picked.get("item_source")).intValue());
+    }
+
+    @Test
+    @DisplayName("第一部分：手填名与测评候选列表同名→400 引导回列表选择（Q-4）")
+    void part1ManualNameCollidesWithCandidates() {
+        seedPaItem(); // 候选里有「沟通能力」
+        wireTargetPost(); // TARGET 泛微岗位 →「人事专员」，候选按名字对齐
+        PaTestData.loginAs(LEADER, "u" + LEADER);
+        IdpFillDTO.Part1Request req = part1Req();
+        req.getItems().get(0).setItemId(0L);
+        req.getItems().get(0).setItemSource(2);
+        req.getItems().get(0).setItemName("沟通能力");
+        req.getItems().get(0).setTargetLevelName("优秀");
+        BusinessException e = assertThrows(BusinessException.class,
+                () -> fillService.submitPart1(planId, req));
+        assertEquals(400, e.getCode());
+        assertTrue(e.getMessage().contains("候选列表"));
+        assertEquals(0, statusOf(planId));
+    }
+
+    @Test
+    @DisplayName("第一部分：测评选+手填同名→400 跨来源防重（Q-4 名称防重跨来源同拦）")
+    void part1CrossSourceNameCollision() {
+        seedPaItem();
+        PaTestData.loginAs(LEADER, "u" + LEADER);
+        // 手填「沟通能力」+ 测评选「沟通能力」(paItemId) —— 名称对撞，即使来源不同也拦
+        IdpFillDTO.Part1Item manual = new IdpFillDTO.Part1Item();
+        manual.setItemId(0L);
+        manual.setItemSource(2);
+        manual.setItemName("沟通能力");
+        manual.setTargetLevelName("优秀");
+        manual.setCurrentLevelName(null);
+        IdpFillDTO.Part1Request req = part1Req(); // 测评项名=沟通能力
+        req.setItems(List.of(req.getItems().get(0), manual));
+        BusinessException e = assertThrows(BusinessException.class,
+                () -> fillService.submitPart1(planId, req));
+        assertEquals(400, e.getCode());
+        assertTrue(e.getMessage().contains("重复"));
+        assertEquals(0, statusOf(planId));
+    }
+
+    @Test
+    @DisplayName("第一部分：itemSource 缺省按 itemId 兼容历史调用（>0=测评 / 0=手填）")
+    void part1SourceDefaultsCompat() {
+        seedPaItem();
+        PaTestData.loginAs(LEADER, "u" + LEADER);
+        IdpFillDTO.Part1Request req = part1Req(); // 不传 itemSource，itemId>0 → 测评
+        IdpFillDTO.Part1Item manual = new IdpFillDTO.Part1Item();
+        manual.setItemId(0L); // 不传 itemSource，itemId=0 → 手填
+        manual.setItemName("跨部门项目推进");
+        manual.setTargetLevelName("优秀");
+        req.setItems(List.of(req.getItems().get(0), manual));
+        fillService.submitPart1(planId, req);
+        assertEquals(1, statusOf(planId));
+        assertEquals(1, count("SELECT COUNT(*) FROM uf_idp_plan_item WHERE plan_id = " + planId
+                + " AND item_source = 2 AND item_id < 0"));
+        assertEquals(1, count("SELECT COUNT(*) FROM uf_idp_plan_item WHERE plan_id = " + planId
+                + " AND item_source = 1 AND item_id = " + paItemId));
+    }
+
+    @Test
+    @DisplayName("第一部分：两条手填项落互不相同的负数 item_id（-1/-2…，下游按 id 关联才不串行）")
+    void part1ManualItemsGetDistinctNegativeIds() {
+        seedPaItem();
+        PaTestData.loginAs(LEADER, "u" + LEADER);
+        IdpFillDTO.Part1Request req = part1Req();
+        IdpFillDTO.Part1Item m1 = new IdpFillDTO.Part1Item();
+        m1.setItemId(0L);
+        m1.setItemSource(2);
+        m1.setItemName("跨部门项目推进");
+        m1.setTargetLevelName("优秀");
+        IdpFillDTO.Part1Item m2 = new IdpFillDTO.Part1Item();
+        m2.setItemId(0L);
+        m2.setItemSource(2);
+        m2.setItemName("向上汇报");
+        m2.setTargetLevelName("良好");
+        req.setItems(List.of(req.getItems().get(0), m1, m2));
+        fillService.submitPart1(planId, req);
+        List<Long> ids = jdbc.queryForList(
+                "SELECT item_id FROM uf_idp_plan_item WHERE plan_id = ? AND item_id < 0"
+                        + " ORDER BY sort", Long.class, planId);
+        assertEquals(2, ids.size());
+        assertEquals(Set.of(-1L, -2L), Set.copyOf(ids));
     }
 
     // ================================================================ 接口 6：草稿提交
@@ -688,6 +800,13 @@ class IdpFillFlowTest {
         long postId = data.seedPost(postService, modelService, "人事专员");
         long catId = data.category(modelService, postId, "通用能力");
         paItemId = data.item(modelService, postId, catId, "沟通能力", "50", 1, 0);
+    }
+
+    /** 把培养对象（TARGET）的泛微岗位指向「人事专员」，使 loadCandidateNames 能按名字对齐候选（Q-1 口径） */
+    private void wireTargetPost() {
+        jdbc.update("MERGE INTO HrmJobTitles (id, jobtitlemark) KEY(id) VALUES (?, ?)",
+                900L, "人事专员");
+        jdbc.update("UPDATE HrmResource SET jobtitle = 900 WHERE id = ?", PaTestData.TARGET);
     }
 
     private IdpFillDTO.DraftRequest selfDraftReq() {

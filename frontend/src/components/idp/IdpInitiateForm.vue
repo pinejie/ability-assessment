@@ -21,21 +21,50 @@
         filterable
         clearable
         :disabled="hasPreset"
-        placeholder="不选则不限部门，选了只搜该部门的人"
+        placeholder="不选则不限部门，选了只列该部门（含下级部门）的人"
         style="width: 100%"
         @change="onDepartmentChange"
       />
     </el-form-item>
     <el-form-item label="培养对象" required>
+      <!-- 未选部门：保持原搜索框（维度授权范围内全量搜索） -->
       <ResourceAutocomplete
+        v-if="!form.departmentId"
         v-model="form.resourceId"
         style="width: 100%"
         placeholder="搜索姓名选择培养对象"
         dimension-scoped
-        :department-id="form.departmentId"
         :disabled="hasPreset"
         @change="onTargetChange"
       />
+      <!-- 选了部门（2026-12-23）：改下拉选，点开即列该部门（含下级部门）全部人员，输入姓名/拼音在这批人里搜 -->
+      <el-select
+        v-else
+        v-model="form.resourceId"
+        filterable
+        remote
+        remote-show-suffix
+        clearable
+        :remote-method="searchDeptPeople"
+        :loading="deptPeopleLoading"
+        :disabled="hasPreset"
+        placeholder="选择培养对象（仅本部门及下级部门人员）"
+        no-data-text="该部门下没有匹配的人员"
+        style="width: 100%"
+        @change="onTargetChange"
+      >
+        <el-option
+          v-for="r in deptPeopleOptions"
+          :key="r.id"
+          :label="formatPerson(r)"
+          :value="r.id"
+        />
+        <!-- 已选的人不在当前候选里时（重开/重新发起回填）标签文字自己出，避免退化成裸 ID -->
+        <template #label="{ label, value }">{{ personLabel(value, label) }}</template>
+        <template #empty>
+          <div class="idp-person-empty">{{ deptPeopleLoading ? '加载中…' : '该部门下没有匹配的人员' }}</div>
+        </template>
+      </el-select>
     </el-form-item>
     <el-form-item label="周期类型" required>
       <el-radio-group v-model="form.periodType" @change="onPeriodTypeChange">
@@ -127,13 +156,13 @@
       </span>
     </el-form-item>
 
-    <el-form-item label="评价方式">
+    <el-form-item label="复盘确认方式">
       <el-radio-group v-model="form.evalMode">
-        <el-radio :value="1">每次复盘</el-radio>
-        <el-radio :value="2">复盘结束后评价</el-radio>
+        <el-radio :value="1">每次复盘后确认</el-radio>
+        <el-radio :value="2">复盘结束后确认</el-radio>
       </el-radio-group>
       <div class="idp-leader-hint">
-        {{ form.evalMode === 2 ? '全部区间复盘完成（或手动强制结束）后，责任人对全部任务一次性评价' : '每个区间按时复盘后，责任人即收到一轮评价（逾期补填不触发）' }}
+        {{ form.evalMode === 2 ? '全部区间复盘完成（或手动强制结束）后，责任人对全部任务一次性确认' : '每个区间按时复盘后，责任人即收到一轮复盘确认（逾期补填不触发）' }}
       </div>
     </el-form-item>
 
@@ -164,6 +193,7 @@ import { ElMessage } from 'element-plus'
 import ResourceAutocomplete from '@/components/ResourceAutocomplete.vue'
 import { deptTreeProps, useDepartmentTree } from '@/composables/useDepartmentTree'
 import { createIdpPlan, getIdpPaItems } from '@/api/idp'
+import { searchResources } from '@/api/ecology'
 import type { IdpRelaunchDraft } from '@/types/idp'
 
 const emit = defineEmits<{ created: [planId: number] }>()
@@ -202,11 +232,78 @@ const submitting = ref(false)
 const { treeData: deptTree, load: loadDeptTree } = useDepartmentTree()
 onMounted(() => { void loadDeptTree() })
 
+// ------------------------------------------------ 选了部门后的培养对象下拉（2026-12-23）
+
+/** 下拉候选里的一行（/search/resources 返回，只取展示姓名需要的字段） */
+interface DeptPerson {
+  id: number
+  lastname: string
+  departmentName?: string
+  companyName?: string
+}
+
+/** remote 下拉只渲染当次搜索结果，已选标签文字靠这份缓存出（否则会退化成裸 ID） */
+const knownPeople = ref(new Map<number, DeptPerson>())
+const rememberPerson = (person: DeptPerson) => {
+  knownPeople.value.set(person.id, person)
+}
+
+/** 下拉里的人员展示：姓名（公司·部门）｜同名不同人可区分，缺什么省什么 */
+const formatPerson = (r: DeptPerson) => {
+  const org = [r.companyName, r.departmentName].filter(Boolean).join('·')
+  return org ? `${r.lastname}（${org}）` : r.lastname
+}
+
+/** el-select #label 的接管：缓存里有就用缓存，没有再用 el-select 给的 label */
+const personLabel = (id: number, fallback?: string) => {
+  const person = knownPeople.value.get(id)
+  if (person) return formatPerson(person)
+  return fallback && fallback !== String(id) ? fallback : String(id)
+}
+
+const deptPeopleOptions = ref<DeptPerson[]>([])
+const deptPeopleLoading = ref(false)
+/** 搜索请求序号：连续输入/换部门只认最后一次响应，旧响应直接丢弃 */
+let deptPeopleSeq = 0
+
+/**
+ * 部门下拉的远程搜索（el-select remote-method）：
+ * - keyword 为空（点开下拉）→ 拉该部门（含全部下级部门）全部在岗人员，单页上限 1000 人
+ * - 输入姓名/拼音 → 在这批范围内按关键字过滤；同时仍叠加维度授权裁剪（dimensionScoped），
+ *   选了部门也不能越过本维度授权范围
+ */
+const searchDeptPeople = async (keyword: string) => {
+  const deptId = form.departmentId
+  if (!deptId) return
+  const seq = ++deptPeopleSeq
+  deptPeopleLoading.value = true
+  try {
+    const page = await searchResources({
+      keyword: (keyword ?? '').trim(),
+      pageSize: 1000,
+      departmentIds: deptId,
+      dimensionScoped: true,
+      includeSubDepartments: true,
+    })
+    if (seq !== deptPeopleSeq) return
+    const rows = page.list ?? []
+    rows.forEach(rememberPerson)
+    deptPeopleOptions.value = rows
+  } catch {
+    if (seq !== deptPeopleSeq) return
+    deptPeopleOptions.value = []
+  } finally {
+    if (seq === deptPeopleSeq) deptPeopleLoading.value = false
+  }
+}
+
 // ------------------------------------------------ 预填（重新发起）
 
 const resetForm = () => {
   form.departmentId = undefined
   form.resourceId = undefined
+  deptPeopleSeq++
+  deptPeopleOptions.value = []
   form.leaderResourceId = undefined
   leaderHint.value = ''
   form.remark = undefined
@@ -218,45 +315,6 @@ const resetForm = () => {
   form.reviewStrategy = 1
   form.evalMode = 1
 }
-
-/**
- * 预填流程：先清后填。周期类型/年度/季度赋值会触发 monthChoices/
- * weekChoices 重算并默认全勾，所以要 nextTick 等勾选表重建完再按原配置覆写
- * （否则会被默认全勾盖掉跳选的月份/周次）。
- * 弹窗时代由 open 触发；改页面后由父组件异步取回 draft 触发（无值=按默认表单起）。
- */
-watch(() => props.prefill, async p => {
-  resetForm()
-  if (!p) return
-  await nextTick()
-  form.departmentId = p.departmentId ?? undefined
-  form.resourceId = p.resourceId ?? undefined
-  form.periodType = (p.periodType ?? 1) as 1 | 2 | 3
-  if (p.periodYear) form.periodYear = p.periodYear
-  if (p.periodNo) form.periodNo = p.periodNo
-  form.reviewStrategy = (p.reviewStrategy ?? 1) as 1 | 2 | 3
-  form.evalMode = (p.evalMode ?? 1) as 1 | 2
-  if (form.periodType === 3) {
-    customPeriod.value = p.periodStart && p.periodEnd ? [p.periodStart, p.periodEnd] : null
-  }
-  form.leaderResourceId = p.leaderResourceId ?? undefined
-  leaderHint.value = p.leaderResourceId ? '已按原计划带出上级，可修改' : ''
-  form.remark = p.remark ?? undefined
-  // 原勾选/区间在勾选表重建后覆写
-  await nextTick()
-  if (form.reviewStrategy === 1 && p.monthNos) {
-    for (const c of monthChoices.value) {
-      if (c.value) monthChecked[c.key] = p.monthNos.includes(c.value)
-    }
-  } else if (form.reviewStrategy === 2 && p.weekNos) {
-    for (const c of weekChoices.value) {
-      weekChecked[c.key] = p.weekNos.includes(c.value)
-    }
-  } else if (form.reviewStrategy === 3 && p.intervals?.length) {
-    customIntervals.value = p.intervals.map(it => ({ start: it.start, end: it.end }))
-  }
-})
-
 
 // ------------------------------------------------ 周期边界（派生选项的数据源）
 
@@ -491,13 +549,71 @@ watch(() => form.resourceId, v => {
 })
 
 /** 切换部门（2026-12-22 部门联动人员）：已选培养对象可能不在新部门，一律清空，
- *  连同直接上级/提示一起清（走 form.resourceId 的 watch 也行，这里显式清更直观） */
+ *  连同直接上级/提示一起清（走 form.resourceId 的 watch 也行，这里显式清更直观）。
+ *  2026-12-23：选了部门 → 培养对象改下拉，切换后清掉旧候选并立即预拉新部门（含下级）人员。 */
 const onDepartmentChange = () => {
   leaderReqSeq++
   form.resourceId = undefined
   form.leaderResourceId = undefined
   leaderHint.value = ''
+  deptPeopleSeq++
+  deptPeopleOptions.value = []
+  deptPeopleLoading.value = false
+  if (form.departmentId) void searchDeptPeople('')
 }
+
+/**
+ * 预填流程：先清后填。周期类型/年度/季度赋值会触发 monthChoices/
+ * weekChoices 重算并默认全勾，所以要 nextTick 等勾选表重建完再按原配置覆写
+ * （否则会被默认全勾盖掉跳选的月份/周次）。
+ * 弹窗时代由 open 触发；改页面后由父组件异步取回 draft 触发（无值=按默认表单起）。
+ *
+ * immediate（2026-12-23 补）：PC 弹窗每次打开都重挂载表单，prefill 在挂载时已经就位；
+ * 不加 immediate 这条 watch 永远不触发（实测「重新发起」弹窗只有告警条、人员/部门/周期全是空的）。
+ * 放在 leaderHint 定义之后（immediate 在 setup 当下执行，提前声明会撞 TDZ）。
+ */
+watch(() => props.prefill, async p => {
+  resetForm()
+  if (!p) return
+  await nextTick()
+  form.departmentId = p.departmentId ?? undefined
+  form.resourceId = p.resourceId ?? undefined
+  // 选了部门 → 培养对象走部门下拉：先记下原人员（标签出姓名），再拉该部门候选
+  if (form.departmentId) {
+    if (p.resourceId) {
+      rememberPerson({
+        id: p.resourceId,
+        lastname: p.resourceName ?? '',
+        departmentName: p.departmentName ?? undefined,
+      })
+    }
+    void searchDeptPeople('')
+  }
+  form.periodType = (p.periodType ?? 1) as 1 | 2 | 3
+  if (p.periodYear) form.periodYear = p.periodYear
+  if (p.periodNo) form.periodNo = p.periodNo
+  form.reviewStrategy = (p.reviewStrategy ?? 1) as 1 | 2 | 3
+  form.evalMode = (p.evalMode ?? 1) as 1 | 2
+  if (form.periodType === 3) {
+    customPeriod.value = p.periodStart && p.periodEnd ? [p.periodStart, p.periodEnd] : null
+  }
+  form.leaderResourceId = p.leaderResourceId ?? undefined
+  leaderHint.value = p.leaderResourceId ? '已按原计划带出上级，可修改' : ''
+  form.remark = p.remark ?? undefined
+  // 原勾选/区间在勾选表重建后覆写
+  await nextTick()
+  if (form.reviewStrategy === 1 && p.monthNos) {
+    for (const c of monthChoices.value) {
+      if (c.value) monthChecked[c.key] = p.monthNos.includes(c.value)
+    }
+  } else if (form.reviewStrategy === 2 && p.weekNos) {
+    for (const c of weekChoices.value) {
+      weekChecked[c.key] = p.weekNos.includes(c.value)
+    }
+  } else if (form.reviewStrategy === 3 && p.intervals?.length) {
+    customIntervals.value = p.intervals.map(it => ({ start: it.start, end: it.end }))
+  }
+}, { immediate: true })
 
 /** 指定培养对象（计划发起页行内「计划发起」）：预填人员并照常从泛微带出直接上级。
  *  必须放在 onTargetChange / leaderHint 定义之后（immediate 在 setup 当下执行） */
@@ -607,5 +723,12 @@ defineExpose({ submit, submitting: () => submitting.value })
 .idp-preview {
   font-size: 13px;
   color: var(--color-text-secondary, #4e5969);
+}
+/* 部门人员下拉空态：与测评发起页 .select-empty-hint 同款 */
+.idp-person-empty {
+  padding: 10px 0;
+  font-size: 14px;
+  color: #909399;
+  text-align: center;
 }
 </style>

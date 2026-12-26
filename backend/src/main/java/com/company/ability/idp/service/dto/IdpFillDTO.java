@@ -39,7 +39,10 @@ public final class IdpFillDTO {
         @NotNull(message = "能力项 ID 不能为空")
         private Long itemId;
 
-        /** 手填能力项名（itemId=0 时必填） */
+        /** 来源（Q-4 已定 2026-12-25）：1=测评选择 / 2=手工填写；缺省按 itemId>0?1:2 兼容历史调用 */
+        private Integer itemSource;
+
+        /** 手填能力项名（itemSource=2 时必填） */
         private String itemName;
 
         /** 当前等级快照（接口 15 带出，查不到=「暂无」由上级手选；可空） */

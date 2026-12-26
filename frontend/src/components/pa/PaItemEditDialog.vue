@@ -133,11 +133,6 @@
               />
             </template>
           </el-table-column>
-          <el-table-column label="排序" width="90">
-            <template #default="{ row }">
-              <el-input-number v-model="row.sort" :min="0" :max="9999" controls-position="right" style="width: 100%" />
-            </template>
-          </el-table-column>
           <el-table-column label="行为描述">
             <template #default="{ row }">
               <el-input
@@ -146,6 +141,11 @@
                 :rows="2"
                 placeholder="这个等级的人具体是什么表现"
               />
+            </template>
+          </el-table-column>
+          <el-table-column label="排序" width="90">
+            <template #default="{ row }">
+              <el-input-number v-model="row.sort" :min="0" :max="9999" controls-position="right" style="width: 100%" />
             </template>
           </el-table-column>
           <el-table-column label="操作" width="70" align="center">

@@ -96,44 +96,96 @@
                 </el-button>
               </div>
 
-              <el-table :data="visibleItems" size="small" border>
-                <el-table-column prop="itemCode" label="编码" width="90">
+              <el-table
+                :data="displayRows"
+                size="small"
+                border
+                :row-key="rowKey"
+                :span-method="spanMethod"
+                :row-class-name="rowClassName"
+                @row-click="handleRowClick"
+              >
+                <el-table-column label="序号" width="80">
                   <template #default="{ row }">
-                    <span :class="{ 'text-muted': !row.itemCode }">{{ row.itemCode || '—' }}</span>
+                    <template v-if="row.kind === 'item'">
+                      <span :class="{ 'text-muted': !row.item.itemCode }" :title="row.item.itemCode">
+                        {{ row.item.itemCode || '—' }}
+                      </span>
+                    </template>
                   </template>
                 </el-table-column>
-                <el-table-column prop="itemName" label="能力项" min-width="150" show-overflow-tooltip />
-                <el-table-column v-if="!selectedCategory" prop="categoryName" label="类别" width="120" show-overflow-tooltip />
+                <el-table-column label="类别" width="130" show-overflow-tooltip>
+                  <template #default="{ row }">
+                    <span v-if="row.kind === 'item'">{{ row.item.categoryName }}</span>
+                  </template>
+                </el-table-column>
+                <el-table-column label="能力项" min-width="180">
+                  <template #default="{ row }">
+                    <template v-if="row.kind === 'item'">
+                      <span class="item-name" :title="row.item.itemName">
+                        <span class="caret" :class="{ open: expandedItemIds.has(row.item.id) }">▸</span>
+                        {{ row.item.itemName }}
+                        <!-- 等级列撤了，不足 2 档的警示挪到名字后面，别让人漏看 -->
+                        <span v-if="row.item.levelCount < 2" class="level-warn" title="等级不足 2 档，测评人没法选档">⚠</span>
+                      </span>
+                    </template>
+                    <!-- 展开明细行：等级表画在这一行与下一行之间的区间里，从能力项列铺到操作列 -->
+                    <div v-else class="levels-detail">
+                      <div v-if="row.item.levels.length === 0" class="levels-empty">
+                        这项还没配等级，至少配 2 档测评人才有得选
+                      </div>
+                      <table v-else class="levels-table">
+                        <thead>
+                          <tr>
+                            <th class="col-level">等级</th>
+                            <th class="col-score">分值</th>
+                            <th>行为描述</th>
+                            <th class="col-sort">排序</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          <tr v-for="l in row.item.levels" :key="l.id">
+                            <td>{{ l.levelName }}</td>
+                            <td class="num">{{ Number(l.score) }}</td>
+                            <td class="desc">{{ l.levelDesc || '—' }}</td>
+                            <td class="num">{{ l.sort }}</td>
+                          </tr>
+                        </tbody>
+                      </table>
+                    </div>
+                  </template>
+                </el-table-column>
                 <el-table-column label="权重" width="90" align="right">
-                  <template #default="{ row }">{{ Number(row.weight).toFixed(2) }}%</template>
+                  <template #default="{ row }">
+                    <template v-if="row.kind === 'item'">{{ Number(row.item.weight).toFixed(2) }}%</template>
+                  </template>
                 </el-table-column>
                 <el-table-column label="评级主体" width="190">
                   <template #default="{ row }">
-                    <el-tag v-if="row.raterLeader === 1" size="small" class="rater-tag">直接上级</el-tag>
-                    <el-tag v-if="row.rater360 === 1" size="small" type="success" class="rater-tag">360</el-tag>
-                    <!-- 原文照抄：同样是 360，写「内部客户」和写「跨部门」不是一回事，
-                         两个标签显示不出来。没有原文（手工新增、老数据）就不占位 -->
-                    <div v-if="row.raterText" class="rater-text">{{ row.raterText }}</div>
-                  </template>
-                </el-table-column>
-                <el-table-column label="等级" width="90" align="center">
-                  <template #default="{ row }">
-                    <el-tag :type="row.levelCount >= 2 ? 'info' : 'warning'" size="small">
-                      {{ row.levelCount }} 档
-                    </el-tag>
+                    <template v-if="row.kind === 'item'">
+                      <el-tag v-if="row.item.raterLeader === 1" size="small" class="rater-tag">直接上级</el-tag>
+                      <el-tag v-if="row.item.rater360 === 1" size="small" type="success" class="rater-tag">360</el-tag>
+                      <!-- 原文照抄：同样是 360，写「内部客户」和写「跨部门」不是一回事，
+                           两个标签显示不出来。没有原文（手工新增、老数据）就不占位 -->
+                      <div v-if="row.item.raterText" class="rater-text">{{ row.item.raterText }}</div>
+                    </template>
                   </template>
                 </el-table-column>
                 <el-table-column label="状态" width="80" align="center">
                   <template #default="{ row }">
-                    <el-tag :type="row.status === 1 ? 'success' : 'info'" size="small">
-                      {{ row.status === 1 ? '启用' : '停用' }}
-                    </el-tag>
+                    <template v-if="row.kind === 'item'">
+                      <el-tag :type="row.item.status === 1 ? 'success' : 'info'" size="small">
+                        {{ row.item.status === 1 ? '启用' : '停用' }}
+                      </el-tag>
+                    </template>
                   </template>
                 </el-table-column>
-                <el-table-column label="操作" width="130" fixed="right">
+                <el-table-column label="操作" width="130">
                   <template #default="{ row }">
-                    <el-button link type="primary" @click="handleEditItem(row)">编辑</el-button>
-                    <el-button link type="danger" @click="handleDeleteItem(row)">删除</el-button>
+                    <template v-if="row.kind === 'item'">
+                      <el-button link type="primary" @click.stop="handleEditItem(row.item)">编辑</el-button>
+                      <el-button link type="danger" @click.stop="handleDeleteItem(row.item)">删除</el-button>
+                    </template>
                   </template>
                 </el-table-column>
                 <template #empty>
@@ -270,6 +322,94 @@ const visibleItems = computed(() => {
     ? all
     : all.filter((i) => i.categoryId === selectedCategoryId.value)
 })
+
+// -------------------------------------------------- 表格：类别合并 + 点击展开等级
+
+/** 展开行不是后端数据，是行后插进去的明细行：kind 区分两类，模板/列宽/合并逻辑都靠它分流 */
+interface ItemRow {
+  kind: 'item'
+  item: PaItemVO
+}
+interface DetailRow {
+  kind: 'levels'
+  item: PaItemVO
+}
+type DisplayRow = ItemRow | DetailRow
+
+const expandedItemIds = ref<Set<number>>(new Set())
+
+const displayRows = computed<DisplayRow[]>(() => {
+  const rows: DisplayRow[] = []
+  for (const item of visibleItems.value) {
+    rows.push({ kind: 'item', item })
+    if (expandedItemIds.value.has(item.id)) {
+      rows.push({ kind: 'levels', item })
+    }
+  }
+  return rows
+})
+
+const rowKey = (row: DisplayRow): string =>
+  row.kind === 'item' ? `i-${row.item.id}` : `lv-${row.item.id}`
+
+/** 明细行置灰；同时给主行加 can-open，hover 时提示可点 */
+const rowClassName = ({ row }: { row: DisplayRow }): string =>
+  row.kind === 'levels' ? 'detail-row' : 'can-open-row'
+
+const handleRowClick = (row: DisplayRow): void => {
+  // 操作列的按钮自己 stop 了；点到明细行不动作，只有主行切换展开
+  if (row.kind !== 'item') return
+  // 手风琴：同时只开一个 —— 点新行收旧行，点已开行收自己
+  if (expandedItemIds.value.has(row.item.id)) {
+    expandedItemIds.value = new Set()
+  } else {
+    expandedItemIds.value = new Set([row.item.id])
+  }
+}
+
+/**
+ * 合并单元格：
+ * - 类别列（第1列）：相邻同类别的主行连成一片（连同各自展开的明细行一起吃掉），
+ *   后端 items 按 categoryId 排序，同类别必然相邻，从当前行向后数即可；
+ * - 序号列（第0列）：展开时跨「主行+明细行」两行，序号在明细区间左侧保持可见；
+ * - 明细行：序号、类别两格被上方合并吃掉，能力项列（第2列）横向铺 5 格画等级表，
+ *   权重到操作四格归零 —— 视觉上就是等级表落在主行与下一行之间的区间里。
+ */
+const spanMethod = ({ row, rowIndex, columnIndex }: { row: DisplayRow; rowIndex: number; columnIndex: number }) => {
+  if (row.kind === 'levels') {
+    if (columnIndex === 2) return { rowspan: 1, colspan: 5 }
+    return { rowspan: 0, colspan: 0 }
+  }
+  const rows = displayRows.value
+  // 行号直接用 el-table 传的 rowIndex，不要 indexOf(row) 反推：
+  // 重渲染时传进来的 row 引用可能来自上一轮 computed 的旧数组，indexOf 会拿 -1，
+  // 类别区间判断全错（2026-12-24 实测类别格窜位就是这么来的）
+  const hasDetail = expandedItemIds.value.has(row.item.id)
+  if (columnIndex === 0) {
+    return { rowspan: hasDetail ? 2 : 1, colspan: 1 }
+  }
+  if (columnIndex === 1) {
+    // 只有同类别区间的第一行才生成合并格，其余行返回 0 被上方吞并，否则合并会打架
+    let isRunStart = true
+    for (let i = rowIndex - 1; i >= 0; i--) {
+      const r = rows[i]
+      if (r.kind === 'levels') continue
+      isRunStart = r.item.categoryId !== row.item.categoryId
+      break
+    }
+    if (!isRunStart) return { rowspan: 0, colspan: 0 }
+    // 往后数同类别的主行，各自连同展开的明细行一起算进 span
+    let span = hasDetail ? 2 : 1
+    for (let i = rowIndex + 1; i < rows.length; i++) {
+      const r = rows[i]
+      if (r.kind === 'levels') continue
+      if (r.item.categoryId !== row.item.categoryId) break
+      span += expandedItemIds.value.has(r.item.id) ? 2 : 1
+    }
+    return { rowspan: span, colspan: 1 }
+  }
+  return { rowspan: 1, colspan: 1 }
+}
 
 const formatWeight = (w: number | null | undefined): string =>
   w == null ? '—' : `${Number(w).toFixed(2)}%`
@@ -608,6 +748,119 @@ onMounted(async () => {
 
 .text-muted {
   color: var(--color-text-muted);
+}
+
+/* -------------------------------------------------- 能力项表格：合并 + 行内展开 */
+
+/* 主行可点开：hover 提示 + 手型；明细行置灰不可点 */
+.table-panel :deep(.el-table__row.can-open-row) {
+  cursor: pointer;
+}
+
+.table-panel :deep(.el-table__row.can-open-row:hover td) {
+  background: var(--color-bg);
+}
+
+.table-panel :deep(.el-table__row.detail-row) {
+  background: var(--color-bg);
+}
+
+.table-panel :deep(.el-table__row.detail-row:hover td) {
+  background: var(--color-bg);
+}
+
+.table-panel :deep(.el-table__row.detail-row td) {
+  border-bottom: none;
+}
+
+.item-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.caret {
+  flex: none;
+  font-size: 10px;
+  color: var(--color-text-muted);
+  transition: transform 0.15s;
+  transform: rotate(0deg);
+}
+
+.caret.open {
+  transform: rotate(90deg);
+}
+
+.level-warn {
+  flex: none;
+  color: var(--color-warning);
+  font-size: 12px;
+}
+
+/* 展开区间：等级表嵌在明细行里，浅底弱化，像长在主行下面而不是独立一行 */
+.levels-detail {
+  padding: 6px 8px 8px 4px;
+}
+
+.levels-empty {
+  padding: 4px 0;
+  font-size: 12px;
+  color: var(--color-text-muted);
+}
+
+.levels-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  background: var(--color-card);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+
+.levels-table th {
+  padding: 5px 10px;
+  text-align: left;
+  font-weight: 500;
+  color: var(--color-text-secondary);
+  background: var(--color-bg);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.levels-table td {
+  padding: 5px 10px;
+  border-bottom: 1px solid var(--color-border);
+  color: var(--color-text);
+  line-height: 1.5;
+}
+
+.levels-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.levels-table .col-level {
+  width: 130px;
+}
+
+.levels-table .col-score {
+  width: 80px;
+}
+
+.levels-table .col-sort {
+  width: 70px;
+}
+
+.levels-table .num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.levels-table .desc {
+  color: var(--color-text-secondary);
+  word-break: break-all;
 }
 
 .table-empty {

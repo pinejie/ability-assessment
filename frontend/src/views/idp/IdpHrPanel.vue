@@ -1,14 +1,25 @@
 <template>
   <div class="idp-page">
     <div class="idp-toolbar">
-      <el-radio-group
-        v-model="scope"
-        class="idp-scope"
-        @change="onScopeChange"
-      >
-        <el-radio-button value="all">全部计划</el-radio-button>
-        <el-radio-button value="trash">回收站</el-radio-button>
-      </el-radio-group>
+      <!-- 全部计划 / 回收站：分段胶囊样式（2026-12-23 用户定，替代默认方形按钮组） -->
+      <div class="idp-scope" role="tablist" aria-label="计划视图">
+        <button
+          type="button"
+          role="tab"
+          class="idp-scope-tab"
+          :class="{ 'is-active': scope === 'all' }"
+          :aria-selected="scope === 'all'"
+          @click="switchScope('all')"
+        >全部计划</button>
+        <button
+          type="button"
+          role="tab"
+          class="idp-scope-tab"
+          :class="{ 'is-active': scope === 'trash' }"
+          :aria-selected="scope === 'trash'"
+          @click="switchScope('trash')"
+        >回收站</button>
+      </div>
       <el-select
         :model-value="dimensionStore.currentId"
         class="idp-dim"
@@ -29,16 +40,13 @@
       </el-button>
     </div>
 
-    <!-- 筛选：人员 / 部门 / 状态 / 年度（部门树与测评列表页同款：按维度授权分部裁剪；
-         2026-12-19 人员筛选改选人组件，与发起计划培养对象同款交互） -->
+    <!-- 筛选：年度 / 部门 / 培养对象 / 状态（2026-12-23 用户定顺序；部门树与测评列表页同款：
+         按维度授权分部裁剪；2026-12-19 人员筛选改选人组件，与发起计划培养对象同款交互） -->
     <div class="idp-filters">
-      <ResourceAutocomplete
-        v-model="filters.resourceId"
-        placeholder="按培养对象查"
-        dimension-scoped
-        style="width: 220px"
-        @update:model-value="onPersonChange"
-      />
+      <el-select v-model="filters.periodYear" placeholder="年度" clearable style="width: 120px"
+                 @change="reload">
+        <el-option v-for="y in yearOptions" :key="y" :label="y + ' 年'" :value="y" />
+      </el-select>
       <el-tree-select
         v-model="filters.departmentId"
         :data="deptTree"
@@ -51,37 +59,44 @@
         style="width: 200px"
         @change="reload"
       />
+      <ResourceAutocomplete
+        v-model="filters.resourceId"
+        placeholder="按培养对象查"
+        dimension-scoped
+        style="width: 220px"
+        @update:model-value="onPersonChange"
+      />
       <el-select v-model="filters.status" placeholder="状态" clearable style="width: 140px"
                  @change="reload">
         <el-option label="全部" value="" />
         <el-option v-for="(s, i) in STATUS_OPTIONS" :key="i" :label="s" :value="i" />
       </el-select>
-      <el-select v-model="filters.periodYear" placeholder="年度" clearable style="width: 120px"
-                 @change="reload">
-        <el-option v-for="y in yearOptions" :key="y" :label="y + ' 年'" :value="y" />
-      </el-select>
     </div>
 
     <el-table v-loading="loading" :data="rows" style="width: 100%" class="idp-table">
-      <el-table-column prop="resourceName" label="姓名" width="90" fixed />
-      <el-table-column label="部门/岗位" min-width="160" show-overflow-tooltip>
+      <el-table-column prop="resourceName" label="姓名" width="76" fixed />
+      <el-table-column label="部门/岗位" min-width="190" show-overflow-tooltip>
         <template #default="{ row }">
           {{ row.departmentName }}<template v-if="row.postName"> / {{ row.postName }}</template>
         </template>
       </el-table-column>
-      <el-table-column prop="planName" label="计划名" min-width="200" show-overflow-tooltip />
-      <el-table-column label="周期" width="150">
+      <el-table-column prop="planName" label="计划名" min-width="160" show-overflow-tooltip />
+      <el-table-column label="周期" width="185">
         <template #default="{ row }">
-          {{ row.periodStart }} ~ {{ row.periodEnd }}
+          <span class="idp-period">{{ row.periodStart }} ~ {{ row.periodEnd }}</span>
         </template>
       </el-table-column>
-      <el-table-column label="状态" width="130" fixed="right">
+      <!-- 状态列：2026-12-23 用户定放在总进度前面（去掉原 fixed="right" 的右端固定，
+           原地按列序排，不再被钉到「标记」后面） -->
+      <el-table-column label="状态" width="160">
         <template #default="{ row }">
-          <IdpLampBand :status="row.status" :end-type="row.endType" size="mini" />
-          <IdpStatusTag :status="row.status" />
+          <div class="idp-status-cell">
+            <IdpLampBand :status="row.status" :end-type="row.endType" size="mini" />
+            <IdpStatusTag :status="row.status" />
+          </div>
         </template>
       </el-table-column>
-      <el-table-column label="总进度" width="150">
+      <el-table-column label="总进度" width="120">
         <template #default="{ row }">
           <div class="idp-progress">
             <div class="idp-progress-bar">
@@ -93,14 +108,15 @@
           </div>
         </template>
       </el-table-column>
-      <el-table-column label="标记" width="120">
+      <el-table-column label="标记" width="72">
         <template #default="{ row }">
           <span v-if="row.pendingFlag" class="idp-pending">{{ row.pendingFlag }}</span>
+          <span v-else class="idp-muted">—</span>
         </template>
       </el-table-column>
       <!-- 操作列（2026-12-16 重排）：每个状态最多 3 个按钮，按钮按状态互斥出现，
            一行放得下不折行；「结束」=手动提前结束（F11），「重新发起/删除」只在已作废 -->
-      <el-table-column label="操作" width="180" fixed="right">
+      <el-table-column label="操作" width="185" fixed="right">
         <template #default="{ row }">
           <el-button link type="primary" @click="goDetail(row.id)">详情</el-button>
           <el-button
@@ -142,10 +158,12 @@
 
     <el-pagination
       v-model:current-page="pageNum"
-      :page-size="pageSize"
+      v-model:page-size="pageSize"
+      :page-sizes="[10, 20, 50, 100]"
       :total="total"
-      layout="total, prev, pager, next"
+      layout="total, sizes, prev, pager, next"
       class="idp-pagination"
+      @size-change="onSizeChange"
       @current-change="load"
     />
 
@@ -214,7 +232,9 @@ const dimensionStore = useDimensionStore()
 /** HR 专用面板：scope 固定 all/trash（后端 requireHr 把门） */
 const scope = ref<'all' | 'trash'>('all')
 
-const onScopeChange = () => {
+const switchScope = (v: 'all' | 'trash') => {
+  if (scope.value === v) return
+  scope.value = v
   pageNum.value = 1
   load()
 }
@@ -230,7 +250,8 @@ const loading = ref(false)
 const rows = ref<IdpPlanRow[]>([])
 const total = ref(0)
 const pageNum = ref(1)
-const pageSize = 20
+// 2026-12-23 用户定：分页支持按条数切换（10/20/50/100，默认 20）
+const pageSize = ref(20)
 const filters = ref<{
   resourceId?: number
   departmentId?: number
@@ -270,7 +291,7 @@ const load = async () => {
       status: filters.value.status === '' ? undefined : filters.value.status,
       periodYear: filters.value.periodYear,
       pageNum: pageNum.value,
-      pageSize,
+      pageSize: pageSize.value,
     })
     rows.value = page.list
     total.value = page.total
@@ -283,6 +304,12 @@ const load = async () => {
 }
 
 const reload = () => {
+  pageNum.value = 1
+  load()
+}
+
+/** 切换每页条数：回到第 1 页重新拉 */
+const onSizeChange = () => {
   pageNum.value = 1
   load()
 }
@@ -361,7 +388,7 @@ const openRelaunch = async (row: IdpPlanRow) => {
 /** 已作废计划 → 彻底删除（真删，不可恢复） */
 const confirmDelete = (row: IdpPlanRow) => {
   ElMessageBox.confirm(
-    `确定删除已作废的计划「${row.planName}」吗？双方已填的全部内容（含复盘、评价、填写记录）将一并删除，删除后不可恢复。`,
+    `确定删除已作废的计划「${row.planName}」吗？双方已填的全部内容（含复盘、复盘确认、填写记录）将一并删除，删除后不可恢复。`,
     '删除计划',
     { confirmButtonText: '删除', cancelButtonText: '取消', type: 'warning' },
   )
@@ -406,7 +433,7 @@ const confirmRestore = (row: IdpPlanRow) => {
 /** 回收站物理删除：真删含全部填写内容，不可恢复 */
 const confirmPurge = (row: IdpPlanRow) => {
   ElMessageBox.confirm(
-    `确定彻底删除计划「${row.planName}」吗？双方已填的全部内容（含复盘、评价、填写记录）将永久清除，不可恢复。`,
+    `确定彻底删除计划「${row.planName}」吗？双方已填的全部内容（含复盘、复盘确认、填写记录）将永久清除，不可恢复。`,
     '彻底删除',
     {
       confirmButtonText: '永久删除',
@@ -459,8 +486,42 @@ onMounted(() => {
   margin-bottom: 12px;
   gap: 12px;
 }
+/* 全部计划 / 回收站 分段胶囊（2026-12-23 用户定样式）：浅灰圆角容器，
+   选中的 tab 是白色小胶囊 + 蓝字加粗，带轻微投影 */
 .idp-scope {
   margin-right: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  background: #eef0f4;
+  border-radius: 10px;
+}
+.idp-scope-tab {
+  appearance: none;
+  border: none;
+  background: transparent;
+  border-radius: 8px;
+  padding: 6px 18px;
+  font-size: 13px;
+  line-height: 1.4;
+  font-family: inherit;
+  color: #4e5969;
+  cursor: pointer;
+  transition: background-color 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
+}
+.idp-scope-tab:hover {
+  color: #1d2129;
+}
+.idp-scope-tab.is-active {
+  background: #ffffff;
+  color: var(--color-primary, #2563eb);
+  font-weight: 600;
+  box-shadow: 0 1px 3px rgba(29, 33, 41, 0.12);
+}
+.idp-scope-tab:focus-visible {
+  outline: 2px solid var(--color-primary, #2563eb);
+  outline-offset: 1px;
 }
 .idp-dim {
   width: 160px;
@@ -473,9 +534,35 @@ onMounted(() => {
 }
 .idp-table {
   border-radius: 8px;
+  --el-table-header-bg-color: #f7f8fa;
+  --el-table-header-text-color: #4e5969;
+  overflow: hidden;
+}
+.idp-table :deep(th.el-table__cell) {
+  font-weight: 600;
+  font-size: 13px;
+}
+.idp-table :deep(td.el-table__cell) {
+  padding: 10px 0;
+  font-size: 13px;
+  color: #1d2129;
 }
 .idp-table :deep(.row-dim) {
   opacity: 0.55;
+}
+.idp-period {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  color: #4e5969;
+}
+.idp-status-cell {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+.idp-muted {
+  color: #86909c;
 }
 .idp-progress {
   display: flex;

@@ -87,6 +87,8 @@ export interface IdpPlanItemRow {
   itemName: string
   /** 能力模型类别名快照（uf_pa_item → uf_pa_category），后端 2026-12-11 起回填 */
   categoryName?: string
+  /** 来源：1=测评选择 / 2=手工填写（手填行 item_id 为负数自增） */
+  itemSource?: number
   currentLevelName?: string
   targetLevelName?: string
   /** 能力项级扩展（第一部分存，合并页对齐带入终稿） */
@@ -468,8 +470,10 @@ export interface IdpCreateRequest {
 }
 
 export interface IdpPart1Item {
-  /** 手填能力项传 0 */
+  /** 手填能力项传 0（落库后端转负数自增） */
   itemId: number
+  /** 来源：1=测评选择 / 2=手工填写（缺省后端按 itemId 推断） */
+  itemSource?: 1 | 2
   itemName?: string
   currentLevelName?: string
   targetLevelName?: string

@@ -1,6 +1,7 @@
 package com.company.ability.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.company.ability.context.DimensionContext;
 import com.company.ability.dto.PaFillDTO;
 import com.company.ability.entity.PaItemLevel;
 import com.company.ability.entity.PaRating;
@@ -365,6 +366,16 @@ public class PaFillServiceImpl implements PaFillService {
         ctx.postName = (String) m.get("post_name");
         ctx.targetName = (String) m.get("target_name");
         ctx.deptName = (String) m.get("dept_name");
+
+        // 维度上下文切到任务所属维度（2026-12-25）：360 评价人可能属于别的维度
+        //（如总部人被指派评恒洋热电的员工），推送链接带的是收件人维度 ?p=N，
+        // 登录后的请求头 X-Dimension-Id 就是收件人维度；而后面 items()/levelsOf()/
+        // weightTotal()/PaRating 读写走 MyBatis，租户拦截器按上下文维度注入
+        // dimension_id 条件 —— 不切换的话查 uf_pa_sheet_item / uf_pa_rating 全是空，
+        // 页面报「该测评没有需要您评价的能力项」。任务维度是数据的真实归属，
+        // 鉴权已由「token + 登录人 == rater_resource_id」完成，与维度头无关。
+        // 过滤器 finally 会恢复/清理上下文，这里覆写只影响本次请求剩余部分。
+        DimensionContext.set(ctx.dimensionId);
         return ctx;
     }
 

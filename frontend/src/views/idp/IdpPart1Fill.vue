@@ -47,21 +47,41 @@
             </p>
             <div v-for="(item, i) in items" :key="i" class="idp-item-row">
               <div class="idp-item-line">
-                <el-select v-model="item.itemId" filterable placeholder="选择能力项"
-                           style="width: 220px" @change="onItemPicked(i)">
+                <el-select v-if="paItems.length" v-model="item.itemId" filterable
+                           placeholder="选择能力项" style="width: 220px" @change="onItemPicked(i)">
                   <el-option v-for="c in paItems" :key="c.itemId"
                              :label="c.itemName" :value="c.itemId" />
+                  <el-option label="其他（手工填写）" :value="0" />
                 </el-select>
+                <span v-else class="idp-manual-badge">手填</span>
+                <template v-if="paItems.length && item.itemId === 0">
+                  <span class="idp-manual-badge">手填</span>
+                  <el-input v-model="item.itemName" placeholder="填写能力项名称（≤200字）"
+                            maxlength="200" style="width: 220px" />
+                </template>
+                <template v-else-if="!paItems.length">
+                  <el-input v-model="item.itemName" placeholder="填写能力项名称（≤200字）"
+                            maxlength="200" style="width: 300px" />
+                </template>
                 <span class="idp-item-current">
-                  当前：{{ item.currentLevelName || '暂无' }}
+                  当前：{{ item.itemId === 0 ? '暂无' : (item.currentLevelName || '暂无') }}
                 </span>
-                <el-select v-model="item.targetLevelName" placeholder="目标等级（必填）"
-                           style="width: 150px" :disabled="!item.itemId">
+                <el-select v-if="paItems.length" v-model="item.targetLevelName"
+                           placeholder="目标等级（必填）" style="width: 150px"
+                           :disabled="item.itemId === null">
                   <el-option v-for="l in levelsOf(item)" :key="l.levelId"
                              :label="l.levelName" :value="l.levelName" />
                 </el-select>
+                <!-- 无模型（Q-1）：没有档位可选，目标等级退化为文本输入，后端只存名称 -->
+                <el-input v-else v-model="item.targetLevelName" placeholder="目标等级（必填）"
+                          maxlength="50" style="width: 150px"
+                          :disabled="item.itemId === null" />
                 <el-button link type="danger" @click="items.splice(i, 1)">删除</el-button>
               </div>
+              <!-- 行内即时防重提示（§3.6）：红字不锁提交，提交时仍会拦 + 后端再拦 -->
+              <p v-if="dupHint(i) || candidateHint(i)" class="idp-row-err">
+                {{ dupHint(i) || candidateHint(i) }}
+              </p>
             </div>
             <el-button link type="primary" @click="addRow">+ 添加能力项</el-button>
           </template>
@@ -83,8 +103,9 @@
 <script setup lang="ts">
 /**
  * P3 上级第一部分填写（F2，接口 4）：绩效目标（不限条数）+ 优先发展能力项。
- * 能力项只能下拉选（2026-12-11 需求，手填撤除）：初始化按人自动匹配测评岗位，
- * 匹配不到时上级必选测评岗位（该部门 + 全公司通用岗位），选中后加载该岗位模型的能力项。
+ * 能力项双通道（2026-12-26 需求 v0.3.4，UI 规范 §3.6）：下拉选岗位模型能力项，
+ * 末尾固定「其他（手工填写）」→ 文本输入行（当前等级固定「暂无」）；行内即时防重
+ * 提示不锁提交，提交时前端再拦 + 后端复检。无模型时（Q-1）直接手填 + 目标等级文本输入。
  */
 import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -100,8 +121,10 @@ import {
 import type { PaPostVO } from '@/types/paPost'
 import type { IdpLevelRow, IdpPaItemRow, IdpPlanDetail } from '@/types/idp'
 
+/** itemId=0 表示手填通道；null 表示未选择（测评/手填二选一后确定） */
 interface Row {
   itemId: number | null
+  itemName?: string
   currentLevelName?: string
   targetLevelName?: string
 }
@@ -131,7 +154,8 @@ const postLabel = (p: PaPostVO) =>
   p.departmentName ? `${p.departmentName} · ${p.postName}` : `${p.postName}（通用）`
 
 const addRow = () => {
-  items.value.push({ itemId: null })
+  // Q-1 无模型：候选为空 → 新行直接是手填行（没有下拉可选）
+  items.value.push({ itemId: paItems.value.length ? null : 0, itemName: '' })
 }
 
 /** 按岗位 id 加载能力模型 → 能力项候选（顺带换岗位时清掉已选行，防跨岗位串数据） */
@@ -209,14 +233,45 @@ onMounted(load)
 
 const onItemPicked = async (i: number) => {
   const row = items.value[i]
+  if (row.itemId === 0) {
+    // 切到手填通道：清测评残留，名称重新输入，当前等级固定「暂无」
+    row.itemName = ''
+    row.currentLevelName = undefined
+    return
+  }
   const picked = paItems.value.find(c => c.itemId === row.itemId)
   if (!picked) return
   row.currentLevelName = picked.currentLevelName
   // 等级候选已随接口 15 / 模型接口带出（levelsOf 读取），无需再调接口 16
 }
 
+/** 手填行的目标等级档位：候选就绪时沿用该岗位模型档位（档位按模型统一，取第一项） */
+const manualLevels = computed<IdpLevelRow[]>(() => paItems.value[0]?.levels ?? [])
+
 const levelsOf = (row: Row): IdpLevelRow[] =>
-  paItems.value.find(c => c.itemId === row.itemId)?.levels ?? []
+  row.itemId === 0
+    ? manualLevels.value
+    : paItems.value.find(c => c.itemId === row.itemId)?.levels ?? []
+
+/** 行内防重提示（§3.6）：与其它行手填名重复 → 定位到第几行 */
+const dupHint = (i: number): string => {
+  const row = items.value[i]
+  if (row.itemId !== 0 || !row.itemName?.trim()) return ''
+  const name = row.itemName.trim().toLowerCase()
+  const other = items.value.findIndex((r, j) =>
+    j !== i && r.itemId === 0 && r.itemName?.trim().toLowerCase() === name)
+  return other >= 0 ? `能力项名称与第 ${other + 1} 行重复` : ''
+}
+
+/** 手填名撞候选列表（§3.6）：红字引导回列表选择，不锁提交，后端复检兜底 */
+const candidateHint = (i: number): string => {
+  const row = items.value[i]
+  if (row.itemId !== 0 || !row.itemName?.trim() || !paItems.value.length) return ''
+  const name = row.itemName.trim().toLowerCase()
+  return paItems.value.some(c => c.itemName.trim().toLowerCase() === name)
+    ? '该能力项已存在于候选列表，请直接从列表选择'
+    : ''
+}
 
 const submit = async () => {
   const gs = goals.value.map(g => g.trim()).filter(Boolean)
@@ -224,39 +279,60 @@ const submit = async () => {
     ElMessage.warning('请至少填写一条绩效目标')
     return
   }
-  // 岗位未定（自动匹配失败且上级没选）→ 能力项区域整体隐藏，先拦在岗位
-  if (needPostPick.value || !paItems.value.length) {
+  // 岗位未定且无候选 → 只能手填通道（Q-1 无模型场景），不再拦在岗位
+  if (needPostPick.value) {
     ElMessage.warning('请先选择测评岗位，再选择能力项')
     return
   }
+  const noModel = !paItems.value.length
+  // 行级校验先行（行内红字提示不锁提交，提交时升级为拦截；后端会再复检一遍）
+  const pickedIds = new Set<number>()
+  for (let i = 0; i < items.value.length; i++) {
+    const r = items.value[i]
+    if (r.itemId === null) continue
+    if (r.itemId === 0 && !(r.itemName ?? '').trim()) {
+      ElMessage.warning(`第 ${i + 1} 行手填能力项必须填写名称`)
+      return
+    }
+    const hint = dupHint(i) || candidateHint(i)
+    if (hint) {
+      ElMessage.warning(hint)
+      return
+    }
+    if (r.itemId! > 0) {
+      if (pickedIds.has(r.itemId!)) {
+        const n = paItems.value.find(c => c.itemId === r.itemId)?.itemName ?? ''
+        ElMessage.warning(`能力项「${n}」重复选择，请删除重复行`)
+        return
+      }
+      pickedIds.add(r.itemId!)
+    }
+  }
   const rows = items.value
-    .filter(r => r.itemId)
-    .map(r => ({
-      itemId: r.itemId!,
-      currentLevelName: r.currentLevelName || undefined,
-      targetLevelName: r.targetLevelName || undefined,
-    }))
+    .filter(r => r.itemId !== null)
+    .map(r => r.itemId === 0
+      ? {
+          itemId: 0,
+          itemSource: 2 as const,
+          itemName: (r.itemName ?? '').trim(),
+          targetLevelName: r.targetLevelName || undefined,
+        }
+      : {
+          itemId: r.itemId!,
+          itemSource: 1 as const,
+          currentLevelName: r.currentLevelName || undefined,
+          targetLevelName: r.targetLevelName || undefined,
+        })
   // 目标等级必填（2026-12-16）：后端 NOT NULL，空值会 400
   const missingTarget = rows.find(r => !r.targetLevelName)
   if (missingTarget) {
-    const n = paItems.value.find(c => c.itemId === missingTarget.itemId)?.itemName ?? ''
+    const n = missingTarget.itemName
+      ?? paItems.value.find(c => c.itemId === missingTarget.itemId)?.itemName ?? ''
     ElMessage.warning(`能力项「${n}」未选择目标等级`)
     return
   }
-  // 同一能力项只能选一次：后端有 (plan_id, item_id) 唯一索引，
-  // 重复提交会 500「服务暂不可用」，这里先拦给友好提示（2026-12-10 实测踩中）
-  const nameOf = (id: number) =>
-    paItems.value.find(c => c.itemId === id)?.itemName ?? String(id)
-  const pickedIds = new Set<number>()
-  for (const r of rows) {
-    if (pickedIds.has(r.itemId)) {
-      ElMessage.warning(`能力项「${nameOf(r.itemId)}」重复选择，请删除重复行`)
-      return
-    }
-    pickedIds.add(r.itemId)
-  }
   if (!rows.length) {
-    ElMessage.warning('请至少选择一个优先发展能力项')
+    ElMessage.warning(noModel ? '请至少填写一个优先发展能力项' : '请至少选择一个优先发展能力项')
     return
   }
   submitting.value = true
@@ -354,6 +430,23 @@ const submit = async () => {
   display: flex;
   align-items: center;
   gap: 10px;
+}
+/* 手填徽标（§3.6）：区分测评/手填来源 */
+.idp-manual-badge {
+  flex: 0 0 auto;
+  font-size: 12px;
+  line-height: 20px;
+  padding: 0 6px;
+  border-radius: 4px;
+  color: #d25f00;
+  background: rgba(210, 95, 0, 0.08);
+  border: 1px solid rgba(210, 95, 0, 0.35);
+}
+/* 行内即时防重提示：红字不锁提交，提交时才拦（§3.6） */
+.idp-row-err {
+  margin: 6px 0 0;
+  font-size: 12px;
+  color: #f56c6c;
 }
 .idp-item-current {
   flex: 1;

@@ -1,0 +1,67 @@
+# 架构与算分口径（按需读：做架构改动、写算分/报告逻辑、动维度隔离前必读）
+
+## 分层与数据访问
+
+- **分层架构：** Controller → Service → Mapper
+- **泛微数据访问：** 组织架构数据（`HrmSubCompany`、`HrmDepartment`、`HrmJobTitles`、`HrmResource` 等）通过 `JdbcTemplate` 只读访问，不做写入
+- **数据隔离：** 业务表按 `dimension_id`（维度，类租户）+ `company_id` 过滤。
+  - 维度机制：前端顶栏切换维度 → 请求头 `X-Dimension-Id` → `DimensionContextFilter` → `DimensionContext`（ThreadLocal）→ MyBatis-Plus 租户拦截器（`MyBatisPlusConfig.TENANT_TABLES` 清单内的表自动拼 `WHERE dimension_id=?` 并在 INSERT 自动填充）；JdbcTemplate 原生 SQL（AssessPeriodService 等）手动拼过滤，未列入清单的表（平台表、钩子直写子表）不拦截。
+  - 上下文缺失（泛微钩子等）为宽松模式：拦截跳过、原生 SQL 回落兜底维度 id=1。新增表参与隔离时同步维护 `TENANT_TABLES` 清单。前端 `request.ts` 对 `X-Dimension-Id` 缺省兜底 `'1'`，UI 请求永远带头。**注（2026-10-22）**：默认维度已由 `sql/22` 清理删除，id=1 兜底仅剩哨兵语义（读不到数据、无泄漏面）；正式 UI 请求由零租户门控保证必带真实有权维度。
+  - 维度与授权：`uf_assess_dimension` / `uf_assess_dimension_auth`（授权对象=分部/人员；**无授权行=仅管理员**［2026-10-22 语义，原为所有人可用］；配置后人员 ID 命中，或人员分部**沿上级链**命中授权分部；分部授权只提供**一级分部**（选择器平铺多选，数据源 `/api/v1/sub-companies/level1`；勾一级=覆盖整条下级分支，服务端链匹配实现，见 14.7/14.8）。接口 `/api/v1/assess-dimensions`。零租户普通用户前端显示引导页（不发业务请求）。详见 `project/能力测评/02-架构设计.md` 第十三、十四节（14.6~14.8）。
+- **「先删后插」的整表覆盖式保存禁止只靠拦截器隔离**：写路径必须显式带 `dimension_id`（delete 加 eq、insert set），
+  否则宽松模式下 delete 跨维度误删（落点：`PaModelServiceImpl` 等 `Pa*` 服务）。
+- **运维钩子（2026-11-21，sql/52）：** 泛微流程 1840 的节点 7143 原挂 `AssessHookAction`（旧模型评价回传）；
+  旧表删除后该钩子会在每次触发时报对象名无效，已 `UPDATE workflowactionset SET isused = 0 WHERE id = 4341` 停用。
+  回滚=置 1（但需同时恢复 `sql/51` 删掉的表，实际不可逆）。
+
+## 岗位能力模型（方案 17）
+
+- **岗位能力模型（2026-11-21，方案 17 · sql/50）：** 能力类别与能力项**按 部门+岗位 各自一套**（不再全局共享），
+  能力项带**权重 %**与**评级主体**（`LEADER` 直接上级 / `RATER360` 360 测评人，二选一），等级（名称/分值/排序/描述）
+  按能力项动态配置（`uf_pa_item_level`）；分值区间（`uf_pa_band`）按岗位定义，判级用 **`[lower, upper)`**。
+  落点：`PaModelServiceImpl` / `PaPostServiceImpl`。旧「等级标准 / 等级分值 / 测评人权重 /
+  类别权重」四套配置**全部删除**（`sql/51` 同步 DROP）。
+- **试跑数据清场 + 首批模型导入（2026-11-21）：** `sql/54-wipe-pa-data.sql` 把 11 张业务表备份为 `*_bak_20261121b`
+  后清空（保留年度/维度/授权/管理员）；随后用 `sql/import-pa-20261121.py` 走正式 API 导入两岗位 ——
+  「数字化推进办公室」下的 **技术人员**（id 13）与 **信息化管理人员**（id 14），维度 3（中达集团），
+  各 5 个能力类别 / 8 个能力项 / 40 条等级 / 5 档区间，权重合计各 100%。等级名称形如「入门/新手」，
+  区间 `[1,2)/[2,3)/[3,4)/[4,5)/[5,+∞)`。导入脚本只调固定接口，源数据见 `sql/pa_sheets-20261121.json`。
+- **旧模型已整体下线（2026-11-21，方案 17 · P3）**：能力类别 / 能力要素 / 能力要素等级 / 组织能力要求 /
+  岗位能力要求 / 人员能力要求 / 能力测评配置 / 外部评分导入 / 智能导入 / 旧测评页与归档 —— 前后端代码、
+  页面路由、`uf_*` 表（`sql/51`）与 8 个 `usp_assess_*` 存储过程全部删除。
+  **「人员岗位映射」也一并下线（同日增补）**：岗位改在发起页当场选，该页/接口/`uf_pa_person_post` 表
+  全部删除（`sql/53` 备份后 DROP）。现存的 4 组菜单：基础数据维护（岗位管理 / 岗位能力模型 / 年度设置）/
+  测评任务发起 / 个人测评报告 / 管理员设置（维度设置 / 管理员配置 / 能力结构导入）。
+
+## 算分与口径
+
+- **算分口径（方案 17 §六）：** 能力项得分 = 直接上级 + 360 测评人（评了该项者）的**算术平均**，未评者**不进分母**；
+  自评**可见但不参与计算**；总得分 = **加权平均** `Σ(能力项得分 × 权重) / Σ(权重)`，四舍五入 2 位；
+  档位按 `[lower, upper)` 命中，等级文案取区间名称。落点：`PaScoreServiceImpl`（唯一算分入口）。
+- **填写页过滤口径（口径 #15）：** 填写页的能力项清单取 `uf_pa_sheet_item.rater_leader / rater_360` 快照，
+  不做实时重算 —— 任务是发起时刻的模型快照。**360 再叠一层指派过滤**（2026-11-23，方案 17 · P9）：
+  `uf_assess_task_rater_item` 里该任务有行就只出分给本人的项（每人链接附 `itemCount`），
+  一行都没有则视为存量任务、按快照评全部 360 项。**新增/老任务的分界在任务级、不在项级** ——
+  否则新任务里没人指派的项会被当成「老口径」派给所有 360。报告侧同理：`RaterEntry.assigned=false`
+  渲染「未分配」，`true` 且无等级文案才是「未评」；`rater_360=0` 的项（只由上级评）一律「未分配」。
+  权重徽标（「权重合计 ≠ 100%」）按整份页面算，说的是岗位模型配得对不对，与本人分到几项无关。
+  直接上级与 360 测评人**必须写文字评语**（口径 #14），
+  个人测评报告**逐人分段实时读** `uf_assess_task_rater.comment`（一人一段、带测评人N 编号），
+  不等全员提交；`uf_pa_sheet.comment_text` 仍在 finish 时合并写入，但页面已不读它（只留作直查/导出）。
+  **测评人编号口径**：直接上级 = 测评人1，360 依次 测评人2..N；明细列头与评语编号一致。
+  姓名只在维度管理员/系统管理员视角返回，被测评人本人（`/reports/my-reports/*`）恒不返回姓名。
+- **自评不阻塞算分（口径 #13）：** 自评未提交不挡算分与出报告，报告里自评列标注「不参与计算」。
+- **年度唯一激活（2026-10-22）：** 同一公司+维度下「进行中」（status=0）年度至多一个。`AssessPeriodService` 的
+  create（新增即激活）与 changeStatus(0)（激活）都会**先自动关闭**同维度其他进行中年度（先关后开以兼容唯一索引），
+  再打开目标；库层兜底为筛选唯一索引 `UX_assess_period_active`（sql/24）。**注（2026-11-21）：** 年度关闭/重开
+  **不再冻结报告快照**（`uf_assess_report_snapshot` 已随 P3 删除），语义由「年度关闭后不再接受新评价、
+  已提交的仍可查看」保证；个人测评报告每次打开直接读 `uf_pa_*`。
+
+## 认证与权限
+
+- **登录：** 泛微 OAuth2 单点登录（weaversso 认证中心，详见 CLAUDE.md「SSO 指针」与 `project/能力测评/02-架构设计.md` 第七节）。授权码换 JWT：`AuthController`（/api/v1/auth/sso/*、/me、/logout）→ `SsoLoginService` → `OaSsoClient` → HrmResource（loginid，status=1 在职）。
+- **鉴权：** `assess.auth.enforced=true`（默认）时业务接口全部要求 `Authorization: Bearer <JWT>`；`JwtAuthFilter` 解析、未认证统一返回 401 JSON。设 false 回退匿名（仅开发调试，禁止公网）。
+- **权限：** 账号与组织权威在泛微端，本系统只读；维度授权已升级为按 JWT 人员身份强制过滤（`UserContext`）。请求级越权：`DimensionContextFilter` 对已登录用户的 `X-Dimension-Id` 按授权表校验，无权维度直接 403（`AssessDimensionService.isAuthorizedForUser`）；无登录身份的内部调用维持宽松。
+- **管理员（2026-10-22 已落地）：** 身份 = 配置超管（`assess.bootstrap-admins`，OA loginid，不可界面删除、用于引导首批管理员）∪ `uf_assess_admin` 表（sql/21，「管理员配置」页维护）。实时查库判定、**不进 JWT**（撤销即时生效，避免 2 小时空窗）。管理员：维度管理接口全放行、顶栏切换器返回全部启用维度、请求级维度校验豁免（即可逐租户查看全部数据；跨租户汇总视图未实现）；`AdminService.requireAdmin()` 是各管理接口统一门。**角色分级（14.9）：**「管理员配置」页与 `/api/v1/assess-admins` 仅超管（`requireSuperAdmin`，纯配置判定）；`/me` 增加 `superAdmin` 字段。详见 `project/能力测评/02-架构设计.md` 第十四节。
+- **维度管理员（2026-11-23，sql/58 合并后；2026-11-25 扩第三条权）：** = `uf_assess_dimension_auth` 里 `auth_type=2` 的人员授权，**不再单独一张表**。判定入口 `AssessDimensionService.isDimensionAdmin(dimensionId, resourceId)`。目前授三条权：① 测评报告里能看见 360 测评人的真实姓名（`PaReportServiceImpl.canSeeRaterName`）；② 维护**当前维度**的年度设置（`AssessPeriodService.requireWritePermission`，方案 B）；③ **能力结构导入**（`PaImportService.requireWritePermission`，2026-11-25 与年度设置同口径放开，写操作 = upload/selectSheets/answer/updatePlan/apply，页面按 `GET /api/v1/pa/import/can-write` 置灰上传区）。**不**给维度本身的增删改与授权配置（`AssessDimensionController` 仍是 `requireAdmin`），也不给管理员名单（`requireSuperAdmin`）。
+- 备用「Ecology 账密校验」方案（`登录密码校验方案.md`）未启用。

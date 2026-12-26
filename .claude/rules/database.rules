@@ -1,0 +1,62 @@
+# 数据库设计（按需读：写 SQL、动表结构、查数据前必读）
+
+**数据库：** SQL Server（与泛微共用，库名 `ecology`）
+
+**业务表（`uf_pa_*`，由 `sql/50-pa-schema.sql` 创建）：**
+
+| 表 | 说明 |
+|----|------|
+| uf_pa_post | 岗位（部门 dept_id + 岗位名/编码/状态/排序；软删） |
+| uf_pa_category | 能力类别（**按岗位各自一套**，`post_id` 归属） |
+| uf_pa_item | 能力项（名称/定义/**权重 %**/**评级主体** rater_leader+rater_360/**主体原文** rater_text/排序/状态；`category_id` 归属） |
+| uf_pa_item_level | 能力项等级（名称/分值/排序/描述，数量动态） |
+| uf_pa_band | 分值区间（按岗位定义 lower/upper + 等级文案，判级用 `[lower, upper)`） |
+| uf_pa_sheet | 测评页（**一人一年一页**，`(period_id, resource_id)` 唯一；头部快照 姓名/部门/岗位/年度）。**封存列（sql/64）**：`seal_status`(0/1) / `seal_time` / `seal_by_loginid` / `seal_by_name` / `sealed_json`（封存那一刻整份报告的 JSON，含姓名，读取时按调用人脱敏） |
+| uf_pa_sheet_item | 测评页能力项行（发起时的模型快照，含 `rater_leader`/`rater_360` 过滤位与 `rater_text` 原文） |
+| uf_pa_rating | 逐项评级（评价人 role=LEADER/RATER360/SELF + item/level + score）；**不含整份评语** |
+
+**平台表（保留）：**
+
+| 表 | 说明 |
+|----|------|
+| uf_assess_dimension | 测评维度（类租户）；原默认维度 id=1 已删除（2026-10-22，sql/22），现存维度从 3 起 |
+| uf_assess_dimension_auth | 维度授权（auth_type 1-分部 2-人员；无授权行=仅管理员） |
+| uf_assess_admin | 系统管理员名单（全局角色，loginid 唯一，物理删除小表，`sql/21`） |
+| uf_assess_period | 年度（同公司+维度「进行中」唯一，`sql/24` 筛选唯一索引） |
+| uf_assess_task | 测评任务（与 `uf_pa_sheet` 多对一；状态/进度/总得分/等级文案；`client_count`=360 人数快照、`rating_count`=有效能力项数快照） |
+| uf_assess_task_rater | 任务评价人（role=LEADER/RATER360/SELF + token + 提交状态 + 草稿 + **整份评语 `comment`**） |
+| uf_assess_task_rater_item | **360 按项指派**（`task_id` / `rater_id` / `item_id`，`UNIQUE(rater_id, item_id)`，`sql/60`）。一人可指多项，故用关系表而非在 rater 表加列。**不进 `TENANT_TABLES`**：租户靠 `task_id` 落地。**存量任务不回填** |
+| uf_push_msg | 泛微站内消息待发队列（`oa-job` 的 `PushMsgJob` 轮询发送） |
+| uf_assess_migration_log | 迁移日志（`sql/NN` 执行记录） |
+
+**已 DROP（2026-11-21，方案 17 · P3 · `sql/51-pa-cleanup.sql`，删前全量备份为 `*_bak_20261121`）：**
+`uf_ability_category` / `uf_ability_element` / `uf_ability_element_level` / `uf_org_ability_req` /
+`uf_position_ability_req(_item/_new)` / `uf_user_ability_req(_item/_new)` / `uf_score_weight` /
+`uf_assess_weight_ability` / `uf_assess_weight_assessor` / `uf_assess_grade_level` / `uf_assess_level_score` /
+`uf_assess_sheet` / `uf_assess_sheet_row` / `uf_assess_sheet_rating` / `uf_assess_sheet_log` /
+`uf_assess_comment` / `uf_assess_report_snapshot` / `uf_assess_external_import_log` / `uf_assess_import_*` /
+`uf_assess_agent_*` 等共 25 张，以及 `uf_assess_task*` 的历史数据（表保留、数据清空）。
+同时 DROP 8 个存储过程：`usp_assess_rate` / `usp_assess_recalc` v8 / `usp_assess_external_score` /
+`usp_assess_external_score_clear` / 等（算分已全部收归 Java `PaScoreServiceImpl`）。
+
+**已作废（不再创建）：** `uf_sso_token`、`uf_jwt_token`——SSO 改走 OAuth2 后 ticket/JWT 均不落库。
+**已作废（未被使用）：** `uf_assessment_task`、`uf_assessment_score`、`uf_sys_config`。
+
+**泛微只读表：** `HrmSubCompany`、`HrmDepartment`、`HrmJobGroups`、`HrmJobActivities`、`HrmJobTitles`、`HrmResource`。
+
+## 建表脚本与清场
+
+- `sql/` 01–53 全部可幂等重跑；`50-pa-schema.sql` 建新模型 8 张表，`51-pa-cleanup.sql` 清旧表，
+  `52-retire-assess-wf-hook.sql` 停用旧流程钩子，`53-drop-pa-person-post.sql` 备份后删掉人员岗位映射表。
+- `54-wipe-pa-data.sql` 是**数据清场脚本**（备份为 `*_bak_20261121b` 后清空 11 张业务表，
+  保留年度/维度/授权/管理员），非 DDL，重跑会让备份表和数据都变空，只在明确要清历史时执行。
+
+## H2 测试库兼容（写测试路径 SQL 前必读）
+
+- `uf_assess_period.year` 是 H2 2.x 保留字，测试 URL 需带 `NON_KEYWORDS=YEAR`（已在 `application-test.yml`）；
+  生产同步/归档原生 SQL 使用 `SYSDATETIME()`，H2 无此函数，经 `schema-test.sql` 末尾 `CREATE ALIAS`
+  映射到测试类 `H2SqlServerFunctions`。新增 SQL Server 专有函数/语法进测试路径时，照此补别名，不要为测试改生产 SQL。
+- 两条实测踩过的细则：① **`ISNULL` 在 H2 没有，字符串兜底一律写 ANSI 的 `COALESCE`**（两者在 SQL Server 上等价），
+  不要指望补别名 —— H2 的 `CREATE ALIAS` **不支持同名重载**，多写一个 `isNull(String,String)` 会让启动脚本整段失败、
+  整个 ApplicationContext 起不来；② 分页/取首行用 `OFFSET … FETCH NEXT` 时**必须带 `ORDER BY`**，
+  SQL Server 缺了报语法错而 H2 容忍，单测抓不到。

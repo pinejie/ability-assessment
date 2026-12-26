@@ -1,0 +1,104 @@
+# 开发命令与项目结构（按需读：构建、跑测试、管理服务、找文件前）
+
+## 常用命令
+
+### 后端（Spring Boot）
+
+```bash
+cd backend
+# 编译（离线环境加 -o）
+~/apache-maven-3.9.16/bin/mvn compile
+
+# 运行（默认端口 8080）——必须走 user service，禁止在聊天会话里直接 mvn spring-boot:run
+# 原因：会话进程树挂在 zd-code.service cgroup 下，该服务每次重启会 SIGTERM 整个 cgroup，
+#      会话里启动的后端会被连带杀掉（2026-10-22 排查确认）。
+# 生产形态（2026-11-16 起）：unit 跑 jar + prod profile，不再 source-run。
+systemctl --user status ability-backend     # 已 enable：开机/登录自启（Linger=yes），Restart=always
+
+# 前台调试（临时跑一下才用这个；mvn 不在 PATH，用绝对路径）
+~/apache-maven-3.9.16/bin/mvn spring-boot:run
+
+# 发布（构建 jar 后必须重启服务才生效——服务跑的是产物不是源码目录）
+# 服务 ExecStart 跑的是 backend/app.jar，不是 target/*.jar：
+# mvn package 会**原地重写** target 里的 jar（同一 inode），正在运行的 JVM 之后懒加载
+# 内部类就会 NoClassDefFoundError（2026-11-22 导入失败的真实现场）。
+# deploy.sh 打包后 cp 到 app.jar.new 再 mv 原子替换，运行中的进程继续持有旧 inode，不受影响。
+# 改 unit 的 ExecStart 前先看这条，别改回 target/ 下那个路径。
+
+# 打包
+~/apache-maven-3.9.16/bin/mvn package
+
+# 运行测试（基线：2026-11-24 P12-b 后全量 360 用例通过）
+~/apache-maven-3.9.16/bin/mvn test
+```
+
+### 数据库脚本
+
+- 执行 DDL（`sql/` 下按序号；脚本自带 GO 分段，52 之前均为幂等可重跑）
+- `54-wipe-pa-data.sql` 是数据清场脚本（非 DDL），重跑会清空业务表，慎用——详见 database.rules
+
+### 前端（Vue 3）
+
+```bash
+cd frontend
+~/.nvm/versions/node/v20.20.2/bin/pnpm install    # 安装依赖
+
+# 开发（端口 3000，host 0.0.0.0，/api 代理到 localhost:8080）——仅本机/内网调试用
+# 禁止在聊天会话里直接 pnpm dev（会被 zd-code 重启连坐杀掉），长驻调试走 systemctl
+# 生产形态（2026-11-16 起）：unit 跑构建产物 dist/ + server/static-server.mjs（零依赖静态服务，
+# /api 流式代理到 8080，SSE 不缓冲）。不再对外暴露 Vite dev server。
+# unit: ~/.config/systemd/user/ability-frontend.service（Restart=always，日志走 journald）
+systemctl --user status ability-frontend
+
+# 临时前台调试才用（pnpm 装在 nvm 下，不在默认 PATH）：
+~/.nvm/versions/node/v20.20.2/bin/pnpm dev
+
+# 构建（先 vue-tsc 类型检查，再 vite build）
+~/.nvm/versions/node/v20.20.2/bin/pnpm build
+
+# 预览
+~/.nvm/versions/node/v20.20.2/bin/pnpm preview
+
+# 代码检查 / 格式化
+~/.nvm/versions/node/v20.20.2/bin/pnpm lint
+~/.nvm/versions/node/v20.20.2/bin/pnpm format
+```
+
+## 项目结构
+
+```
+ability-assessment/
+├── backend/                          # 后端（Spring Boot）
+│   ├── src/
+│   │   ├── main/
+│   │   │   ├── java/com/company/ability/
+│   │   │   │   ├── controller/       # 控制器（/api/v1/...）
+│   │   │   │   ├── service/          # 服务接口
+│   │   │   │   │   └── impl/         # 服务实现
+│   │   │   │   ├── mapper/           # MyBatis-Plus Mapper
+│   │   │   │   ├── entity/           # 数据实体（uf_* 表）
+│   │   │   │   ├── dto/              # 请求对象
+│   │   │   │   └── config/           # 配置类（含 MyBatisPlusConfig 租户拦截）
+│   │   │   └── resources/
+│   │   │       └── application.yml   # 主配置（敏感项见 config-sso.rules）
+│   │   └── test/                     # H2 测试（schema-test.sql；兼容细则见 database.rules）
+│   ├── app.jar                       # 服务实际运行的产物（deploy.sh 原子替换）
+│   ├── config/secret.yml             # 本地敏感配置（gitignore）
+│   └── sql/                          # DDL/迁移脚本，按序号幂等
+├── frontend/                         # 前端（Vue 3 + TS）
+│   ├── src/
+│   │   ├── api/                      # 接口封装（统一走 utils/request.ts）
+│   │   ├── components/               # 通用组件
+│   │   ├── views/                    # 页面
+│   │   ├── router/                   # 路由（含 SSO 守卫）
+│   │   ├── stores/                   # Pinia
+│   │   └── utils/                    # request.ts / PaBandScale.ts 等
+│   ├── server/static-server.mjs      # 生产静态服务（/api 代理 8080）
+│   └── dist/                         # 构建产物（unit 指向这里）
+└── deploy.sh                         # 打包+原子替换 app.jar+重启
+```
+
+## 代码规范速查
+
+- 后端：阿里巴巴 Java 规范；统一响应 `Result`，分页 `PageRequest`/`PageResult`；`BusinessException` + `GlobalExceptionHandler`；禁 `System.out.println`；逻辑删除字段 `deleted`（0/1）
+- 前端：Composition API；组件 PascalCase；TS strict；禁 `any`；请求统一走 `utils/request.ts`；Prettier 格式化

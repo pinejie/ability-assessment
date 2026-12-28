@@ -348,7 +348,7 @@ const doReject = async () => {
     rejectVisible.value = false
     ElMessage.success('已驳回，双方可重新填写')
     // 提交后统一回「我的发展」（待办所在地），用户定稿 2026-12-18
-    router.replace('/m/idp/my')
+    router.replace('/m/idp/todo')
   } finally {
     acting.value = false
   }
@@ -394,7 +394,7 @@ const submitMerge = async () => {
     })
     ElMessage.success('合并完成，计划已生效')
     // 提交后统一回「我的发展」（待办所在地），用户定稿 2026-12-18
-    router.replace('/m/idp/my')
+    router.replace('/m/idp/todo')
   } finally {
     submitting.value = false
   }

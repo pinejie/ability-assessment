@@ -616,7 +616,7 @@ const submit = async () => {
     })
     ElMessage.success('发展计划已提交')
     // 提交后统一回「我的发展」（待办所在地），用户定稿 2026-12-18
-    router.replace('/m/idp/my')
+    router.replace('/m/idp/todo')
   } catch (e) {
     // 提交失败：页面仍可编辑，恢复自动暂存
     autosaveStopped = false

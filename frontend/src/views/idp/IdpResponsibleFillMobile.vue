@@ -109,7 +109,7 @@ const submit = async () => {
   try {
     await submitIdpResponsibleReview({ planId: planId.value, triggerId: triggerId.value, items })
     ElMessage.success('复盘确认已提交')
-    router.replace('/m/idp/my')
+    router.replace('/m/idp/todo')
   } finally {
     submitting.value = false
   }

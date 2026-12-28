@@ -303,10 +303,9 @@ const routes: RouteRecordRaw[] = [
     meta: { title: '人才发展', bare: true },
   },
   {
+    // 我的计划（旧路由）：2027-01 挂壳版平移到 /m/idp/my-plans，老链接重定向跟上
     path: '/m/idp/my-plan',
-    name: 'IdpMyPlanMobile',
-    component: () => import('@/views/idp/IdpMyPlanMobile.vue'),
-    meta: { title: '我的计划', bare: true },
+    redirect: '/m/idp/my-plans',
   },
   {
     path: '/m/idp/plan/:id',
@@ -354,20 +353,54 @@ const routes: RouteRecordRaw[] = [
     meta: { title: '任务复盘确认', bare: true },
   },
   {
+    // 下属计划（旧路由）：2027-01 挂壳版平移到 /m/idp/sub-plans，老链接重定向跟上
     path: '/m/idp/supervisor',
-    name: 'IdpSupervisorMobile',
-    component: () => import('@/views/idp/IdpSupervisorMobile.vue'),
-    meta: { title: '下属计划', bare: true },
+    redirect: '/m/idp/sub-plans',
   },
   {
-    // 我的发展（移动版，2026-12-18）：与 PC /idp/my 同一接口、同一三块内容
+    // 我的发展（移动版，2026-12-18 三 tab 页）：2027-01 导航壳定稿后废弃，
+    // 老链接/旧推送落点 302 到新待办首页（待办内容原样独立成页）
     path: '/m/idp/my',
-    name: 'IdpMyDevelopmentMobile',
-    component: () => import('@/views/idp/IdpMyDevelopmentMobile.vue'),
-    meta: { title: '我的发展', bare: true },
+    redirect: '/m/idp/todo',
   },
   {
-    // 发起计划页（移动版，2026-12-18 由弹窗改跳转）：提交成功回人才发展列表页
+    // 待办首页（2027-01 导航壳 M0a）：原 /m/idp/my 待办 tab 独立成页，壳的默认落点
+    path: '/m/idp/todo',
+    name: 'IdpTodoMobile',
+    component: () => import('@/views/idp/IdpTodoMobile.vue'),
+    meta: { title: '待办', bare: true },
+  },
+  {
+    // 我的计划（2027-01 挂壳，原 /m/idp/my-plan 版式平移）：与我的复盘构成「我的」tab
+    path: '/m/idp/my-plans',
+    name: 'IdpMyPlansMobile',
+    component: () => import('@/views/idp/IdpMyPlansMobile.vue'),
+    meta: { title: '我的计划', bare: true },
+  },
+  {
+    // 我的复盘（2027-01 新建）：对齐 PC /idp/my-reviews（年份+进度监控内容，compact+hideTrack）
+    path: '/m/idp/my-reviews',
+    name: 'IdpMyReviewsMobile',
+    component: () => import('@/views/idp/IdpMyReviewsMobile.vue'),
+    meta: { title: '我的复盘', bare: true },
+  },
+  {
+    // 下属的计划（2027-01 挂壳，原 /m/idp/supervisor 口径平移）
+    path: '/m/idp/sub-plans',
+    name: 'IdpSubPlansMobile',
+    component: () => import('@/views/idp/IdpSubPlansMobile.vue'),
+    meta: { title: '下属的计划', bare: true },
+  },
+  {
+    // 下属的复盘（2027-01 新建）：对齐 PC /idp/sub-reviews（下属 chips+年份，只读）
+    path: '/m/idp/sub-reviews',
+    name: 'IdpSubReviewsMobile',
+    component: () => import('@/views/idp/IdpSubReviewsMobile.vue'),
+    meta: { title: '下属的复盘', bare: true },
+  },
+  {
+    // 发起计划页（2027-01 重构对齐 PC plan-initiate：新入职列表+行内发起；
+    // ?relaunch= 与旧直链仍进整页表单模式）
     path: '/m/idp/initiate',
     name: 'IdpInitiateMobilePage',
     component: () => import('@/views/idp/IdpInitiateMobilePage.vue'),
@@ -432,8 +465,27 @@ router.beforeEach((to) => {
       return { name: 'IdpResponsibleFillMobile', params: to.params, query: to.query, replace: true }
     }
     if (to.name === 'IdpMyDevelopment') {
-      // 2026-12-18 我的发展已有移动版，直接同名映射
-      return { name: 'IdpMyDevelopmentMobile', query: to.query, replace: true }
+      // 2027-01 我的发展三 tab 页废弃：手机开 PC /idp/my 直接落新待办首页
+      return { name: 'IdpTodoMobile', query: to.query, replace: true }
+    }
+    if (to.name === 'IdpTodo') {
+      // 2027-01 IDP 独立菜单待办：手机换到壳的待办首页
+      return { name: 'IdpTodoMobile', query: to.query, replace: true }
+    }
+    if (to.name === 'IdpMyPlans') {
+      return { name: 'IdpMyPlansMobile', query: to.query, replace: true }
+    }
+    if (to.name === 'IdpMyReviews') {
+      return { name: 'IdpMyReviewsMobile', query: to.query, replace: true }
+    }
+    if (to.name === 'IdpSubPlans') {
+      return { name: 'IdpSubPlansMobile', query: to.query, replace: true }
+    }
+    if (to.name === 'IdpSubReviews') {
+      return { name: 'IdpSubReviewsMobile', query: to.query, replace: true }
+    }
+    if (to.name === 'IdpPlanInitiate') {
+      return { name: 'IdpInitiateMobilePage', query: to.query, replace: true }
     }
   }
   if (to.meta.public || (getToken() && !isAuthExpired())) {

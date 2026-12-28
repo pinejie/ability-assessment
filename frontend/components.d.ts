@@ -54,6 +54,7 @@ declare module 'vue' {
     IdpInitiateDialog: typeof import('./src/components/idp/IdpInitiateDialog.vue')['default']
     IdpInitiateForm: typeof import('./src/components/idp/IdpInitiateForm.vue')['default']
     IdpLampBand: typeof import('./src/components/idp/IdpLampBand.vue')['default']
+    IdpMobileTabbar: typeof import('./src/components/idp/IdpMobileTabbar.vue')['default']
     IdpMyPlanTable: typeof import('./src/components/idp/IdpMyPlanTable.vue')['default']
     IdpOwnerSearch: typeof import('./src/components/idp/IdpOwnerSearch.vue')['default']
     IdpPlanDetailBody: typeof import('./src/components/idp/IdpPlanDetailBody.vue')['default']

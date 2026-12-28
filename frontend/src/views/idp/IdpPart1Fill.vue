@@ -39,10 +39,15 @@
                        style="width: 280px" @change="onPostPicked">
               <el-option v-for="p in postOptions" :key="p.id"
                          :label="postLabel(p)" :value="p.id" />
+              <!-- 手填通道二（v0.3.6）：不关联测评模型，整页手填 -->
+              <el-option label="不选岗位，直接手工填写" :value="0" />
             </el-select>
           </div>
           <template v-else>
-            <p v-if="paPostId" class="idp-post-hint">
+            <p v-if="manualPost" class="idp-post-hint">
+              未关联测评模型：能力项手工填写，目标等级为固定五档。
+            </p>
+            <p v-else-if="paPostId" class="idp-post-hint">
               测评岗位：{{ paPostName }}（能力项来自该岗位的能力模型）
             </p>
             <div v-for="(item, i) in items" :key="i" class="idp-item-row">
@@ -66,16 +71,19 @@
                 <span class="idp-item-current">
                   当前：{{ item.itemId === 0 ? '暂无' : (item.currentLevelName || '暂无') }}
                 </span>
-                <el-select v-if="paItems.length" v-model="item.targetLevelName"
+                <!-- 手填行（itemId===0）：固定五档下拉（v0.3.6，显示/落库均汉字，与测评项一致）；
+                     测评行：该岗位模型档位 -->
+                <el-select v-if="item.itemId === 0 || !paItems.length" v-model="item.targetLevelName"
+                           placeholder="目标等级（必填）" style="width: 150px"
+                           :disabled="item.itemId === null">
+                  <el-option v-for="lv in FIXED_LEVELS" :key="lv" :label="lv" :value="lv" />
+                </el-select>
+                <el-select v-else v-model="item.targetLevelName"
                            placeholder="目标等级（必填）" style="width: 150px"
                            :disabled="item.itemId === null">
                   <el-option v-for="l in levelsOf(item)" :key="l.levelId"
                              :label="l.levelName" :value="l.levelName" />
                 </el-select>
-                <!-- 无模型（Q-1）：没有档位可选，目标等级退化为文本输入，后端只存名称 -->
-                <el-input v-else v-model="item.targetLevelName" placeholder="目标等级（必填）"
-                          maxlength="50" style="width: 150px"
-                          :disabled="item.itemId === null" />
                 <el-button link type="danger" @click="items.splice(i, 1)">删除</el-button>
               </div>
               <!-- 行内即时防重提示（§3.6）：红字不锁提交，提交时仍会拦 + 后端再拦 -->
@@ -139,6 +147,15 @@ const paItems = ref<IdpPaItemRow[]>([])
 const paPostId = ref<number | null>(null)
 const paPostName = ref('')
 
+/** 手填岗位通道（v0.3.6）：岗位下拉选了「不选岗位，直接手工填写」，整页与模型脱钩 */
+const manualPost = ref(false)
+
+/**
+ * 手填行目标等级固定五档（v0.3.6）：全公司统一主档位（按 uf_pa_item_level 占比与
+ * sort 序核实 2026-12-26），显示/落库均汉字，与测评项 target_level_name 口径一致。
+ */
+const FIXED_LEVELS = ['入门/新手', '胜任/熟手', '精进/能手', '引领/高手', '开创/专家']
+
 /** 自动匹配失败时的岗位下拉：该部门 + 全公司通用岗位（与自动匹配同口径） */
 const postOptions = ref<PaPostVO[]>([])
 const pickedPostId = ref<number | null>(null)
@@ -148,7 +165,8 @@ const items = ref<Row[]>([])
 const submitting = ref(false)
 
 /** 能力项候选是否就绪（自动匹配成功 或 上级已选岗位） */
-const needPostPick = computed(() => !paPostId.value && !paItems.value.length)
+/** 岗位是否待定：自动匹配、上级选了真实岗位、或选了手填通道后都不再拦 */
+const needPostPick = computed(() => !paPostId.value && !manualPost.value && !paItems.value.length)
 
 const postLabel = (p: PaPostVO) =>
   p.departmentName ? `${p.departmentName} · ${p.postName}` : `${p.postName}（通用）`
@@ -188,6 +206,17 @@ const loadModelItems = async (postId: number, postName: string) => {
 }
 
 const onPostPicked = async (postId: number) => {
+  // 手填岗位通道：不加载模型（paItems 保持为空），行渲染走手填分支
+  if (postId === 0) {
+    manualPost.value = true
+    paPostId.value = null
+    paPostName.value = ''
+    paItems.value = []
+    items.value = []
+    addRow()
+    return
+  }
+  manualPost.value = false
   const post = postOptions.value.find(p => p.id === postId)
   if (!post) return
   await loadModelItems(postId, post.postName)
@@ -245,13 +274,9 @@ const onItemPicked = async (i: number) => {
   // 等级候选已随接口 15 / 模型接口带出（levelsOf 读取），无需再调接口 16
 }
 
-/** 手填行的目标等级档位：候选就绪时沿用该岗位模型档位（档位按模型统一，取第一项） */
-const manualLevels = computed<IdpLevelRow[]>(() => paItems.value[0]?.levels ?? [])
-
+/** 测评行的目标等级档位（该岗位模型）；手填行已改固定五档（FIXED_LEVELS），不再借模型档位 */
 const levelsOf = (row: Row): IdpLevelRow[] =>
-  row.itemId === 0
-    ? manualLevels.value
-    : paItems.value.find(c => c.itemId === row.itemId)?.levels ?? []
+  paItems.value.find(c => c.itemId === row.itemId)?.levels ?? []
 
 /** 行内防重提示（§3.6）：与其它行手填名重复 → 定位到第几行 */
 const dupHint = (i: number): string => {

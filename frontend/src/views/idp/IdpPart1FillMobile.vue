@@ -41,10 +41,15 @@
             <option v-for="p in postOptions" :key="p.id" :value="p.id">
               {{ postLabel(p) }}
             </option>
+            <!-- 手填通道二（v0.3.6）：不关联测评模型，整页手填 -->
+            <option :value="0">不选岗位，直接手工填写</option>
           </select>
         </template>
         <template v-else>
-          <p v-if="paPostId" class="m-idp-tip">测评岗位：{{ paPostName }}（能力项来自该岗位的能力模型）</p>
+          <p v-if="manualPost" class="m-idp-tip">
+            未关联测评模型：能力项手工填写，目标等级为固定五档。
+          </p>
+          <p v-else-if="paPostId" class="m-idp-tip">测评岗位：{{ paPostName }}（能力项来自该岗位的能力模型）</p>
           <div v-for="(item, i) in items" :key="i" class="m-idp-item-row">
             <template v-if="paItems.length">
               <select v-model="item.itemId" class="m-idp-native-select"
@@ -64,7 +69,21 @@
                    maxlength="200" :placeholder="paItems.length ? '填写能力项名称（≤200字）' : '填写能力项名称'"
                    :aria-label="`能力项 ${i + 1} 名称`">
             <p class="m-idp-item-current">当前：{{ item.itemId === 0 ? '暂无' : (item.currentLevelName || '暂无') }}</p>
-            <template v-if="levelsOf(item).length">
+            <!-- 手填行（itemId===0）/无模型：固定五档下拉（v0.3.6，显示/落库均汉字）；
+                 测评行：该岗位模型档位 -->
+            <template v-if="item.itemId === 0 || !paItems.length">
+              <div class="m-idp-item-line2">
+                目标等级：
+                <select v-model="item.targetLevelName" class="m-idp-native-select"
+                        :aria-label="`能力项 ${i + 1} 目标等级`">
+                  <option :value="''" disabled>选择目标等级（必填）</option>
+                  <option v-for="lv in FIXED_LEVELS" :key="lv" :value="lv">
+                    {{ lv }}
+                  </option>
+                </select>
+              </div>
+            </template>
+            <template v-else-if="levelsOf(item).length">
               <div class="m-idp-item-line2">
                 目标等级：
                 <select v-model="item.targetLevelName" class="m-idp-native-select"
@@ -74,15 +93,6 @@
                     {{ l.levelName }}
                   </option>
                 </select>
-              </div>
-            </template>
-            <!-- 无模型（Q-1）：没有档位可选，目标等级退化为文本输入 -->
-            <template v-else>
-              <div class="m-idp-item-line2">
-                目标等级：
-                <input v-model="item.targetLevelName" class="m-idp-native-input"
-                       maxlength="50" placeholder="填写目标等级（必填）"
-                       :aria-label="`能力项 ${i + 1} 目标等级`">
               </div>
             </template>
             <p v-if="dupHint(i) || candidateHint(i)" class="m-idp-row-err">
@@ -145,6 +155,15 @@ const paItems = ref<IdpPaItemRow[]>([])
 const paPostId = ref<number | null>(null)
 const paPostName = ref('')
 
+/** 手填岗位通道（v0.3.6）：岗位下拉选了「不选岗位，直接手工填写」，整页与模型脱钩 */
+const manualPost = ref(false)
+
+/**
+ * 手填行目标等级固定五档（v0.3.6）：全公司统一主档位（按 uf_pa_item_level 占比与
+ * sort 序核实 2026-12-26），显示/落库均汉字，与测评项 target_level_name 口径一致。
+ */
+const FIXED_LEVELS = ['入门/新手', '胜任/熟手', '精进/能手', '引领/高手', '开创/专家']
+
 /** 自动匹配失败时的岗位下拉：该部门 + 全公司通用岗位（与自动匹配同口径） */
 const postOptions = ref<PaPostVO[]>([])
 const pickedPostId = ref<number | null>(null)
@@ -154,7 +173,8 @@ const items = ref<Row[]>([])
 const submitting = ref(false)
 
 /** 能力项候选是否就绪（自动匹配成功 或 上级已选岗位） */
-const needPostPick = computed(() => !paPostId.value && !paItems.value.length)
+/** 岗位是否待定：自动匹配、上级选了真实岗位、或选了手填通道后都不再拦 */
+const needPostPick = computed(() => !paPostId.value && !manualPost.value && !paItems.value.length)
 
 const postLabel = (p: PaPostVO) =>
   p.departmentName ? `${p.departmentName} · ${p.postName}` : `${p.postName}（通用）`
@@ -164,13 +184,9 @@ const addRow = () => {
   items.value.push({ itemId: paItems.value.length ? null : 0, itemName: '' })
 }
 
-/** 手填行的目标等级档位：候选就绪时沿用该岗位模型档位（档位按模型统一，取第一项） */
-const manualLevels = computed<IdpLevelRow[]>(() => paItems.value[0]?.levels ?? [])
-
+/** 测评行的目标等级档位（该岗位模型）；手填行已改固定五档（FIXED_LEVELS），不再借模型档位 */
 const levelsOf = (row: Row): IdpLevelRow[] =>
-  row.itemId === 0
-    ? manualLevels.value
-    : paItems.value.find(c => c.itemId === row.itemId)?.levels ?? []
+  paItems.value.find(c => c.itemId === row.itemId)?.levels ?? []
 
 /** 行内防重提示（§3.6）：与其它行手填名重复 → 定位到第几行 */
 const dupHint = (i: number): string => {
@@ -222,6 +238,17 @@ const loadModelItems = async (postId: number, postName: string) => {
 }
 
 const onPostPicked = async () => {
+  // 手填岗位通道：不加载模型（paItems 保持为空），行渲染走手填分支
+  if (pickedPostId.value === 0) {
+    manualPost.value = true
+    paPostId.value = null
+    paPostName.value = ''
+    paItems.value = []
+    items.value = []
+    addRow()
+    return
+  }
+  manualPost.value = false
   const post = postOptions.value.find(p => p.id === pickedPostId.value)
   if (!post) return
   await loadModelItems(post.id, post.postName)

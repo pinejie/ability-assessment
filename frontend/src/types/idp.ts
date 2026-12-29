@@ -233,8 +233,8 @@ export interface IdpMyDraft {
   authorRole: 1 | 2
   /** null = 未提交过（可编辑）；非 null = 已提交（撤回后可再编辑） */
   submitTime?: string
-  /** R8：撤回是否还可用 */
-  withdrawUsed: boolean
+  /** 2027-01：合并生效前（状态 1/2）可撤回重编，不限次数；终稿后 false */
+  canWithdraw: boolean
   items: IdpDraftItemRow[]
   /** 能力项级暂存（2026-12-19）：按能力项保存的半成品 */
   caches?: IdpDraftCacheGroup[]

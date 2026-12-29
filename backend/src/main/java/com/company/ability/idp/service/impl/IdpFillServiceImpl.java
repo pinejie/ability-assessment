@@ -83,7 +83,7 @@ public class IdpFillServiceImpl implements IdpFillService {
     @Transactional(rollbackFor = Exception.class)
     public void submitPart1(Long planId, IdpFillDTO.Part1Request req) {
         LoginUser user = requireLogin();
-        IdpPlan plan = requirePlan(planId);
+        IdpPlan plan = requirePlanForUpdate(planId);
         requireLeader(plan, user, "第一部分");
         requireStatus(plan, IdpPlanServiceImpl.ST_DRAFT_HR, "第一部分");
 
@@ -287,7 +287,10 @@ public class IdpFillServiceImpl implements IdpFillService {
                     g.setItems(parseDraftItems(c.getDetailJson()));
                     return g;
                 }).toList());
-        vo.setWithdrawUsed(withdrawCount(planId, role) > 0);
+        // 2027-01：合并生效前（状态 1/2）可反复撤回；终稿后不可撤回
+        vo.setCanWithdraw(plan.getStatus() != null
+                && (plan.getStatus() == IdpPlanServiceImpl.ST_BOTH_FILLING
+                        || plan.getStatus() == IdpPlanServiceImpl.ST_MERGING));
 
         // 填写基础信息：能力项清单来自第一部分（双方共用同一份）
         vo.setPlanItems(planItemMapper.selectList(new LambdaQueryWrapper<IdpPlanItem>()
@@ -352,7 +355,7 @@ public class IdpFillServiceImpl implements IdpFillService {
     @Transactional(rollbackFor = Exception.class)
     public void submitDraft(Long planId, IdpFillDTO.DraftRequest req) {
         LoginUser user = requireLogin();
-        IdpPlan plan = requirePlan(planId);
+        IdpPlan plan = requirePlanForUpdate(planId);
         int role = resolveDraftRole(plan, user);
         requireStatus(plan, IdpPlanServiceImpl.ST_BOTH_FILLING, "发展计划草稿");
 
@@ -412,7 +415,7 @@ public class IdpFillServiceImpl implements IdpFillService {
     @Transactional(rollbackFor = Exception.class)
     public LocalDateTime cacheDraftItem(Long planId, IdpFillDTO.DraftCacheRequest req) {
         LoginUser user = requireLogin();
-        IdpPlan plan = requirePlan(planId);
+        IdpPlan plan = requirePlanForUpdate(planId);
         int role = resolveDraftRole(plan, user);
         requireStatus(plan, IdpPlanServiceImpl.ST_BOTH_FILLING, "暂存");
 
@@ -534,9 +537,11 @@ public class IdpFillServiceImpl implements IdpFillService {
     @Transactional(rollbackFor = Exception.class)
     public void withdrawDraft(Long planId) {
         LoginUser user = requireLogin();
-        IdpPlan plan = requirePlan(planId);
+        IdpPlan plan = requirePlanForUpdate(planId);
         int role = resolveDraftRole(plan, user);
-        requireStatus(plan, IdpPlanServiceImpl.ST_BOTH_FILLING, "撤回");
+        // 2027-01 用户定：合并生效前（状态 1 双方填写中 / 2 待合并）都可撤回重编，不限次数；
+        // 终稿生效（状态 3）后被 requireStatusIn 拦下——锁行保证与 merge 串行
+        requireStatusIn(plan, "撤回", IdpPlanServiceImpl.ST_BOTH_FILLING, IdpPlanServiceImpl.ST_MERGING);
 
         IdpDraft draft = draftMapper.selectOne(new LambdaQueryWrapper<IdpDraft>()
                 .eq(IdpDraft::getPlanId, planId)
@@ -544,10 +549,7 @@ public class IdpFillServiceImpl implements IdpFillService {
         if (draft == null) {
             throw new BusinessException(IdpPlanServiceImpl.ERR_STATE_ILLEGAL, "您还没有提交过发展计划草稿");
         }
-        if (withdrawCount(planId, role) > 0) {
-            throw new BusinessException(IdpPlanServiceImpl.ERR_STATE_ILLEGAL, "撤回限一次，本轮已使用");
-        }
-        // 撤回 = 删除快照回到「未提交」；留痕靠 log（R8）。删除而非清空：UI 上「未提交」
+        // 撤回 = 删除快照回到「未提交」；留痕靠 log。删除而非清空：UI 上「未提交」
         // 与「提交后撤回」的填写页没有区别，保留行反而要额外维护一个空快照态。
         draftMapper.deleteById(draft.getId());
         writeLog(planId, "撤回草稿", user.resourceId(),
@@ -558,19 +560,8 @@ public class IdpFillServiceImpl implements IdpFillService {
                         + " WHERE id = ? AND status = 2", planId);
     }
 
-    /** 撤回次数：从 log 数动作（R8「驳回后重新计」由此天然成立） */
-    private int withdrawCount(Long planId, int role) {
-        IdpPlan plan = planMapper.selectById(planId);
-        // draft 行撤回时已删，不能用 author_resource_id 反查——角色到人从主表推。
-        // 只数最近一次驳回之后的（R9：驳回=新一轮填写，撤回次数重新计）。
-        Long actorId = role == ROLE_SELF ? plan.getResourceId() : plan.getLeaderResourceId();
-        Integer count = jdbc.queryForObject(
-                "SELECT COUNT(*) FROM uf_idp_log WHERE plan_id = ? AND action = '撤回草稿' AND actor_id = ?"
-                        + " AND id > COALESCE((SELECT MAX(id) FROM uf_idp_log"
-                        + " WHERE plan_id = ? AND action = '驳回'), 0)",
-                Integer.class, planId, actorId, planId);
-        return count == null ? 0 : count;
-    }
+    /** 撤回次数已不再限制（2027-01：合并生效前可反复撤回）；保留方法待删除——当前无调用方 */
+    // withdrawCount 已删除（原 R8「每人限一次」计数）
 
     // ================================================================ 驳回（R9）
 
@@ -578,7 +569,7 @@ public class IdpFillServiceImpl implements IdpFillService {
     @Transactional(rollbackFor = Exception.class)
     public void reject(Long planId, IdpFillDTO.RejectRequest req) {
         LoginUser user = requireLogin();
-        IdpPlan plan = requirePlan(planId);
+        IdpPlan plan = requirePlanForUpdate(planId);
         requireLeader(plan, user, "驳回");
         requireStatus(plan, IdpPlanServiceImpl.ST_MERGING, "驳回");
 
@@ -657,7 +648,7 @@ public class IdpFillServiceImpl implements IdpFillService {
     @Transactional(rollbackFor = Exception.class)
     public void merge(Long planId, IdpFillDTO.MergeRequest req) {
         LoginUser user = requireLogin();
-        IdpPlan plan = requirePlan(planId);
+        IdpPlan plan = requirePlanForUpdate(planId);
         requireLeader(plan, user, "合并");
         requireStatus(plan, IdpPlanServiceImpl.ST_MERGING, "合并");
         if (req.getItems().isEmpty()) {
@@ -807,6 +798,23 @@ public class IdpFillServiceImpl implements IdpFillService {
         return plan;
     }
 
+    /**
+     * 锁版 requirePlan（2027-01 填报/合并并发控制）：写路径（提交/撤回/合并/驳回）统一先经此
+     * 取计划——UPDLOCK 行锁住到事务结束，把「校验状态」与「写入」变成原子。
+     * 合并持锁期间用户提交/撤回会等锁，拿到后校验状态即报「终稿已生效」类错误；反之亦然。
+     */
+    private IdpPlan requirePlanForUpdate(Long planId) {
+        IdpPlan plan = planMapper.selectByIdForUpdate(planId);
+        if (plan == null) {
+            throw new BusinessException(IdpPlanServiceImpl.ERR_NOT_FOUND, "计划不存在");
+        }
+        if (plan.getDeleted() != null && plan.getDeleted() == 1) {
+            throw new BusinessException(IdpPlanServiceImpl.ERR_NOT_FOUND, "计划不存在");
+        }
+        IdpPlanServiceImpl.switchToPlanDimension(plan);
+        return plan;
+    }
+
     /** T1/T3 的「仅限上级」：不是 leader 本人直接 40903（HR 也不行——合并是上级的活） */
     private void requireLeader(IdpPlan plan, LoginUser user, String what) {
         if (!user.resourceId().equals(plan.getLeaderResourceId())) {
@@ -819,6 +827,16 @@ public class IdpFillServiceImpl implements IdpFillService {
             throw new BusinessException(IdpPlanServiceImpl.ERR_STATE_ILLEGAL,
                     "当前状态不允许" + what + "（计划状态 " + statusName(plan.getStatus()) + "）");
         }
+    }
+
+    /** 多状态版校验（2027-01：撤回放宽到「合并生效前」= 状态 1 或 2 均可） */
+    private void requireStatusIn(IdpPlan plan, String what, int... allowed) {
+        int st = plan.getStatus() == null ? -1 : plan.getStatus();
+        for (int a : allowed) {
+            if (st == a) return;
+        }
+        throw new BusinessException(IdpPlanServiceImpl.ERR_STATE_ILLEGAL,
+                "当前状态不允许" + what + "（计划状态 " + statusName(plan.getStatus()) + "）");
     }
 
     private static String joinPlaceholders(int n) {

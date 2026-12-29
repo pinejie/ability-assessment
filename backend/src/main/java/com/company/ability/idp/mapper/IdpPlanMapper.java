@@ -24,4 +24,16 @@ public interface IdpPlanMapper extends BaseMapper<IdpPlan> {
     @InterceptorIgnore(tenantLine = "true")
     @Select("SELECT * FROM uf_idp_plan WHERE id = #{id}")
     IdpPlan selectByIdIgnoreTenant(@Param("id") Long id);
+
+    /**
+     * 按 ID 查计划并加更新行锁（2027-01 填报/合并并发控制）。
+     *
+     * <p>SQL Server {@code UPDLOCK, ROWLOCK}：事务内锁住该行直到提交/回滚。
+     * 只阻塞其它 UPDLOCK/XLOCK 请求（即其它写操作），普通 SELECT 不受影响。
+     * 写路径（提交草稿/撤回/合并/驳回/第一部分/暂存）统一先经此取计划，
+     * 把「校验状态」与「写入」变成原子，防止查完状态后被并发操作抢先改状态。</p>
+     */
+    @InterceptorIgnore(tenantLine = "true")
+    @Select("SELECT * FROM uf_idp_plan WITH (UPDLOCK, ROWLOCK) WHERE id = #{id}")
+    IdpPlan selectByIdForUpdate(@Param("id") Long id);
 }

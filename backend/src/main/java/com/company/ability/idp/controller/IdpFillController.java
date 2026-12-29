@@ -56,7 +56,7 @@ public class IdpFillController {
         return Result.success("已保存本项", fillService.cacheDraftItem(id, req));
     }
 
-    @Operation(summary = "撤回草稿（R8：每人限一次，仅双方填写中）")
+    @Operation(summary = "撤回草稿（2027-01：合并生效前可撤回，不限次数）")
     @PostMapping("/{id}/draft/withdraw")
     public Result<Void> withdrawDraft(@PathVariable Long id) {
         fillService.withdrawDraft(id);

@@ -23,10 +23,10 @@
         v-if="draft.submitTime && !editing"
         icon="success"
         title="发展计划已提交"
-        :sub-title="`提交于 ${fmt(draft.submitTime)}；${draft.withdrawUsed ? '撤回已用过，不可再撤回' : '在进入合并前可撤回一次重新编辑'}`"
+        :sub-title="`提交于 ${fmt(draft.submitTime)}；${draft.canWithdraw === false ? '终稿已生效，不可再修改' : '合并生效前可撤回重新编辑'}`"
       >
         <template #extra>
-          <el-button v-if="!draft.withdrawUsed" :loading="acting" @click="withdraw">
+          <el-button v-if="draft.canWithdraw !== false" :loading="acting" @click="withdraw">
             撤回重新编辑
           </el-button>
           <el-button @click="router.replace(`/idp/plans/${planId}`)">返回详情</el-button>

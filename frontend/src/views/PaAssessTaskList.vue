@@ -162,8 +162,20 @@
                   页面必须照抄原文。原文为空（手工新增/老数据）显示「—」，不按
                   rater_leader/rater_360 反推：反推出来的「360 测评人」看着像原文，其实是系统编的。
                 -->
-                <el-table-column label="评价主体" width="180" show-overflow-tooltip>
-                  <template #default="{ row }">{{ row.raterText || '—' }}</template>
+                <el-table-column label="评价主体" width="200" show-overflow-tooltip>
+                  <template #default="{ row }">
+                    {{ row.raterText || '—' }}
+                    <!--
+                      特殊来源徽标（2026-12-29）：这行的测评人是系统按组织关系带出来的
+                      （分管领导=部门矩阵、下属=直接下属），HR 一眼知道预填的依据。
+                    -->
+                    <el-tag
+                      v-if="raterSourceLabel(row.raterSource)"
+                      size="small"
+                      type="warning"
+                      class="rater-source-tag"
+                    >{{ raterSourceLabel(row.raterSource) }}</el-tag>
+                  </template>
                 </el-table-column>
                 <el-table-column label="测评人" min-width="420">
                   <template #default="{ row }">
@@ -316,6 +328,18 @@
         </el-table-column>
       </el-table>
       <!--
+        直接上级被合并的说明（2026-12-29）：360 名单里勾了上级时，发起侧自动把他的项
+        并进上级评价链接。用 info 级而不是 toast —— HR 需要知道「少了一位 360 是正常的」。
+      -->
+      <el-alert
+        v-if="result.leaderMergedNotice"
+        class="result-warning"
+        type="info"
+        :closable="false"
+        show-icon
+        :title="result.leaderMergedNotice"
+      />
+      <!--
         漏发说明单独一块、放在链接表格下面而不是只弹一条 toast：
         toast 会消失，而「这几个人没收到消息，得手工转达」是需要当场处理的事，
         用户往往还要照着这份名单去复制链接。
@@ -345,7 +369,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
@@ -421,7 +445,17 @@ interface Rater360Row {
   categoryName: string | null
   /** 评价主体说明原文（岗位模型里的写法）；没填为 null，页面显示「—」 */
   raterText: string | null
+  /** 特殊 360 来源（sql/89）：0=无 1=分管领导 2=下属 3=两者，只用于徽标显示 */
+  raterSource: number
   resourceIds: number[]
+}
+
+/** 来源徽标文案：标记不为 0 时显示在评价主体原文旁边 */
+const raterSourceLabel = (source: number): string => {
+  if (source === 1) return '分管领导'
+  if (source === 2) return '下属'
+  if (source === 3) return '分管领导+下属'
+  return ''
 }
 
 const form = reactive({
@@ -658,9 +692,18 @@ const onYearChange = () => {
 const onTargetChange = async (resourceId: number | null) => {
   clearLeader()
   post.value = null
+  // 换被测人时岗位还没选，不会触发 onPostChange；但推荐人依赖被测人（分管领导/下属按他算），
+  // 先选岗位后换人的顺序里岗位要重新拉 —— 置空前记住旧岗位（岗位候选会随部门收窄，
+  // 新部门下旧岗位不在候选里时这条重拉结果会被丢弃，行为与旧版一致）
+  const previousPostId = form.postId
   form.postId = null
   resetRater360()
   targetDeptId.value = resourceOptions.value.find(r => r.id === resourceId)?.departmentId ?? null
+  if (previousPostId
+      && postChoices.value.some(p => p.id === previousPostId)) {
+    form.postId = previousPostId
+    await onPostChange(previousPostId)
+  }
   if (!resourceId) {
     return
   }
@@ -688,18 +731,31 @@ const onPostChange = async (postId: number | null) => {
   }
   postLoading.value = true
   try {
-    post.value = await getPaPost(postId)
+    // 带上被测人：分管领导/下属类 360 项要按他的部门矩阵和下属关系算推荐人（2026-12-29）
+    post.value = await getPaPost(postId, form.resourceId ?? undefined)
   } catch {
     post.value = null
   } finally {
     postLoading.value = false
+  }
+  // 推荐人先记进 knownPeople：remote 下拉只渲染当次搜索结果，不记的话
+  // 预填进去的 id 在标签上会退化成裸工号（与「套用到全部项」的坑同源）
+  for (const item of post.value?.rater360Items ?? []) {
+    const ids = item.suggestedResourceIds ?? []
+    const names = item.suggestedNames ?? []
+    ids.forEach((id, i) => {
+      if (!knownPeople.value.has(id)) {
+        knownPeople.value.set(id, { id, lastname: names[i] ?? String(id) })
+      }
+    })
   }
   rater360Rows.value = (post.value?.rater360Items ?? []).map(item => ({
     itemId: item.itemId,
     itemName: item.itemName,
     categoryName: item.categoryName,
     raterText: item.raterText ?? null,
-    resourceIds: [],
+    raterSource: item.raterSource ?? 0,
+    resourceIds: [...(item.suggestedResourceIds ?? [])],
   }))
 }
 
@@ -832,6 +888,10 @@ const onRaterChange = (row: Rater360Row) => {
   raterSelectRefs.get(row.itemId)?.blur()
   raterKeyword.value = ''
   raterOptions.value = []
+  // 连续选人（2026-12-29）：收面板后把光标还回输入框。focus 只聚焦不展开下拉，
+  // 用户直接打字就会触发 remote 搜索弹候选，不用再拿鼠标点一次输入框。
+  // blur 内部同步改 DOM，nextTick 等 DOM 稳定后 focus 才不会被同一帧的更新吞掉。
+  nextTick(() => raterSelectRefs.get(row.itemId)?.focus())
 }
 
 /**
@@ -863,7 +923,11 @@ let lastSavedSig = ''
 let suppressWatch = true
 
 const draftPayload = (): PaTaskDraftPayload | null => {
-  if (!form.year) {
+  // 门槛：至少选到「被测人」才值得存。只有年度的空壳不算草稿——
+  // 进页时 loadPeriods 自动选年度会触发 watch，没有这道门槛就会把用户
+  // 填到一半的真草稿整份覆盖成空壳（2026-12-26 实测踩过：第二次进页
+  // GET 到的是 resourceId:0 的空草稿，恢复弹窗变成了摆设）。
+  if (!form.year || !form.resourceId) {
     return null
   }
   const target = knownPeople.value.get(form.resourceId ?? -1)
@@ -962,6 +1026,7 @@ const clearDraftUi = () => {
 const discardDraft = async () => {
   clearDraftUi()
   suppressWatch = false
+  draftPromptedSigSet('') // 草稿没了，下次出现新草稿必须再问
   try {
     await deletePaTaskDraft()
   } catch {
@@ -1068,12 +1133,28 @@ const applyDraft = async (info: PaTaskDraftInfo) => {
 /**
  * 「已问过」标记：上次弹窗时<b>草稿内容的签名</b>。
  *
- * <p>不能记 updateTime（2026-12-26 实测踩过）：进页时 loadPeriods 自动选年度会触发
- * 一轮自动保存，服务端时间被刷新；下次进页 GET 到的时间变了，拿旧时间当标记
- * 永远比不中，等于没记。内容签名就稳了——内容没变（哪怕又存了一遍）不重复问，
- * 内容变了（用户真改了东西）下次再问。</p>
+ * <p>两个坑都踩过（2026-12-26）：
+ * ① 不能记 updateTime——进页 loadPeriods 自动选年度会触发自动保存，服务端时间被刷，
+ *    拿旧时间当标记永远比不中；
+ * ② 不能放组件实例变量——{@code <script setup>} 里的 let 每次进页（组件重建）都归零，
+ *    标记形同虚设。所以最终形态是「内容签名 + sessionStorage」：
+ *    同一标签页内内容没变就不再问（跨整页刷新也生效），内容变了/换了标签页再问。</p>
  */
-let draftPromptedSig = ''
+const DRAFT_PROMPTED_KEY = 'pa-task-draft-prompted-sig'
+const draftPromptedSigGet = (): string => {
+  try {
+    return sessionStorage.getItem(DRAFT_PROMPTED_KEY) ?? ''
+  } catch {
+    return ''
+  }
+}
+const draftPromptedSigSet = (sig: string) => {
+  try {
+    sessionStorage.setItem(DRAFT_PROMPTED_KEY, sig)
+  } catch {
+    /* 隐私模式等 sessionStorage 不可用：标记失效，退化为每次都问——只是吵，不丢数据 */
+  }
+}
 const draftPromptedSigOf = (info: PaTaskDraftInfo) => {
   try {
     return draftSigOf(JSON.parse(info.payloadJson) as PaTaskDraftPayload)
@@ -1118,7 +1199,7 @@ const checkDraft = async () => {
   }
   // 这份草稿刚刚问过（关闭/丢弃后反复进页不该每次都弹）：
   // 内容没变（同年度同保存时间）就跳过，安静进页
-  if (draftPromptedSig && draftPromptedSig === draftPromptedSigOf(info)) {
+  if (draftPromptedSigGet() && draftPromptedSigGet() === draftPromptedSigOf(info)) {
     return
   }
   // 损坏草稿（历史格式变更/手工改库）不能让进页流程挂掉：弹窗里按 0 项展示，
@@ -1161,7 +1242,7 @@ const checkDraft = async () => {
   }
   // dismiss：草稿保留、本次会话不再弹。哪个草稿问过了记签名——
   // 用户改动后自动暂存落库，签名变了，下次进页值得再问一次
-  draftPromptedSig = draftPromptedSigOf(info)
+  draftPromptedSigSet(draftPromptedSigOf(info))
 }
 
 const raterEmptyText = computed(() => {
@@ -1452,17 +1533,23 @@ const loadRelaunchDraft = async (taskId: number) => {
 }
 
 onMounted(async () => {
-  await Promise.all([loadPeriods(), loadPosts(), loadScope()])
-  // 预填要等年度/岗位/授权范围都就绪：岗位候选按部门过滤、人员候选按授权收窄，
-  // 提前塞进去的值会被随后的加载覆盖掉。
-  const fromTask = Number(route.query.fromTask)
-  if (Number.isFinite(fromTask) && fromTask > 0) {
-    await loadRelaunchDraft(fromTask)
+  // 整个初始化（含 loadPeriods 自动选年度）都压住自动保存：
+  // 「进页面」不是用户改动，不值得发一笔冗余保存去刷草稿的 updateTime
+  suppressWatch = true
+  try {
+    await Promise.all([loadPeriods(), loadPosts(), loadScope()])
+    // 预填要等年度/岗位/授权范围都就绪：岗位候选按部门过滤、人员候选按授权收窄，
+    // 提前塞进去的值会被随后的加载覆盖掉。
+    const fromTask = Number(route.query.fromTask)
+    if (Number.isFinite(fromTask) && fromTask > 0) {
+      await loadRelaunchDraft(fromTask)
+      return
+    }
+    // 重新发起的预填也是「一连串赋值」，结束前同样不该把中间态存成草稿
+    await checkDraft()
+  } finally {
     suppressWatch = false
-    return
   }
-  // 重新发起的预填也是「一连串赋值」，结束前同样不该把中间态存成草稿
-  await checkDraft()
 })
 
 onBeforeUnmount(() => {
@@ -1638,6 +1725,11 @@ onBeforeUnmount(() => {
 .rater360-empty-hint {
   font-size: 13px;
   color: #86909c;
+}
+
+/* 特殊 360 来源徽标（2026-12-29）：紧贴评价主体原文右侧 */
+.rater-source-tag {
+  margin-left: 4px;
 }
 
 /* 重新发起横幅（2026-11-25）：横幅本身说明「此刻在做什么」，带不出来的项列在下面 */

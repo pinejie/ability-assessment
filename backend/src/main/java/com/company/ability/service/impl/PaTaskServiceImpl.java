@@ -145,16 +145,18 @@ public class PaTaskServiceImpl implements PaTaskService {
         // 4. 360 指派：按项分组 + 人员并集。老入参（整批人评全部 360 项）在这里被翻译成同样的结构，
         //    所以建库与填写只有一条运行路径，不存在「新老任务两套逻辑」的分叉。
         Assign360 assign = resolve360(req, post.getId());
+        boolean leaderMergedIntoLeaderLink;
         // 「把自己勾成 360」是笔误，必须挡 —— 否则一人两条链接、两条都提交不了。
         if (assign.raters.contains(req.getResourceId())) {
             throw new BusinessException(ERR_RATER_SELF, "被测人本人不能作为 360 测评人（自评是独立的链接）");
         }
-        // 直接上级已被固定生成一条 LEADER 链接（按岗位全量上级评价项），再勾成 360 会出第二条链接
-        // 且 360 项与 LEADER 项重叠，无法分配 —— 所以同样硬挡。
+        // 直接上级勾进 360（2026-12-29 用户拍板）：不再报错，自动合并 —— 上级评价链接本来
+        // 就覆盖岗位里全部上级评价项（含这些 360 项），再出一条 360 链接是重复打扰。
+        // 指派里去掉他，发起结果里说明去向，HR 一眼知道「他评了，走的是上级链接」。
+        leaderMergedIntoLeaderLink = false;
         if (assign.raters.contains(leaderId)) {
-            throw new BusinessException(ERR_RATER_SELF, "「" + nameOfResource(leaderId)
-                    + "」是被测人的直接上级，已有一条上级评价链接，不能同时作为 360 测评人"
-                    + "（如需他评 360 项，请先调整组织关系或撤回重发）");
+            assign.remove(leaderId);
+            leaderMergedIntoLeaderLink = true;
         }
 
         // 4.1 被测人必须属于岗位所在部门（2026-11-22）：页面把 department_id 取自岗位，
@@ -226,6 +228,10 @@ public class PaTaskServiceImpl implements PaTaskService {
         result.setRater360Count(assign.raters.size());
         result.setFillBaseUrl("/pa/assess-fill/");
         result.setRaters(links);
+        if (leaderMergedIntoLeaderLink) {
+            result.setLeaderMergedNotice("「" + nameOfResource(leaderId)
+                    + "」是被测人的直接上级，他评的 360 项已由上级评价链接覆盖，未重复生成链接");
+        }
 
         // 9. 邀请消息。写失败不影响发起本身 —— 链接已在响应里返回，HR 可手工转达。
         try {
@@ -362,6 +368,11 @@ public class PaTaskServiceImpl implements PaTaskService {
 
     @Override
     public PaTaskVO.PostInfo resolvePost(Long postId) {
+        return resolvePost(postId, null);
+    }
+
+    @Override
+    public PaTaskVO.PostInfo resolvePost(Long postId, Long resourceId) {
         PaTaskVO.PostInfo info = new PaTaskVO.PostInfo();
         if (postId == null) {
             info.setMessage("请先选择岗位");
@@ -394,7 +405,7 @@ public class PaTaskServiceImpl implements PaTaskService {
         info.setItemCount(items.size());
         info.setRater360ItemCount((int) items.stream()
                 .filter(i -> Objects.equals(i.getRater360(), 1)).count());
-        info.setRater360Items(rater360Briefs(items, categories));
+        info.setRater360Items(rater360Briefs(items, categories, resourceId));
         info.setWeightTotal(items.stream()
                 .map(i -> i.getWeight() == null ? BigDecimal.ZERO : i.getWeight())
                 .reduce(BigDecimal.ZERO, BigDecimal::add));
@@ -494,9 +505,17 @@ public class PaTaskServiceImpl implements PaTaskService {
      * <p>类别名从一次查出的类别列表里取（不逐项查库）：项可能挂在已停用的类别下，
      * 这时名照给 —— 项本身还是启用就要选人，看不出它属于哪一类反而更困惑。</p>
      */
-    private List<PaTaskVO.Rater360ItemBrief> rater360Briefs(List<PaItem> items, List<PaCategory> categories) {
+    private List<PaTaskVO.Rater360ItemBrief> rater360Briefs(List<PaItem> items, List<PaCategory> categories,
+                                                             Long targetResourceId) {
         Map<Long, String> categoryNames = categories.stream()
                 .collect(Collectors.toMap(PaCategory::getId, PaCategory::getCategoryName, (a, b) -> a));
+        // 同一批推荐人整单复用：分管领导/下属按「被测人」算，与能力项无关，一次查出。
+        // 直接上级不预填（2026-12-29 反悔原拍板）：他已有一条上级评价链接，再预填进 360
+        // 名单是重复人选；HR 要评 360 项就手动搜他，发起侧仍会合并进上级链接（见 create）。
+        List<Long> splitLeaders = targetResourceId == null ? List.of()
+                : splitLeadersOf(targetResourceId);
+        List<Long> subordinates = targetResourceId == null ? List.of()
+                : subordinatesOf(targetResourceId);
         List<PaTaskVO.Rater360ItemBrief> briefs = new ArrayList<>();
         for (PaItem item : items) {
             if (!Objects.equals(item.getRater360(), 1)) {
@@ -508,9 +527,83 @@ public class PaTaskServiceImpl implements PaTaskService {
             brief.setCategoryName(categoryNames.get(item.getCategoryId()));
             // 评价主体原文照抄：不按 raterLeader/rater360 反推（见 Rater360ItemBrief 注释）
             brief.setRaterText(item.getRaterText());
+            int source = item.getRaterSource() == null ? 0 : item.getRaterSource();
+            brief.setRaterSource(source);
+            // 按标记拼推荐人：分管领导/下属都是有确定组织关系的人，替 HR 查出来预填。
+            // 查不到人就给空表 —— 页面照旧手选，不报错（标记只是缩小「该找谁」的搜索范围）
+            List<Long> suggested = new ArrayList<>();
+            List<String> names = new ArrayList<>();
+            if ((source & 1) != 0) {
+                suggested.addAll(splitLeaders);
+            }
+            if ((source & 2) != 0) {
+                suggested.addAll(subordinates);
+            }
+            if (!suggested.isEmpty()) {
+                for (Long id : suggested) {
+                    String name = jdbc.queryForObject(
+                            "SELECT lastname FROM HrmResource WHERE id = ?", String.class, id);
+                    names.add(name == null ? String.valueOf(id) : name);
+                }
+                brief.setSuggestedResourceIds(suggested);
+                brief.setSuggestedNames(names);
+            } else {
+                brief.setSuggestedResourceIds(List.of());
+                brief.setSuggestedNames(List.of());
+            }
             briefs.add(brief);
         }
         return briefs;
+    }
+
+    /**
+     * 被测人的分管领导（sql/89）：查「中达集团部门矩阵」bmfgld 列。
+     *
+     * <p>矩阵一行一个部门，bm 列存部门 id（联 HrmDepartment 才有名字），bmfgld 存人员 id
+     * （可能多人逗号分隔）。按被测人的部门 id 精确取一行；矩阵没配/没这个人 = 空表。
+     * 泛微库只读。</p>
+     */
+    private List<Long> splitLeadersOf(long targetResourceId) {
+        try {
+            List<Map<String, Object>> rows = jdbc.queryForList(
+                    "SELECT m.bmfgld FROM HrmResource r" +
+                    " JOIN Matrixtable_4 m ON m.bm = CONVERT(varchar(50), r.departmentid)" +
+                    " WHERE r.id = ? AND m.bmfgld IS NOT NULL AND m.bmfgld <> ''", targetResourceId);
+            if (rows.isEmpty()) {
+                return List.of();
+            }
+            return parseResourceIds((String) rows.get(0).get("bmfgld"));
+        } catch (Exception e) {
+            // 矩阵表不存在/被改名（不同环境泛微配置不同）：推荐降级为空，不能挡发起
+            log.warn("查询分管领导矩阵失败（推荐人为空，不影响发起）: {}", e.getMessage());
+            return List.of();
+        }
+    }
+
+    /** 被测人的直接下属（sql/89）：managerid 指向他的人，非递归 —— 与「下属测评报告」同口径 */
+    private List<Long> subordinatesOf(long targetResourceId) {
+        return jdbc.queryForList(
+                "SELECT id FROM HrmResource WHERE managerid = ? AND status IN (1, 7)",
+                Long.class, targetResourceId);
+    }
+
+    /** 「956,957,958」或单个 id → Long 列表（泛微人员列的逗号分隔写法）；坏段忽略 */
+    private List<Long> parseResourceIds(String joined) {
+        if (joined == null || joined.isBlank()) {
+            return List.of();
+        }
+        List<Long> out = new ArrayList<>();
+        for (String part : joined.split(",")) {
+            try {
+                long id = Long.parseLong(part.trim());
+                if (id > 0) {
+                    out.add(id);
+                }
+            } catch (NumberFormatException ignore) {
+                // 逗号分隔串里的坏段（空段/脏数据）跳过，别让一个人名废整行
+            }
+        }
+        return out.stream().distinct().toList();
     }
 
     private Map<String, Object> requireOpenPeriod(int year, long dimensionId) {
@@ -671,6 +764,14 @@ public class PaTaskServiceImpl implements PaTaskService {
                 }
             }
             return out;
+        }
+
+        /** 从指派里摘掉一个人（2026-12-29：直接上级合并进上级链接时用） */
+        void remove(Long raterId) {
+            for (List<Long> people : byItem.values()) {
+                people.remove(raterId);
+            }
+            raters.remove(raterId);
         }
     }
 

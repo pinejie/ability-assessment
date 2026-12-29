@@ -38,6 +38,14 @@ public interface PaTaskService {
      */
     PaTaskVO.PostInfo resolvePost(Long postId);
 
+    /**
+     * 按岗位取能力模型信息，并按被测人给「分管领导/下属」类 360 项算推荐人（sql/89）。
+     *
+     * @param postId     岗位 id
+     * @param resourceId 被测人 id；null 时不算推荐人（推荐字段全空表）
+     */
+    PaTaskVO.PostInfo resolvePost(Long postId, Long resourceId);
+
     // ==================== 发起草稿（2026-12-26） ====================
 
     /**

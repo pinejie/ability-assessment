@@ -1083,6 +1083,11 @@ public class PaTaskOpServiceImpl implements PaTaskOpService {
             where.append(" AND t.department_id = ?");
             args.add(q.getDepartmentId());
         }
+        if (q.getResourceId() != null) {
+            // 人员自动补全点选（2026-12-29）：精确到人。与 keyword 是两个独立条件，叠加不过滤
+            where.append(" AND t.resource_id = ?");
+            args.add(q.getResourceId());
+        }
         if (q.getKeyword() != null && !q.getKeyword().isBlank()) {
             where.append(" AND (h.lastname LIKE ? OR h.workcode LIKE ?)");
             String like = "%" + q.getKeyword().trim() + "%";

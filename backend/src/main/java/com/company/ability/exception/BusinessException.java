@@ -19,4 +19,10 @@ public class BusinessException extends RuntimeException {
         super(message);
         this.code = code;
     }
+
+    /** 带原因的包装：用户消息是人话，原始异常连堆栈照常进日志（fail/异常处理器会记） */
+    public BusinessException(String message, Throwable cause) {
+        super(message, cause);
+        this.code = 500;
+    }
 }

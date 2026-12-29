@@ -126,19 +126,30 @@ public class PaImportApplier {
             if (postDraft == null) {
                 continue;
             }
-            switch (pp.getAction()) {
-                case "SKIP" -> {
-                    result.getSkipped().add(pp.getPostName());
-                    log.info("导入跳过岗位「{}」（库里已存在）", pp.getPostName());
+            // 每个岗位的写入都包上定位：能力项循环里已有精细翻译（到行到项），
+            // 这里兜住类别/等级/区间/岗位行本身的失败 —— 用户看到的仍是人话，不再是 SQL 全文
+            try {
+                switch (pp.getAction()) {
+                    case "SKIP" -> {
+                        result.getSkipped().add(pp.getPostName());
+                        log.info("导入跳过岗位「{}」（库里已存在）", pp.getPostName());
+                    }
+                    case "OVERWRITE" -> {
+                        result.getOverwritten().add(pp.getPostName());
+                        writeOverwrite(pp.getPostId(), postDraft, result);
+                    }
+                    default -> {
+                        result.getCreated().add(pp.getPostName());
+                        writeCreate(postDraft, result);
+                    }
                 }
-                case "OVERWRITE" -> {
-                    result.getOverwritten().add(pp.getPostName());
-                    writeOverwrite(pp.getPostId(), postDraft, result);
-                }
-                default -> {
-                    result.getCreated().add(pp.getPostName());
-                    writeCreate(postDraft, result);
-                }
+            } catch (BusinessException e) {
+                throw e;
+            } catch (Exception e) {
+                throw new BusinessException("岗位「" + pp.getPostName() + "」（表「" + pp.getSheetName()
+                        + "」）写库失败，本次导入已全部撤销，数据没有任何改动。"
+                        + "请稍后重试；若反复出现请联系管理员（发生时间 "
+                        + LocalDateTime.now().withNano(0) + "）", e);
             }
         }
 
@@ -246,21 +257,31 @@ public class PaImportApplier {
         PaImportItemMatcher matcher = new PaImportItemMatcher(existingItems);
         int itemSort = 0;
         for (PaImportDraft.ItemDraft id : draft.getItems()) {
-            Long categoryId = categoryIds.get(nz(id.getCategoryName()));
-            if (categoryId == null) {
-                // 装配阶段保证了每个能力项都属于某个类别；走到这里说明类别被合并掉了
-                throw new BusinessException("能力项「" + id.getItemName() + "」的类别「"
-                        + id.getCategoryName() + "」没有落库，请重新上传");
-            }
-            PaItem match = matcher.match(id);
-            if (match != null) {
-                updateItem(match, categoryId, id, itemSort++, dim);
-                result.incrItemUpdated();
-                writeLevels(match.getId(), id.getLevels(), dim, result);
-            } else {
-                PaItem created = createItem(postId, categoryId, id, itemSort++, dim);
-                result.incrItemCreated();
-                writeLevels(created.getId(), id.getLevels(), dim, result);
+            // 每一项的写库都包上「哪张表、第几行、哪个能力项」：写库失败时用户看到的是
+            // 「表 X 第 N 行『能力项名』出了什么问题、怎么改」，而不是一段 SQL 报错。
+            // 原始异常连堆栈作为 cause 保留，日志照常可查（2026-12-28 宣传办文件教训：
+            // 用户看到的是 CHECK 约束冲突的 SQL 全文，没人知道该去补哪个格子）
+            try {
+                Long categoryId = categoryIds.get(nz(id.getCategoryName()));
+                if (categoryId == null) {
+                    // 装配阶段保证了每个能力项都属于某个类别；走到这里说明类别被合并掉了
+                    throw new BusinessException("能力项「" + id.getItemName() + "」的类别「"
+                            + id.getCategoryName() + "」没有落库，请重新上传");
+                }
+                PaItem match = matcher.match(id);
+                if (match != null) {
+                    updateItem(match, categoryId, id, itemSort++, dim);
+                    result.incrItemUpdated();
+                    writeLevels(match.getId(), id.getLevels(), dim, result);
+                } else {
+                    PaItem created = createItem(postId, categoryId, id, itemSort++, dim);
+                    result.incrItemCreated();
+                    writeLevels(created.getId(), id.getLevels(), dim, result);
+                }
+            } catch (BusinessException e) {
+                throw e;
+            } catch (Exception e) {
+                throw explainWriteFailure(draft, id, e);
             }
         }
 
@@ -293,6 +314,34 @@ public class PaImportApplier {
         }
     }
 
+    /**
+     * 把写库异常翻译成用户能看懂、知道怎么改的报错。
+     *
+     * <p>普通使用者不是 IT 人员：「CHECK 约束 CK_pa_item_rater 冲突」对用户是噪音，
+     * 有用的只是「哪张表、第几行、哪个能力项、这个格子要怎么改」。
+     * 原始异常作为 cause 保留进日志（runApply 的 fail 会记完整堆栈），用户消息里不带任何 SQL。</p>
+     */
+    private BusinessException explainWriteFailure(PaImportDraft.PostDraft draft,
+                                                  PaImportDraft.ItemDraft item, Exception e) {
+        String where = "表「" + draft.getSheetName() + "」第 " + item.getSourceRow() + " 行能力项「"
+                + item.getItemName() + "」";
+        String hint = "请检查这一行的内容后重新上传；本次导入已全部撤销，数据没有任何改动";
+        // 已知约束的专门翻译：说清楚「哪个格子违反了什么要求、补成什么样才算对」。
+        // 约束名小写比对：SQL Server 存的是原名 CK_pa_item_rater，H2 会把无引号标识符转成大写
+        String msg = e.getMessage() == null ? "" : e.getMessage();
+        if (msg.toLowerCase().contains("ck_pa_item_rater")) {
+            return new BusinessException(where + "的**评价主体**没有认出任何评价人"
+                    + (item.getRaterText() == null || item.getRaterText().isBlank()
+                            ? "（那一格是空的）"
+                            : "（那一格写的是「" + item.getRaterText() + "」）")
+                    + "。系统要求每一项至少指定「直接上级」或「360 测评人」其中之一，"
+                    + "请补上（如「直接上级」）后重新上传。" + hint, e);
+        }
+        // 其余约束/写库错误：不猜原因，给定位和动作，细节留给日志
+        return new BusinessException(where + "写入失败：" + hint
+                + "。若反复出现请联系管理员（发生时间 " + LocalDateTime.now().withNano(0) + "）", e);
+    }
+
     private PaItem createItem(Long postId, Long categoryId, PaImportDraft.ItemDraft d, int sort, long dim) {
         PaItem item = new PaItem();
         item.setDimensionId(dim);
@@ -305,6 +354,7 @@ public class PaImportApplier {
         item.setRaterLeader(d.getRaterLeader());
         item.setRater360(d.getRater360());
         item.setRaterText(blankToNull(d.getRaterText()));
+        item.setRaterSource(d.getRaterSource() == null ? 0 : d.getRaterSource());
         item.setSort(sort);
         item.setStatus(1);
         itemMapper.insert(item);
@@ -324,6 +374,7 @@ public class PaImportApplier {
                 .set("rater_360", d.getRater360())
                 // 原文写空也要覆盖：徽标跟着两个布尔走，描述留着上一次的导入结果会自相矛盾
                 .set("rater_text", blankToNull(d.getRaterText()))
+                .set("rater_source", d.getRaterSource() == null ? 0 : d.getRaterSource())
                 .set("sort", sort)
                 .set("status", 1)
                 .set("update_time", LocalDateTime.now()));

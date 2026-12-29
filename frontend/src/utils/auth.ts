@@ -6,6 +6,26 @@ const USER_KEY = 'ability-profile-v1'
 const SSO_REDIRECT_TS_KEY = 'ability-sso-ts-v1'
 /** 触发跳转后该窗口期内不再自动跳转（防登录失败死循环） */
 const LOOP_GUARD_MS = 10000
+/**
+ * 「刚用泛微当前会话核对过身份」的一次性标记：回调登录成功时打上，
+ * 下一次整页加载的冷启动核对<b>消费掉</b>（读后即删）。
+ *
+ * <p><b>为什么做成一次性</b>：回调 → 整页跳转 → 冷启动这条链必须靠它放行，
+ * 否则登录回来又核对一遍成环。但它不能长期留存 —— A 登录后标签页一直开着，
+ * B 接手同一个标签页点 OA 菜单时本该核对，旧标记若还在就把串号放行了。
+ * 读后即删让标记只存在于「刚核对完」到「下一次冷启动」之间，两个方向都堵住。</p>
+ */
+const JUST_AUTHED_KEY = 'ability-just-authed-v1'
+
+/**
+ * 本页加载周期内是否已处理过冷启动身份核对（模块级变量：整页加载才重置）。
+ *
+ * <p>路由守卫在 SPA 内部每次导航都会跑，而核对必须<b>只做一次</b>：放行标记是
+ * 一次性消费的，若 SPA 导航也来消费，导航一次消费一次，第二次起就又该核对了 ——
+ * 用户每切一个页面都被整页弹去 SSO 再回来，填了一半的表单直接丢。所以核对只认
+ * 「本页第一次守卫」，SPA 后续导航一律不再过问。</p>
+ */
+let identityRecheckHandled = false
 
 export const getToken = (): string | null => localStorage.getItem(TOKEN_KEY)
 
@@ -50,6 +70,30 @@ export const setStoredUser = (user: CurrentUser): void => {
 export const clearAuth = (): void => {
   localStorage.removeItem(TOKEN_KEY)
   localStorage.removeItem(USER_KEY)
+}
+
+/**
+ * 本机身份是否可能在泛微侧发生过切换 —— 是则本地 JWT 不可信。
+ *
+ * <p>判定依据「本标签页的会话记忆」：泛微认证中心在同一浏览器里换号后（A 退出、
+ * B 登录），本地测评 JWT 依然有效且属于 A，服务端无从分辨。唯一可靠的核对时机是
+ * 整页加载（SPA 冷启动）：此时浏览器带着泛微的会话去走一遍静默 SSO，兑换出
+ * <b>当前</b>泛微登录者的工号，覆盖本地旧身份。</p>
+ *
+ * <p>用 sessionStorage 而非 localStorage：<b>每个标签页独立</b>，新开标签页没有
+ * 「刚核对过」的标记，仍会核对一次（正确）；本页内 router 跳转不重新加载页面，
+ * 由 {@link recheckIdentityViaSso} 的「每页一次」保证不会反复核对。</p>
+ */
+const justAuthedFresh = (): boolean => sessionStorage.getItem(JUST_AUTHED_KEY) === '1'
+
+/** 消费一次性放行标记：读后即删，下一次整页加载就不再有这个标记 */
+const consumeJustAuthed = (): void => {
+  sessionStorage.removeItem(JUST_AUTHED_KEY)
+}
+
+/** 回调登录成功后打标记：下一次整页加载（本页冷启动守卫）消费它，放行一次 */
+export const markJustAuthed = (): void => {
+  sessionStorage.setItem(JUST_AUTHED_KEY, '1')
 }
 
 /**
@@ -205,4 +249,70 @@ export const resolveDimensionId = (pathname: string, search: string): number | u
   const fromQuery = new URLSearchParams(search).get('p')
   if (fromQuery && /^\d+$/.test(fromQuery)) return Number(fromQuery)
   return undefined
+}
+
+/**
+ * 冷启动身份核对：本地有 JWT 但本次页面加载还没核对过身份时，整页重走一遍 SSO。
+ *
+ * <p><b>解决什么</b>：同一浏览器里泛微换了账号（A 退出、B 登录）后，本地 JWT
+ * 仍是 A 的且未过期，路由守卫「有 token 就放行」会让 B 全程以 A 的身份操作系统。
+ * 本地 token 无法自证「它属于泛微当前登录的那个人」，唯一可信的核对是拿泛微
+ * 当前会话重新兑换一次。</p>
+ *
+ * <p><b>为什么静默</b>：泛微已登录时 authorize 直接出票回来，用户只看到两次
+ * 重定向（约 1 秒），不弹登录页；核对完兑换出的是<b>当前</b>泛微登录者，覆盖
+ * 本地旧身份。泛微已退出（换号后还没重登、或收藏夹直开）则如实弹泛微登录页 ——
+ * 这是把「用谁的身份」的决定权交还给泛微。</p>
+ *
+ * <p><b>防环（两层）</b>：① 每页加载只核对一次（模块级标记，SPA 内部导航不再
+ * 触发）；② 回调登录成功打的一次性标记供回调后的那次冷启动消费（读后即删），
+ * 之后再次刷新就核对 —— 正确，因为那又是一次「本机身份可能变过」的新加载。
+ * 循环保护（{@link redirectToSsoLogin} 的 10 秒窗口）兜底出票失败的情形。</p>
+ *
+ * <p><b>换号残留的清理放在回调处</b>而非这里：核对发起时还不知道新身份是谁 ——
+ * 同一个人刷新页面不该丢掉手动选过的租户。回调拿到登录结果后按「新旧身份是否
+ * 同一人」精确清理（见 SsoCallback.vue）。</p>
+ *
+ * @returns true = 已触发整页跳转（调用方应中断本次导航）
+ */
+export const recheckIdentityViaSso = (): boolean => {
+  if (identityRecheckHandled) {
+    return false
+  }
+  identityRecheckHandled = true
+  if (justAuthedFresh()) {
+    // 回调登录回来的那次冷启动：标记刚打上（登录 = 刚核对过），消费掉直接放行
+    consumeJustAuthed()
+    return false
+  }
+  if (getToken()) {
+    // 本地有 token 但本页加载还没核对过 —— 走静默 SSO 兑换当前泛微身份
+    return redirectToSsoLogin()
+  }
+  return false
+}
+
+/**
+ * 回调登录成功后的换号残留清理：身份变了才清旧账号的数据痕迹。
+ *
+ * <p><b>按结果精确清</b>：核对后兑换出的可能仍是同一个人（A 自己刷新/重开标签页），
+ * 此时手动选过的租户（X-Dimension-Id）要保留 —— 它是用户的视角选择，不是身份残留。
+ * 只有新旧 resourceId 不同（真的换了人）才清维度上下文，让 dimension store 按
+ * 新账号的授权重新落位。</p>
+ *
+ * <p>入口 ?p= 指定的维度无条件保留：那是「这次从哪进来」的意图，会话内重登时
+ * sessionStorage 里记着它，换号后 B 从 A 的标签页点 OA 菜单，带的仍是入口维度号 ——
+ * 该不该看由后端按 B 的授权判，前端不替 B 丢弃入口意图。</p>
+ */
+export const clearStaleIdentityContext = (prevResourceId: number | null, newResourceId: number): void => {
+  if (prevResourceId != null && prevResourceId === newResourceId) {
+    return
+  }
+  localStorage.removeItem(DIMENSION_STORAGE_KEY)
+}
+
+/** 旧登录态里记的 resourceId（换号比对用）；没有登录态或解析失败返回 null */
+export const prevResourceId = (): number | null => {
+  const user = getStoredUser()
+  return user && typeof user.resourceId === 'number' ? user.resourceId : null
 }

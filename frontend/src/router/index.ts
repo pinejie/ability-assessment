@@ -1,7 +1,7 @@
 import { createRouter, createWebHistory } from 'vue-router'
 import type { RouteRecordRaw } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { getToken, isAuthExpired, redirectToSsoLogin } from '@/utils/auth'
+import { getToken, isAuthExpired, redirectToSsoLogin, recheckIdentityViaSso } from '@/utils/auth'
 import { isMobileUa } from '@/utils/device'
 import { useUserStore } from '@/stores/user'
 
@@ -489,6 +489,14 @@ router.beforeEach((to) => {
     }
   }
   if (to.meta.public || (getToken() && !isAuthExpired())) {
+    // 冷启动身份核对：本地有 token 但本次页面加载还没经泛微核对过身份时，整页
+    // 重走静默 SSO。防「同一浏览器泛微换号后，测评仍以旧账号身份放行」—— 本地
+    // JWT 无法自证属于泛微当前登录者，只有重新兑换才能确认。每页加载只核对一次
+    // （SPA 内部导航不触发）；回调页登录成功打的一次性标记供回调后的那次冷启动
+    // 消费。放在 public 判断之后：回调页/错误页自身处理结果，不能再往外跳（会成环）。
+    if (!to.meta.public && recheckIdentityViaSso()) {
+      return false
+    }
     const userStore = useUserStore()
     if (to.meta.super && !userStore.isSuperAdmin) {
       ElMessage.warning('该页面仅超级管理员可访问')

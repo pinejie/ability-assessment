@@ -579,7 +579,12 @@
                 <template v-else-if="mTrackFillTasks.length">
                   <div v-for="t in mTrackFillTasks" :key="t.taskId" class="idp-nd-track-card is-fill">
                     <div class="idp-nd-track-card-top">
-                      <span class="idp-nd-track-item">{{ t.itemName }}</span>
+                      <span class="idp-nd-track-item">
+                        {{ t.itemName }}
+                        <span class="idp-nd-cmp-cat-tag is-track-cat" :class="`is-cat-${t.category}`">
+                          {{ CAT_NAMES[CAT_CHAR[Number(t.category)]] }}
+                        </span>
+                      </span>
                       <span :class="['m-idp-track-pick', { 'is-done': trackRows[t.taskId]?.result === 1 }]" role="group">
                         <button
                           type="button"
@@ -625,7 +630,12 @@
                 <div v-if="trackTasks(selectedReview).length" class="idp-nd-track-cards">
                   <div v-for="t in trackTasks(selectedReview)" :key="t.taskId" class="idp-nd-track-card">
                     <div class="idp-nd-track-card-top">
-                      <span class="idp-nd-track-item">{{ t.itemName }}</span>
+                      <span class="idp-nd-track-item">
+                        {{ t.itemName }}
+                        <span class="idp-nd-cmp-cat-tag is-track-cat" :class="`is-cat-${t.category}`">
+                          {{ CAT_NAMES[CAT_CHAR[Number(t.category)]] }}
+                        </span>
+                      </span>
                       <span class="idp-nd-track-status" :class="taskCls(t.status)">{{ taskName(t.status) }}</span>
                     </div>
                     <p class="idp-nd-track-content">{{ t.content }}</p>
@@ -2358,6 +2368,12 @@ const periodSummary = (p: PeriodDot) => {
   font-size: 13px;
   font-weight: 600;
   color: var(--color-text, #1d2129);
+}
+/* 移动端卡片头部的类别小标签（与 PC 类别列同色系） */
+.idp-nd-track-item .idp-nd-cmp-cat-tag.is-track-cat {
+  margin-left: 6px;
+  font-weight: 500;
+  vertical-align: 1px;
 }
 .idp-nd-track-status {
   flex-shrink: 0;

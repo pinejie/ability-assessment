@@ -269,27 +269,34 @@ export const resolveDimensionId = (pathname: string, search: string): number | u
  * 之后再次刷新就核对 —— 正确，因为那又是一次「本机身份可能变过」的新加载。
  * 循环保护（{@link redirectToSsoLogin} 的 10 秒窗口）兜底出票失败的情形。</p>
  *
+ * <p><b>被循环保护拦下时宁可错报（fail-closed）</b>：跳转被 10 秒窗口拦下说明
+ * 本次加载核对不成，此时放行等于让「A 最后一次跳转后 10 秒内接手的 B」带着
+ * A 的旧身份静默进场 —— 正是要防的串号本身。所以返回 blocked 让守卫落错误页
+ * （手动「重新登录」会跳过保护），代价只是 10 秒内连按两次 F5 的罕见场景多见
+ * 一次错误页。安全核对失败必须封闭，不能放行未核对的旧身份。</p>
+ *
  * <p><b>换号残留的清理放在回调处</b>而非这里：核对发起时还不知道新身份是谁 ——
  * 同一个人刷新页面不该丢掉手动选过的租户。回调拿到登录结果后按「新旧身份是否
  * 同一人」精确清理（见 SsoCallback.vue）。</p>
  *
- * @returns true = 已触发整页跳转（调用方应中断本次导航）
+ * @returns jumped = 已触发整页跳转（守卫应中断导航）；blocked = 跳转被循环保护
+ *          拦下、核对不成（守卫应落错误页，不放行旧身份）；ok = 无需核对或已放行
  */
-export const recheckIdentityViaSso = (): boolean => {
+export const recheckIdentityViaSso = (): 'jumped' | 'blocked' | 'ok' => {
   if (identityRecheckHandled) {
-    return false
+    return 'ok'
   }
   identityRecheckHandled = true
   if (justAuthedFresh()) {
     // 回调登录回来的那次冷启动：标记刚打上（登录 = 刚核对过），消费掉直接放行
     consumeJustAuthed()
-    return false
+    return 'ok'
   }
   if (getToken()) {
     // 本地有 token 但本页加载还没核对过 —— 走静默 SSO 兑换当前泛微身份
-    return redirectToSsoLogin()
+    return redirectToSsoLogin() ? 'jumped' : 'blocked'
   }
-  return false
+  return 'ok'
 }
 
 /**

@@ -494,8 +494,17 @@ router.beforeEach((to) => {
     // JWT 无法自证属于泛微当前登录者，只有重新兑换才能确认。每页加载只核对一次
     // （SPA 内部导航不触发）；回调页登录成功打的一次性标记供回调后的那次冷启动
     // 消费。放在 public 判断之后：回调页/错误页自身处理结果，不能再往外跳（会成环）。
-    if (!to.meta.public && recheckIdentityViaSso()) {
-      return false
+    if (!to.meta.public) {
+      const recheck = recheckIdentityViaSso()
+      if (recheck === 'jumped') {
+        return false
+      }
+      // blocked = 核对被 10 秒循环保护拦下、本次加载核对不成：落错误页而非放行。
+      // 放行等于让 A 最后一次跳转后 10 秒内接手的 B 带着旧身份静默进场 —— 宁可
+      // 罕见场景（10 秒内连续两次整页加载）多见一次错误页，也不放未核对的旧身份
+      if (recheck === 'blocked') {
+        return { name: 'SsoError' }
+      }
     }
     const userStore = useUserStore()
     if (to.meta.super && !userStore.isSuperAdmin) {

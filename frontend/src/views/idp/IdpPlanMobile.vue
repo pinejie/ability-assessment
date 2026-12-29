@@ -72,22 +72,26 @@
         />
       </div>
 
-      <!-- 发展计划：大类 → 能力项 → 明细卡（PC 是宽表格，移动端改卡片） -->
+      <!-- 发展计划：能力项分组 → 明细块卡（2027-01 对齐 PC 表格：字段齐全、每行一块、按能力项分大类；
+           组头带当前→目标等级对应 PC 合并单元格的前三列，PC 剩余列全进卡） -->
       <template v-if="tab === 'plan'">
-        <template v-if="detail.details?.length">
-          <div v-for="block in catBlocks" :key="block.cat" class="m-idp-cat-block">
-            <h3 class="m-idp-cat-title">{{ CAT_NAMES[block.cat] }} ({{ block.cat }})</h3>
-            <div v-for="item in block.items" :key="item.itemName" class="m-idp-group">
-              <h4 class="m-idp-group-title">{{ item.itemName }}</h4>
-              <div v-for="d in item.rows" :key="d.id" class="m-idp-card m-idp-detail-card">
-                <p class="m-idp-detail-content">{{ d.content }}</p>
-                <p v-if="d.measure" class="m-idp-detail-row"><span>衡量标准</span>{{ d.measure }}</p>
-                <div class="m-idp-detail-meta">
-                  <span>计划 {{ d.dueDate || '—' }}</span>
-                  <span>实际 {{ d.finishDate || '—' }}</span>
-                  <span>{{ d.owners?.map(o => o.name).join('、') || '—' }}</span>
-                </div>
+        <template v-if="finalDetails.length">
+          <div v-for="block in itemBlocks" :key="block.itemId" class="m-idp-cat-block">
+            <div class="m-idp-item-head">
+              <h3 class="m-idp-cat-title">{{ block.itemName }}</h3>
+              <span class="m-idp-item-level">{{ block.currentLevelName || '暂无' }} → {{ block.targetLevelName || '—' }}</span>
+            </div>
+            <div v-for="d in block.rows" :key="d.id" class="m-idp-card m-idp-detail-card">
+              <div class="m-idp-detail-top">
+                <span class="m-idp-detail-cat">{{ catName(d.category) }}</span>
                 <span :class="['m-idp-status', taskCls(d.status)]">{{ taskName(d.status) }}</span>
+              </div>
+              <p class="m-idp-detail-content">{{ d.content }}</p>
+              <p class="m-idp-detail-row"><span>衡量标准</span>{{ d.measure || '—' }}</p>
+              <p class="m-idp-detail-row"><span>责任人</span>{{ d.owners?.map(o => o.name).join('、') || '—' }}</p>
+              <div class="m-idp-detail-meta">
+                <span>计划 {{ d.dueDate || '—' }}</span>
+                <span>实际 {{ d.finishDate || '—' }}</span>
               </div>
             </div>
           </div>
@@ -217,9 +221,10 @@ const CAT_NAMES: Record<string, string> = {
   B: '他人辅导',
   C: '课堂学习',
 }
+// 2027-01 用户定：与 PC 详情页（2026-12-19 定稿）同序——发展计划 → 进度监控 → 复盘记录，默认落「发展计划」
 const TABS = [
-  { key: 'logs', label: '进度监控' },
   { key: 'plan', label: '发展计划' },
+  { key: 'logs', label: '进度监控' },
   { key: 'reviews', label: '复盘记录' },
 ] as const
 
@@ -235,10 +240,10 @@ const detail = ref<IdpPlanDetail | null>(null)
 const reviews = ref<IdpReviewsView | null>(null)
 // tab 记忆：初始读 ?tab=，切换时 replace 回写——返回时落在离开前的 tab。
 // 归档全貌在进度监控的「计划结束」节点下（2026-12-17 定稿），不设独立页签
-const DETAIL_TABS = ['logs', 'plan', 'reviews']
-type DetailTab = 'logs' | 'plan' | 'reviews'
+const DETAIL_TABS = ['plan', 'logs', 'reviews']
+type DetailTab = 'plan' | 'logs' | 'reviews'
 const tab = ref<DetailTab>(
-  DETAIL_TABS.includes(String(route.query.tab)) ? (String(route.query.tab) as DetailTab) : 'logs',
+  DETAIL_TABS.includes(String(route.query.tab)) ? (String(route.query.tab) as DetailTab) : 'plan',
 )
 watch(tab, (v) => {
   if (String(route.query.tab) !== v) router.replace({ query: { ...route.query, tab: v } })
@@ -287,25 +292,58 @@ const load = async () => {
 
 onMounted(load)
 
-/** 明细分三层：大类（A/B/C）→ 能力项 → 内容行（与 PC 详情页 catBlocks 同构） */
-const catBlocks = computed(() => {
-  const blocks: { cat: string; items: { itemName: string; rows: IdpDetailRow[] }[] }[] = (
-    ['A', 'B', 'C'] as const
-  ).map((cat) => ({ cat, items: [] }))
-  const indexOf = new Map(blocks.map((b, i) => [b.cat, i]))
-  for (const d of detail.value?.details ?? []) {
-    const cat = catOf(Number(d.category))
-    const block = blocks[indexOf.get(cat)!]
-    const key = d.itemName || '未命名'
-    let item = block.items.find((i) => i.itemName === key)
-    if (!item) {
-      item = { itemName: key, rows: [] }
-      block.items.push(item)
-    }
-    item.rows.push(d)
-  }
-  return blocks.filter((b) => b.items.length > 0)
+/** 类别排序：1 在岗历练 → 2 他人辅导 → 3 课堂学习（与 PC 终稿表同口径） */
+const CAT_ORDER: Record<number, number> = { 1: 0, 2: 1, 3: 2 }
+
+/** 只显示终稿采用行（adopted=0 的「不采用」行不展示——不是计划内容），
+    排序 = 能力项（跟随第一部分顺序）→ 类别 → 内容，与 PC IdpPlanDetailTable 同口径 */
+const finalDetails = computed(() => {
+  const list = (detail.value?.details ?? []).filter((d) => d.adopted !== 0)
+  const itemOrder = new Map<number, number>()
+  detail.value?.planItems?.forEach((p, i) => itemOrder.set(p.itemId, i))
+  list.sort((a, b) => {
+    const orderA = itemOrder.get(a.itemId) ?? 1e9
+    const orderB = itemOrder.get(b.itemId) ?? 1e9
+    if (orderA !== orderB) return orderA - orderB
+    const catA = CAT_ORDER[Number(a.category)] ?? 9
+    const catB = CAT_ORDER[Number(b.category)] ?? 9
+    if (catA !== catB) return catA - catB
+    const contentA = String(a.content ?? '').localeCompare(String(b.content ?? ''), 'zh-Hans-CN')
+    if (contentA !== 0) return contentA
+    return (a.sort ?? 0) - (b.sort ?? 0)
+  })
+  return list
 })
+
+/** 按能力项分大组（对齐 PC 表格按能力项合并的展现）：组头带当前/目标等级（挂在计划能力项上） */
+const itemBlocks = computed(() => {
+  const blocks: {
+    itemId: number
+    itemName: string
+    currentLevelName?: string
+    targetLevelName?: string
+    rows: IdpDetailRow[]
+  }[] = []
+  for (const d of finalDetails.value) {
+    let block = blocks.find((b) => b.itemId === d.itemId)
+    if (!block) {
+      const pi = detail.value?.planItems?.find((p) => p.itemId === d.itemId)
+      block = {
+        itemId: d.itemId,
+        itemName: pi?.itemName || d.itemName || '未命名',
+        currentLevelName: pi?.currentLevelName,
+        targetLevelName: pi?.targetLevelName ?? d.targetLevelName,
+        rows: [],
+      }
+      blocks.push(block)
+    }
+    block.rows.push(d)
+  }
+  return blocks
+})
+
+/** 类别数字 → 名称（1 在岗历练 / 2 他人辅导 / 3 课堂学习） */
+const catName = (c?: number) => CAT_NAMES[catOf(c)] ?? '—'
 
 /* —— 复盘记录：展开/评价的展开态（按 periodId 记录，互不挤占查看区） —— */
 
@@ -480,30 +518,48 @@ const doEval = async (p: IdpPeriodReviews) => {
   gap: 4px;
 }
 
-/* 发展计划：大类 → 能力项 → 明细卡 */
+/* 发展计划：能力项分组 → 明细块卡（2027-01 对齐 PC 表格版式） */
 .m-idp-cat-block {
-  margin-bottom: 12px;
+  margin-bottom: 14px;
+}
+.m-idp-item-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 10px 0 8px;
 }
 .m-idp-cat-title {
   font-size: 15px;
   font-weight: 600;
-  margin: 10px 0 8px;
+  margin: 0;
   padding-left: 8px;
   border-left: 3px solid var(--color-primary, #2563eb);
   color: var(--color-text, #1d2129);
 }
-.m-idp-group {
-  margin-bottom: 10px;
-}
-.m-idp-group-title {
-  font-size: 14px;
-  font-weight: 500;
-  margin: 6px 0;
-  color: var(--color-text, #1d2129);
+.m-idp-item-level {
+  font-size: 12px;
+  color: var(--color-text-secondary, #4e5969);
+  white-space: nowrap;
 }
 .m-idp-detail-card {
   position: relative;
   padding: 12px 12px 10px;
+}
+.m-idp-detail-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+.m-idp-detail-cat {
+  font-size: 12px;
+  color: var(--color-primary, #2563eb);
+  background: var(--color-primary-light, #eff4ff);
+  border-radius: 999px;
+  padding: 1px 8px;
 }
 .m-idp-detail-content {
   margin: 0 0 6px;
@@ -525,16 +581,9 @@ const doEval = async (p: IdpPeriodReviews) => {
 .m-idp-detail-meta {
   display: flex;
   flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 4px 8px;
+  gap: 4px 12px;
   font-size: 12px;
   color: var(--color-text-muted, #86909c);
-  padding-right: 60px;
-}
-.m-idp-detail-card .m-idp-status {
-  position: absolute;
-  top: 12px;
-  right: 12px;
 }
 .m-idp-status {
   flex-shrink: 0;

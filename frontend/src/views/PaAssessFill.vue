@@ -185,6 +185,19 @@
             </span>
             <el-button text type="primary" @click="openOverview">全部能力项一览</el-button>
           </div>
+          <!--
+            自评补交提示（口径 #13 延伸，2026-12-29）：任务已收口出分但自评还没交。
+            后端放行自评提交，这里只负责把「你仍然可以交」说出口 —— 不给这句话，
+            进度条满格 + 任务已完成会让自评人以为来晚了，白打开一次。
+          -->
+          <el-alert
+            v-if="page.taskDone"
+            class="weight-alert"
+            type="info"
+            :closable="false"
+            show-icon
+            title="其他评价人均已完成，测评已出分。您的自评不参与总分计算，仍可提交。"
+          />
           <el-alert
             v-if="weightTotal !== null && Math.abs(weightTotal - 100) > 0.001"
             class="weight-alert"
@@ -444,7 +457,7 @@ const {
 const overviewVisible = ref(false)
 const openedCategories = ref<string[]>([])
 
-/** 截止日期：后端给的是发起日+5 天，完整 yyyy-MM-dd 直出 */
+/** 截止日期：后端给的是年度最后一天（该年 12-31），完整 yyyy-MM-dd 直出 */
 const deadlineText = computed(() => page.value?.deadlineDate || '')
 
 const weightTotal = computed(() =>

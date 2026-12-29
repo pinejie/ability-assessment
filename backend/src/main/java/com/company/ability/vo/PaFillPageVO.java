@@ -20,6 +20,12 @@ public class PaFillPageVO {
 
     private String message;
 
+    /**
+     * 任务已完成但本页尚未提交（2026-12-29）：目前只有自评补交这一种形态 ——
+     * 非自评在任务完成后会被闸门拦住，根本到不了这里。前端据此显示「仍可提交」的提示条。
+     */
+    private Boolean taskDone;
+
     private Long taskId;
     private Long raterId;
 
@@ -37,7 +43,7 @@ public class PaFillPageVO {
     private Integer year;
     private String dimensionName;
 
-    /** 截止测评日期 = 任务发起日 + 5 天；纯展示口径，任务不因它自动关闭 */
+    /** 截止测评日期 = 年度最后一天（该年 12 月 31 日）；纯展示口径，任务不因它自动关闭 */
     private java.time.LocalDate deadlineDate;
 
     /** 该身份能看到的全部能力项（按类别 + 排序号） */

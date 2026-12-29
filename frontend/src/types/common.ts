@@ -3,6 +3,8 @@ export interface PeriodItem {
   id: number
   year: number
   status: number // 0 进行中 1 已关闭
+  /** 自动催办开关（sql/88）：1 = 每日定时给该年度未提交的评价人发催办 */
+  autoRemind?: number
 }
 
 // 分页结果

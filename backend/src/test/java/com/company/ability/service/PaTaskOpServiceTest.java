@@ -460,29 +460,31 @@ class PaTaskOpServiceTest {
                 + " AND rater_resource_id = " + PaTestData.RATER_B), "全部被拒，没建任何行");
     }
 
-    // ================================================================ 发起时挡「直接上级同时勾成 360」
+    // ================================================================ 发起时「直接上级勾成 360」自动合并（2026-12-29）
 
     @Test
-    @DisplayName("发起：直接上级不能同时作为 360 测评人（已固定生成 LEADER 链接）")
-    void createRejectsLeaderAs360() {
-        BusinessException e = assertThrows(BusinessException.class,
-                () -> taskService.create(createReq(PaTestData.TARGET, PaTestData.LEADER)));
-        assertEquals(40306, e.getCode());
-        assertTrue(e.getMessage().contains("直接上级"), e.getMessage());
-        assertTrue(e.getMessage().contains("360 测评人"), e.getMessage());
-
-        // 重新发起（撤回后 relaunch 走同一个 create）也走同一闸门：撤掉 setUp 建的任务，
-        // 再带同样错误的名单发起 —— 顺序应是「先撤回成功、再报 40306」。
+    @DisplayName("发起：直接上级勾成 360 自动合并 —— 不出第二条链接，结果里带合并说明")
+    void createMergesLeaderIntoLeaderLink() {
+        // 撤掉 setUp 建的任务，带着「上级 + 360」的名单发起（旧口径：这批人评全部 360 项）
         opService.voidTask(taskId, voidReq("名单重选", false));
-        BusinessException e2 = assertThrows(BusinessException.class,
-                () -> taskService.create(createReq(PaTestData.TARGET, PaTestData.RATER_A, PaTestData.LEADER)));
-        assertEquals(40306, e2.getCode());
+        PaTaskVO.CreateResult result = taskService.create(
+                createReq(PaTestData.TARGET, PaTestData.RATER_A, PaTestData.LEADER));
+
+        // 上级没有 360 链接，只剩上级评价那一条；360 人数里也不含他
+        assertEquals(0, count("SELECT COUNT(*) FROM uf_assess_task_rater WHERE task_id = "
+                + result.getTaskId() + " AND rater_resource_id = " + PaTestData.LEADER
+                + " AND rater_type = 'RATER360'"), "直接上级不应有第二条（360）链接");
+        assertEquals(1, count("SELECT COUNT(*) FROM uf_assess_task_rater WHERE task_id = "
+                + result.getTaskId() + " AND rater_resource_id = " + PaTestData.LEADER
+                + " AND rater_type = 'LEADER'"), "上级评价链接仍在");
+        assertEquals(1, result.getRater360Count(), "360 人数合并后只剩 RATER_A");
+        assertTrue(result.getLeaderMergedNotice().contains("李上级"), result.getLeaderMergedNotice());
     }
 
     @Test
-    @DisplayName("发起：本人与直接上级都在 360 名单时，先报本人（检查顺序：自评在前）")
-    void createRejectsSelfBeforeLeader() {
-        // createReq(resourceId, rater360...) —— 把本人放在名单里，同时带上直接上级
+    @DisplayName("发起：本人与直接上级都在 360 名单时，只合并上级、本人照旧报错")
+    void createRejectsSelfButMergesLeader() {
+        // 顺序保持：自评笔误仍然先挡（40306），上级的那份被静默合并不影响本人校验
         BusinessException e = assertThrows(BusinessException.class,
                 () -> taskService.create(createReq(PaTestData.TARGET, PaTestData.TARGET, PaTestData.LEADER)));
         assertEquals(40306, e.getCode());
@@ -648,10 +650,24 @@ class PaTaskOpServiceTest {
     }
 
     @Test
-    @DisplayName("催办：只有进行中的任务可以催")
-    void remindRejectsFinished() {
-        submitAll();
+    @DisplayName("催办：已完成任务催的是自评补交；撤回/取消后的任务不能催")
+    void remindAfterDoneAndRejectsVoided() {
+        // 上级 + 360 交齐收口，只剩自评未交（口径 #13：自评不阻断出分）
+        submitOthersOnly();
+        assertEquals(2, taskStatus());
 
+        int pushedBefore = pushCount();
+        PaTaskVO.RemindResult r = opService.remind(taskId, null);
+
+        assertEquals(1, r.getPendingRaterCount().intValue(), "已完成任务里待评的只剩自评");
+        assertEquals(1, r.getPushedCount().intValue());
+        assertTrue(r.getMessage().contains("自评"), r.getMessage());
+        assertEquals(1, remindCount(selfToken));
+        assertEquals(pushedBefore + 1, pushCount());
+
+        // 撤回 / 取消不能催（已完成任务撤回需 force）
+        PaTaskOpDTO.VoidRequest v = voidReq("测试撤回", true);
+        opService.voidTask(taskId, v);
         BusinessException e = assertThrows(BusinessException.class, () -> opService.remind(taskId, null));
         assertEquals(40208, e.getCode());
         assertTrue(e.getMessage().contains("进行中"), e.getMessage());
@@ -826,6 +842,91 @@ class PaTaskOpServiceTest {
         assertEquals(0, hitResult(miss));
     }
 
+    /**
+     * 列表默认排序（2026-12-29）：这页是盯进度催办的，进行中的任务排前面，
+     * 已完成的沉底；同状态组内按发起倒序（新发的在前）。
+     */
+    @Test
+    @DisplayName("列表排序：进行中在前、已完成沉底，组内按发起倒序")
+    void listOrdersRunningFirstDoneLast() {
+        submitAll(); // 第一条任务：已完成
+        long runningTaskId = createTaskFor(PaTestData.RATER_A, PaTestData.RATER_B); // 第二条：不提交，进行中
+
+        PaTaskOpDTO.TaskQuery q = new PaTaskOpDTO.TaskQuery();
+        @SuppressWarnings("unchecked")
+        List<PaTaskVO.TaskItem> items = (List<PaTaskVO.TaskItem>) opService.list(q).get("items");
+
+        assertEquals(2, items.size());
+        assertEquals(runningTaskId, items.get(0).getTaskId(), "进行中的要排最前——这是催办时最先要看的");
+        assertEquals(taskId, items.get(1).getTaskId(), "已完成的沉底");
+        assertEquals(0, items.get(0).getStatus());
+        assertEquals(2, items.get(1).getStatus());
+    }
+
+    /** 全部进行中时，新发的在前（发起倒序） */
+    @Test
+    @DisplayName("列表排序：同为进行中时按发起倒序，新发的在前")
+    void listOrdersNewestFirstWithinSameStatus() {
+        long newerTaskId = createTaskFor(PaTestData.RATER_A, PaTestData.RATER_B); // 都不提交，都进行中
+
+        PaTaskOpDTO.TaskQuery q = new PaTaskOpDTO.TaskQuery();
+        @SuppressWarnings("unchecked")
+        List<PaTaskVO.TaskItem> items = (List<PaTaskVO.TaskItem>) opService.list(q).get("items");
+
+        assertEquals(2, items.size());
+        assertEquals(newerTaskId, items.get(0).getTaskId());
+        assertEquals(taskId, items.get(1).getTaskId());
+    }
+
+    /**
+     * 进行中组内按完成进度升序（2026-12-29）：最该催的（进度最低的）浮到最前。
+     * 注意这条同时推翻了上一条的「同状态发起倒序」——进度排序优先于时间排序，
+     * 只有进度完全相同时才回落到 t.id DESC。所以这里用「先提交、后发起」制造
+     * 进度与时间的反例：老任务 1/3 进度反而排在新任务 0% 之后。
+     */
+    @Test
+    @DisplayName("列表排序：进行中组内完成进度低的在前（时间倒序只作同进度兜底）")
+    void listOrdersLowestProgressFirstAmongRunning() {
+        // 第一条任务（老）：自评提交 → 进度 1/3
+        PaTestData.login(PaTestData.TARGET);
+        fillService.submit(selfToken, submitBothLive(null));
+        // 第二条任务（新）：不提交 → 进度 0%
+        long newerTaskId = createTaskFor(PaTestData.RATER_A, PaTestData.RATER_B);
+
+        PaTaskOpDTO.TaskQuery q = new PaTaskOpDTO.TaskQuery();
+        @SuppressWarnings("unchecked")
+        List<PaTaskVO.TaskItem> items = (List<PaTaskVO.TaskItem>) opService.list(q).get("items");
+
+        assertEquals(2, items.size());
+        assertEquals(newerTaskId, items.get(0).getTaskId(), "0% 的新任务排在 1/3 的老任务前面");
+        assertEquals(taskId, items.get(1).getTaskId());
+        assertEquals(0, items.get(0).getSubmittedCount());
+        assertEquals(1, items.get(1).getSubmittedCount());
+    }
+
+    /** 被测人精确过滤（2026-12-29）：自动补全点选某人，只看他的任务 */
+    @Test
+    @DisplayName("列表过滤：按被测人 resourceId 精确过滤")
+    void listFiltersByResourceId() {
+        submitAll();
+        long otherTaskId = createTaskFor(PaTestData.RATER_A, PaTestData.RATER_B);
+
+        PaTaskOpDTO.TaskQuery hit = new PaTaskOpDTO.TaskQuery();
+        hit.setResourceId(PaTestData.TARGET);
+        @SuppressWarnings("unchecked")
+        List<PaTaskVO.TaskItem> items = (List<PaTaskVO.TaskItem>) opService.list(hit).get("items");
+        assertEquals(1, items.size());
+        assertEquals(taskId, items.get(0).getTaskId());
+
+        PaTaskOpDTO.TaskQuery other = new PaTaskOpDTO.TaskQuery();
+        other.setResourceId(PaTestData.RATER_A);
+        assertEquals(1, hitResult(other), "换个人只出那个人的任务");
+
+        PaTaskOpDTO.TaskQuery miss = new PaTaskOpDTO.TaskQuery();
+        miss.setResourceId(999999L);
+        assertEquals(0, hitResult(miss));
+    }
+
     @Test
     @DisplayName("详情：评价人按 自评→上级→360 排序，带状态与草稿标记")
     void detailListsRatersInOrder() {
@@ -877,6 +978,18 @@ class PaTaskOpServiceTest {
 
         PaTestData.login(PaTestData.RATER_A);
         fillService.submit(raterToken, submitOne(item360Too, "优秀", "360 意见"));
+        assertEquals("已完成", opService.myTasks(null).get(0).getStatusText());
+    }
+
+    @Test
+    @DisplayName("我的评价：任务已完成但自评未交，自评人看到「待自评补交」而不是「已完成」")
+    void myTasksSelfLateStatusText() {
+        submitOthersOnly();
+        PaTestData.login(PaTestData.TARGET);
+        assertEquals("待自评补交", opService.myTasks(null).get(0).getStatusText());
+
+        // 补交后回到「已完成」
+        fillService.submit(selfToken, submitBothLive(null));
         assertEquals("已完成", opService.myTasks(null).get(0).getStatusText());
     }
 

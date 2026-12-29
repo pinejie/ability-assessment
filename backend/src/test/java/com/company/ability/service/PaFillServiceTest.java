@@ -358,6 +358,99 @@ class PaFillServiceTest {
     }
 
     @Test
+    @DisplayName("自评补交：任务完成后自评仍可提交，只刷新 self_score，总分不变（口径 #13 延伸）")
+    void selfCanSubmitAfterTaskDone() {
+        // 上级 + 360 交齐 → 收口出分，自评留空
+        PaTestData.login(PaTestData.LEADER);
+        fillService.submit(leaderToken, submit("上级意见", itemLeaderOnly, "待提升", item360Too, "优秀"));
+        PaTestData.login(PaTestData.RATER_A);
+        fillService.submit(raterToken, submitOf("360 意见", item360Too, "优秀"));
+        BigDecimal totalBefore = jdbc.queryForObject(
+                "SELECT total_score FROM uf_pa_sheet WHERE id = (SELECT sheet_id FROM uf_assess_task WHERE id = ?)",
+                BigDecimal.class, taskId);
+        String bandBefore = jdbc.queryForObject(
+                "SELECT band_name FROM uf_pa_sheet WHERE id = (SELECT sheet_id FROM uf_assess_task WHERE id = ?)",
+                String.class, taskId);
+        assertNull(jdbc.queryForObject(
+                "SELECT self_score FROM uf_pa_sheet WHERE id = (SELECT sheet_id FROM uf_assess_task WHERE id = ?)",
+                BigDecimal.class, taskId), "收口时自评未交，self_score 为空");
+
+        // 填写页仍可进，且带补交提示
+        PaTestData.login(PaTestData.TARGET);
+        PaFillPageVO page = fillService.page(selfToken);
+        assertEquals("FILLING", page.getStatus());
+        assertEquals(Boolean.TRUE, page.getTaskDone());
+        assertNotNull(page.getMessage(), "要告诉自评人仍可补交");
+
+        // 补交成功，总分纹丝不动
+        PaTaskVO.SubmitResult r = fillService.submit(selfToken, submit(null, itemLeaderOnly, "优秀", item360Too, "优秀"));
+        assertTrue(r.getCalculated());
+        assertTrue(r.getMessage().contains("自评"), r.getMessage());
+
+        Map<String, Object> sheet = jdbc.queryForMap(
+                "SELECT total_score, band_name, self_score FROM uf_pa_sheet WHERE id = " +
+                "(SELECT sheet_id FROM uf_assess_task WHERE id = ?)", taskId);
+        assertEquals(0, totalBefore.compareTo((BigDecimal) sheet.get("total_score")), "自评不能抬高总分");
+        assertEquals(bandBefore, sheet.get("band_name"), "等级也不能被自评撬动");
+        assertNotNull(sheet.get("self_score"), "self_score 补上了，报告自评列有值");
+        assertEquals(1, jdbc.queryForObject(
+                "SELECT status FROM uf_assess_task_rater WHERE access_token = ?", Integer.class, selfToken),
+                "自评行已提交");
+        assertEquals(2, jdbc.queryForObject("SELECT status FROM uf_assess_task WHERE id = ?", Integer.class, taskId),
+                "任务保持已完成，不回退");
+    }
+
+    @Test
+    @DisplayName("拒绝：任务完成后非自评不能再提交（补交例外只给自评）")
+    void nonSelfStillBlockedAfterDone() {
+        PaTestData.login(PaTestData.RATER_A);
+        fillService.submit(raterToken, submitOf("360 意见", item360Too, "优秀"));
+        PaTestData.login(PaTestData.LEADER);
+        fillService.submit(leaderToken, submit("上级意见", itemLeaderOnly, "优秀", item360Too, "优秀"));
+        assertEquals(2, jdbc.queryForObject("SELECT status FROM uf_assess_task WHERE id = ?", Integer.class, taskId));
+
+        // 360 此前交过 → 任务已完成态先被 assertSubmittable 拦（例外只给 SELF）
+        BusinessException resubmit = assertThrows(BusinessException.class,
+                () -> fillService.submit(raterToken, submitOf("再改一次", item360Too, "优秀")));
+        assertEquals(40407, resubmit.getCode());
+
+        // 换一个「未提交却已完成」的场景没有天然构造法（非自评未交任务就不会完成），
+        // 直接把某行改成待评来验证任务状态闸仍然对非自评生效
+        jdbc.update("UPDATE uf_assess_task_rater SET status = 0, submit_time = NULL," +
+                " draft_json = NULL, comment = NULL WHERE access_token = ?", raterToken);
+        BusinessException e = assertThrows(BusinessException.class,
+                () -> fillService.submit(raterToken, submitOf("补交", item360Too, "优秀")));
+        assertEquals(40407, e.getCode());
+        assertTrue(e.getMessage().contains("已完成"), e.getMessage());
+    }
+
+    @Test
+    @DisplayName("拒绝：报告已封存后自评不能补交，解封后恢复")
+    void sealedSheetBlocksSelfLateSubmit() {
+        PaTestData.login(PaTestData.LEADER);
+        fillService.submit(leaderToken, submit("上级意见", itemLeaderOnly, "优秀", item360Too, "优秀"));
+        PaTestData.login(PaTestData.RATER_A);
+        fillService.submit(raterToken, submitOf("360 意见", item360Too, "优秀"));
+        long sheetId = jdbc.queryForObject(
+                "SELECT sheet_id FROM uf_assess_task WHERE id = ?", Long.class, taskId);
+        jdbc.update("UPDATE uf_pa_sheet SET seal_status = 1 WHERE id = ?", sheetId);
+
+        PaTestData.login(PaTestData.TARGET);
+        // 页面也不给「仍可补交」提示，避免让人白填一遍
+        PaFillPageVO page = fillService.page(selfToken);
+        assertNull(page.getTaskDone());
+
+        BusinessException e = assertThrows(BusinessException.class,
+                () -> fillService.submit(selfToken, submit(null, itemLeaderOnly, "优秀", item360Too, "优秀")));
+        assertEquals(40209, e.getCode());
+        assertTrue(e.getMessage().contains("封存"), e.getMessage());
+
+        jdbc.update("UPDATE uf_pa_sheet SET seal_status = 0 WHERE id = ?", sheetId);
+        PaTaskVO.SubmitResult r = fillService.submit(selfToken, submit(null, itemLeaderOnly, "优秀", item360Too, "优秀"));
+        assertTrue(r.getCalculated(), "解封后补交放行");
+    }
+
+    @Test
     @DisplayName("拒绝：提交不完整（少一项）")
     void rejectsIncompleteSubmit() {
         PaTestData.login(PaTestData.LEADER);

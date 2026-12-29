@@ -224,6 +224,8 @@ export interface PaFillPage {
   /** FILLING / SUBMITTED / VOIDED / CANCELLED / PERIOD_CLOSED */
   status: string
   message: string | null
+  /** 任务已完成但本页未提交（自评补交场景）：前端据此显示「仍可提交」提示条 */
+  taskDone?: boolean
   taskId?: number
   raterId?: number
   raterType?: string
@@ -233,7 +235,7 @@ export interface PaFillPage {
   postName?: string | null
   year?: number
   dimensionName?: string | null
-  /** 截止测评日期 = 发起日 + 5 天；纯展示口径 */
+  /** 截止测评日期 = 年度最后一天（该年 12-31）；纯展示口径 */
   deadlineDate?: string | null
   items?: PaFillItemVO[]
   /** {itemId: levelId} */

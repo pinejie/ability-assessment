@@ -87,6 +87,7 @@ CREATE TABLE IF NOT EXISTS uf_assess_period (
     year INT NOT NULL,
     status INT DEFAULT 0,
     dimension_id BIGINT DEFAULT 1,
+    auto_remind INT DEFAULT 0,  -- sql/88：年度自动催办开关（1=每日定时催未提交者）
     create_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     update_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );

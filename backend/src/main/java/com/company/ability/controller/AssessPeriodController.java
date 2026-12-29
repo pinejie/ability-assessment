@@ -43,4 +43,11 @@ public class AssessPeriodController {
         periodService.changeStatus(id, status);
         return Result.success();
     }
+
+    @Operation(summary = "自动催办开关：1 开 0 关（打开后每日定时催办未提交者）")
+    @PutMapping("/{id}/auto-remind")
+    public Result<Void> changeAutoRemind(@PathVariable Long id, @RequestParam Integer autoRemind) {
+        periodService.changeAutoRemind(id, autoRemind);
+        return Result.success();
+    }
 }

@@ -24,6 +24,24 @@
             <el-tag v-else type="info">已关闭</el-tag>
           </template>
         </el-table-column>
+        <!--
+          自动催办总开关（sql/88，2026-12-29）：打开后每日定时任务统一催该年度下
+          所有未提交的评价人（含已完成任务里未交的自评），HR 不用逐任务手动点。
+          已关闭年度即使开着也不催——关闭 = 数据定稿，与「关闭后不再接受评价」同一道闸。
+        -->
+        <el-table-column label="自动催办" width="200">
+          <template #default="{ row }">
+            <el-switch
+              :model-value="row.autoRemind === 1"
+              :disabled="row.status === 1"
+              inline-prompt
+              active-text="每日催"
+              inactive-text="关闭"
+              @change="(v: string | number | boolean) => toggleAutoRemind(row, v ? 1 : 0)"
+            />
+            <span v-if="row.status === 1" class="remind-hint">年度已关闭</span>
+          </template>
+        </el-table-column>
         <el-table-column label="操作" width="160">
           <template #default="{ row }">
             <el-button
@@ -64,7 +82,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { changePeriodStatus, createPeriod, listPeriods } from '@/api/assessPeriod'
+import { changePeriodAutoRemind, changePeriodStatus, createPeriod, listPeriods } from '@/api/assessPeriod'
 import { useDimensionStore } from '@/stores/dimension'
 import type { PeriodItem } from '@/types/common'
 
@@ -173,6 +191,35 @@ const toggle = async (row: PeriodItem, status: number) => {
   await load()
 }
 
+/**
+ * 自动催办开关。打开时说明清楚会发生什么（每天自动发消息，不是一次性的），
+ * 关闭直接生效不弹窗——关掉只会停止打扰，没有需要确认的代价。
+ */
+const toggleAutoRemind = async (row: PeriodItem, v: number) => {
+  if (v === 1) {
+    try {
+      await ElMessageBox.confirm(
+        `打开后，系统每天上午自动向 ${row.year} 年度所有未提交的评价人发送催办提醒` +
+        '（已完成任务里未交的自评也会被提醒补交）。\n\n' +
+        '· 每人每天最多收到一次，24 小时内催过的不重复发\n' +
+        '· 手动催办按钮仍可随时使用\n' +
+        '· 年度关闭后自动催办即停止',
+        '打开自动催办',
+        { type: 'info', confirmButtonText: '打开', cancelButtonText: '再想想' },
+      )
+    } catch {
+      return
+    }
+  }
+  try {
+    await changePeriodAutoRemind(row.id, v)
+    ElMessage.success(v === 1 ? '自动催办已打开' : '自动催办已关闭')
+  } catch {
+    /* 错误提示由请求拦截器统一处理 */
+  }
+  await load()
+}
+
 onMounted(load)
 </script>
 
@@ -208,5 +255,11 @@ onMounted(load)
   font-size: 12px;
   color: #909399;
   line-height: 1.5;
+}
+/* 已关闭年度的开关旁说明：为什么拨不动 */
+.remind-hint {
+  margin-left: 8px;
+  font-size: 12px;
+  color: #909399;
 }
 </style>

@@ -11,3 +11,7 @@ export const createPeriod = (year: number): Promise<void> =>
 /** 设置年度状态：0 进行中 1 已关闭 */
 export const changePeriodStatus = (id: number, status: number): Promise<void> =>
   request.put(`/assess/periods/${id}/status`, null, { params: { status } })
+
+/** 自动催办开关：1 开 0 关（打开后每日定时催办该年度未提交的评价人） */
+export const changePeriodAutoRemind = (id: number, autoRemind: number): Promise<void> =>
+  request.put(`/assess/periods/${id}/auto-remind`, null, { params: { autoRemind } })

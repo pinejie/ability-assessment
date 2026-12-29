@@ -27,6 +27,12 @@ public class AssessPeriod {
     private Integer status;
 
     /**
+     * 自动催办开关（sql/88，2026-12-29）：1 = 每日定时任务给该年度下未提交的评价人发催办。
+     * 只在年度「进行中」时生效；已关闭年度即使开着也不再催。
+     */
+    private Integer autoRemind;
+
+    /**
      * 所属维度（类租户）
      */
     private Long dimensionId;

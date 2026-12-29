@@ -59,6 +59,10 @@ public class PaSheetItem {
     /** 评价主体描述快照：发起测评时岗位模型里的原文，之后改模型不影响本页 */
     private String raterText;
 
+    /** 评价主体来源标记快照（sql/89，含义见 PaItem.raterSource）：发起带人按这份算 */
+    @TableField("rater_source")
+    private Integer raterSource;
+
     /** 直接上级给出的分值 */
     private BigDecimal leaderScore;
 

@@ -110,6 +110,27 @@ public class PaImportQuestionBuilder {
                 }
             }
 
+            // ②.5 能力项名为空被跳过的行：用户必须被告知，不能悄悄少导（2026-12-28 诉求）
+            if (post.getBlankNameRows() != null && !post.getBlankNameRows().isEmpty()) {
+                if (!done.containsKey(slotBlankRows(post))) {
+                    boolean zeroItems = post.getItems().isEmpty();
+                    PaImportQuestion q = q(PaImportQuestion.MISSING, slotBlankRows(post), post.getSheetName(),
+                            zeroItems
+                                    ? "表「" + post.getSheetName() + "」识别出 0 个能力项——很可能是能力项那一列没指对，"
+                                            + "请取消本次导入重新上传；若问题仍在，说明这份文件的排版系统读不出来，"
+                                            + "请到「岗位能力模型」页面手工维护"
+                                    : "表「" + post.getSheetName() + "」以下这些行有内容但没有能力项名，已跳过："
+                                            + String.join("、", post.getBlankNameRows())
+                                            + "。如果这些行本来就该是能力项，请回表格补上名字后重新上传；"
+                                            + "如果确认不要，回答「跳过这些行」即可",
+                            true);
+                    if (!zeroItems) {
+                        q.getCandidates().add("跳过这些行，继续导入");
+                    }
+                    out.add(q);
+                }
+            }
+
             // ③ 权重：合计必须 100%
             BigDecimal sum = BigDecimal.ZERO;
             int weightCount = 0;
@@ -155,11 +176,18 @@ public class PaImportQuestionBuilder {
                 // 只看草稿里的实际值，不看 resolved：resolved 里「答过了」不等于「值落进草稿了」。
                 // 等级类踩过这个坑（答案只销问题、不改数据），评价主体同源，一并按值判。
                 if (raterUnresolved) {
-                    PaImportQuestion q = q(PaImportQuestion.UNKNOWN_VOCAB, slotRater, post.getSheetName(),
-                            "「" + label(item) + "」的评级主体认不出来（原文："
+                    // 空格子和「写了但认不出」分开说：空是「文件里漏了」，认不出是「写法生僻」，
+                    // 用户要做的动作不一样（补格子 vs 答问题）
+                    String asked = item.getRaterText() == null || item.getRaterText().isBlank()
+                            ? "「" + label(item) + "」的**评价主体一栏是空的**。"
+                                    + "每一项能力至少要指定一个评价主体（谁给这项打分），"
+                                    + "请直接在下面选一个，或补到表格里后重新上传"
+                            : "「" + label(item) + "」的评级主体认不出来（原文："
                                     + nz(item.getRaterText()) + "）。"
                                     + "系统除「直接上级」外一律算 360 评价，这一句连上级都没认出来，"
-                                    + "需要你指定由谁评", true);
+                                    + "需要你指定由谁评";
+                    PaImportQuestion q = q(PaImportQuestion.UNKNOWN_VOCAB, slotRater, post.getSheetName(),
+                            asked, true);
                     q.getCandidates().addAll(List.of("直接上级", "360 测评人", "两者都要"));
                     out.add(q);
                 } else {
@@ -335,6 +363,10 @@ public class PaImportQuestionBuilder {
 
     public static String slotWeight(PaImportDraft.PostDraft post) {
         return "post." + nz(post.getSheetName()) + ".weight";
+    }
+
+    public static String slotBlankRows(PaImportDraft.PostDraft post) {
+        return "post." + nz(post.getSheetName()) + ".blankRows";
     }
 
     /**

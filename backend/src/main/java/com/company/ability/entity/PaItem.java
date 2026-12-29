@@ -61,6 +61,16 @@ public class PaItem {
      */
     private String raterText;
 
+    /**
+     * 评价主体来源标记（sql/89）：从 raterText 原文识别出的「特殊 360 来源」。
+     *
+     * <p>0=无特殊来源 1=分管领导 2=下属 3=两者。<b>纯标记</b>：分类仍看 raterLeader/rater360，
+     * 算分口径不变；只用于发起测评时按组织关系自动带人（分管领导查部门矩阵、
+     * 下属查 managerid）和页面徽标。判定代码在 PaImportDraftAssembler.raterSourceOf。</p>
+     */
+    @TableField("rater_source")
+    private Integer raterSource;
+
     private Integer sort;
 
     /** 1-启用 0-停用 */

@@ -155,7 +155,7 @@ public class PaImportDraftAssembler {
         Map<String, PaImportDraft.CategoryDraft> categories = new LinkedHashMap<>();
         boolean outsideRangeLogged = false;
         for (int row : candidateRows) {
-            PaImportDraft.ItemDraft item = itemAt(sheet, cols, levels, row, draft);
+            PaImportDraft.ItemDraft item = itemAt(sheet, cols, levels, row, draft, post);
             if (item == null) {
                 continue;
             }
@@ -279,9 +279,19 @@ public class PaImportDraftAssembler {
 
     /** 一行能力项；这一行没有能力项名（空行/分隔行/脚注）返回 null */
     private PaImportDraft.ItemDraft itemAt(PaExcelRaw.Sheet sheet, PaImportColumnMap.Columns cols,
-                                           List<LevelSpec> levels, int row, PaImportDraft draft) {
+                                           List<LevelSpec> levels, int row, PaImportDraft draft,
+                                           PaImportDraft.PostDraft post) {
         String name = readCell(sheet, cols.getItemName(), row);
         if (name == null) {
+            // 行里除表头列外还有别的格子有值、唯独能力项名空 → 这行被静默跳过了，
+            // 用户必须被告知（2026-12-28 诉求：任何遗漏都不能悄悄吞掉）。
+            // 空行/纯分隔行不记 —— 那本来就不是能力项，记了全是噪音
+            if (rowHasOtherContent(sheet, cols, row)) {
+                String label = "第 " + row + " 行（"
+                        + abbreviate(nzCell(readCell(sheet, cols.getItemCode(), row))) + "）";
+                post.getBlankNameRows().add(label);
+                log.warn("表「{}」第 {} 行有能力项内容但能力项名为空，已跳过并记录提醒", sheet.getName(), row);
+            }
             return null;
         }
         // 表尾常有「备注：…」「合计」这类行：能力项名一列命中但整行明显不是能力项。
@@ -310,15 +320,19 @@ public class PaImportDraftAssembler {
         // 原文无论认不认得出都留着：「内部客户360」和「跨部门360」拆成开关后长得一样，
         // 页面上要能看出当初写的是哪一种
         item.setRaterText(raterText);
+        item.setRaterSource(raterSourceOf(raterText));
         int[] rater = parseRater(raterText);
-        if (rater == null && raterText != null) {
+        if (rater == null) {
             // 识别不了不猜默认值：默认成 LEADER 等于替客户决定了评级关系。
+            // 空格子（没写评价主体）同样走这里 —— 曾经空格子两个分支都不进，
+            // 字段留在 int 默认值 0/0，问题构造器只拦 <0 不拦 0，一路绿灯到写库
+            // 撞 CHECK (rater_leader=1 OR rater_360=1) 整包回滚（2026-12-28 宣传办文件实测）。
             // 这里**不**记对账：对账槽位（reconcile.xxx）没有回答分支，记了就一直阻断，
             // 用户答完能力主体问题也到不了 READY。提示统一交给
             // PaImportQuestionBuilder 的阻断问题（答完即消失）。
             item.setRaterLeader(-1);
             item.setRater360(-1);
-        } else if (rater != null) {
+        } else {
             item.setRaterLeader(rater[0]);
             item.setRater360(rater[1]);
         }
@@ -388,6 +402,35 @@ public class PaImportDraftAssembler {
                 .replaceFirst("^[·・\\-—–:：/|｜、\\s]+", "")
                 .trim();
         return s.isEmpty() ? header.trim() : s;
+    }
+
+    /**
+     * 能力项名为空的行是否还有其他内容（编号/权重/档位描述等任一列有值）。
+     *
+     * <p>只看被映射的列 —— 其他列（如备注列）有值不算，避免把完全无关的行也拉进来。</p>
+     */
+    private static boolean rowHasOtherContent(PaExcelRaw.Sheet sheet, PaImportColumnMap.Columns cols, int row) {
+        String[] mapped = {cols.getItemCode(), cols.getWeight(), cols.getDefinition(),
+                cols.getRater(), cols.getCategory()};
+        for (String col : mapped) {
+            if (col != null && !col.isBlank() && readCell(sheet, col, row) != null) {
+                return true;
+            }
+        }
+        for (PaImportColumnMap.LevelColumn lc : cols.getLevels()) {
+            if (lc.getCol() != null && readCell(sheet, lc.getCol(), row) != null) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 给提醒用的格子内容：null/空显示成「空」，超长截断 */
+    private static String nzCell(String s) {
+        if (s == null || s.isBlank()) {
+            return "空";
+        }
+        return abbreviate(s.trim());
     }
 
     /**
@@ -500,6 +543,7 @@ public class PaImportDraftAssembler {
 
         String raterText = claim(sheet, cellOf(im.getRater()), valueOf(im.getRater()), draft, "rater");
         item.setRaterText(raterText);
+        item.setRaterSource(raterSourceOf(raterText));
         int[] rater = parseRater(raterText);
         if (rater == null) {
             // 识别不了的取值不猜成默认值：默认成 LEADER 等于替客户改了评级关系。
@@ -837,6 +881,45 @@ public class PaImportDraftAssembler {
             return null;
         }
         return new int[]{leader ? 1 : 0, r360 ? 1 : 0};
+    }
+
+    /** rater_source 标记值（sql/89）：无特殊来源 / 分管领导 / 下属 / 两者 */
+    static final int RATER_SOURCE_NONE = 0;
+    static final int RATER_SOURCE_SPLIT_LEADER = 1;
+    static final int RATER_SOURCE_SUBORDINATE = 2;
+    static final int RATER_SOURCE_BOTH = 3;
+
+    /**
+     * 从评价主体原文识别「特殊 360 来源」（sql/89）。
+     *
+     * <p>分类口径不变（除上级外都算 360）；这个标记只回答一个问题：
+     * 发起测评时这项的 360 测评人能不能按组织关系<b>自动带出来</b>——</p>
+     *
+     * <ul>
+     *   <li>「分管领导」→ 查「中达集团部门矩阵」bmfgld 列（按被测人部门）</li>
+     *   <li>「下属/下级」→ 查 HrmResource.managerid = 被测人</li>
+     * </ul>
+     *
+     * <p>「部门负责人」不算分管领导：矩阵里的 bmfzr 列才是它，两列的人往往不同，
+     * 标错了会带错人。写「部门负责人」的项维持 0（发起页手选）。</p>
+     */
+    static int raterSourceOf(String text) {
+        if (text == null || text.isBlank()) {
+            return RATER_SOURCE_NONE;
+        }
+        String t = text.replaceAll("\\s+", "");
+        boolean splitLeader = t.contains("分管领导") || t.contains("分管负责人");
+        boolean sub = t.contains("下属") || t.contains("下级");
+        if (splitLeader && sub) {
+            return RATER_SOURCE_BOTH;
+        }
+        if (splitLeader) {
+            return RATER_SOURCE_SPLIT_LEADER;
+        }
+        if (sub) {
+            return RATER_SOURCE_SUBORDINATE;
+        }
+        return RATER_SOURCE_NONE;
     }
 
     /**

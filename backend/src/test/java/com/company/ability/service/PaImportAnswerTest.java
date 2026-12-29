@@ -436,4 +436,38 @@ class PaImportAnswerTest {
         assertEquals(-1, item.getRaterLeader(), "认不出就保持 -1，不能退回默认值");
         assertFalse(resolved.containsKey(slot), "没落值就不能记成已解决");
     }
+
+    @Test
+    @DisplayName("空名行：答「跳过」销问题，答别的被拒收继续问")
+    void blankRowsAnswerIsUnderstood() {
+        PaImportDraft draft = new PaImportDraft();
+        PaImportDraft.PostDraft post = post("技术人员", "T1", "技术能力");
+        post.getBlankNameRows().add("第 4 行（L2）");
+        draft.getPosts().add(post);
+
+        String slot = PaImportQuestionBuilder.slotBlankRows(post);
+        // 先确认问题构造器会为它出阻断问题
+        List<PaImportQuestion> asked = new PaImportQuestionBuilder()
+                .build(draft, PaImportQuestionBuilder.none());
+        assertTrue(asked.stream().anyMatch(q -> slot.equals(q.getSlot()) && q.isBlocking()),
+                "空名行必须是阻断项：" + asked.stream().map(PaImportQuestion::getSlot).toList());
+
+        Map<String, String> resolved = new LinkedHashMap<>();
+        Map<String, String> problems = importService.applyAnswers(draft, resolved,
+                Map.of(slot, "跳过这些行，继续导入"), asked);
+
+        assertTrue(problems.isEmpty(), "「跳过」是合法回答：" + problems);
+        assertEquals("skip", resolved.get(slot), "跳过要记成已解决，问题才会消失");
+
+        // 答完再算：问题要消失
+        List<PaImportQuestion> after = new PaImportQuestionBuilder().build(draft, resolved);
+        assertTrue(after.stream().noneMatch(q -> slot.equals(q.getSlot())), "已确认跳过，不应再问");
+
+        // 答非所问要拒收
+        Map<String, String> resolved2 = new LinkedHashMap<>();
+        Map<String, String> problems2 = importService.applyAnswers(draft, resolved2,
+                Map.of(slot, "这行很重要"), asked);
+        assertNotNull(problems2.get(slot), "看不懂的回答要报问题并教用户怎么答");
+        assertFalse(resolved2.containsKey(slot));
+    }
 }

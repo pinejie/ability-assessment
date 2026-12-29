@@ -577,41 +577,54 @@
                 <p class="m-idp-track-tip">状态只填「完成 / 进行中」两态（默认进行中）；逾期与否由系统按计划完成日期自动判定。</p>
                 <div v-if="trackFillLoading" class="idp-nd-empty">加载中…</div>
                 <template v-else-if="mTrackFillTasks.length">
-                  <div v-for="t in mTrackFillTasks" :key="t.taskId" class="idp-nd-track-card is-fill">
-                    <div class="idp-nd-track-card-top">
-                      <span class="idp-nd-track-item">
-                        {{ t.itemName }}
-                        <span class="idp-nd-cmp-cat-tag is-track-cat" :class="`is-cat-${t.category}`">
-                          {{ CAT_NAMES[CAT_CHAR[Number(t.category)]] }}
-                        </span>
-                      </span>
-                      <span :class="['m-idp-track-pick', { 'is-done': trackRows[t.taskId]?.result === 1 }]" role="group">
-                        <button
-                          type="button"
-                          :class="{ 'is-on': trackRows[t.taskId]?.result === 0 }"
-                          @click="trackRows[t.taskId].result = 0"
-                        >进行中</button>
-                        <button
-                          type="button"
-                          :class="{ 'is-on': trackRows[t.taskId]?.result === 1 }"
-                          @click="trackRows[t.taskId].result = 1"
-                        >完成</button>
-                      </span>
+                  <div v-for="g in mTrackFillGroups" :key="g.itemName" class="m-idp-track-item-block">
+                    <div class="m-idp-track-item-head">
+                      <span class="m-idp-track-item-bar" />
+                      <h5 class="m-idp-track-item-name">{{ g.itemName }}</h5>
+                      <span class="m-idp-track-item-count">{{ g.sections.reduce((n, s) => n + s.tasks.length, 0) }} 项</span>
                     </div>
-                    <p class="idp-nd-track-content">{{ t.content }}</p>
-                    <div class="idp-nd-track-meta">
-                      <span>衡量标准：{{ t.measure || '—' }}</span>
-                      <span>计划完成时间：{{ t.planDueDate || '—' }}</span>
+                    <div
+                      v-for="sec in g.sections"
+                      :key="sec.cat"
+                      :class="['m-idp-track-sec', `m-idp-track-sec-${sec.cat}`]"
+                    >
+                      <div class="m-idp-track-sec-head">
+                        <span :class="['m-idp-track-sec-badge', `m-idp-track-sec-badge-${sec.cat}`]">{{ CAT_PCT_NUM[sec.cat] }}</span>
+                        <span class="m-idp-track-sec-name">{{ sec.name }}</span>
+                        <span class="m-idp-track-sec-count">{{ sec.tasks.length }} 项</span>
+                      </div>
+                      <div v-for="t in sec.tasks" :key="t.taskId" class="idp-nd-track-card is-fill">
+                        <div class="idp-nd-track-card-top">
+                          <span class="idp-nd-track-item">{{ t.itemName === g.itemName ? '具体行动' : t.itemName }}</span>
+                          <span :class="['m-idp-track-pick', { 'is-done': trackRows[t.taskId]?.result === 1 }]" role="group">
+                            <button
+                              type="button"
+                              :class="{ 'is-on': trackRows[t.taskId]?.result === 0 }"
+                              @click="trackRows[t.taskId].result = 0"
+                            >进行中</button>
+                            <button
+                              type="button"
+                              :class="{ 'is-on': trackRows[t.taskId]?.result === 1 }"
+                              @click="trackRows[t.taskId].result = 1"
+                            >完成</button>
+                          </span>
+                        </div>
+                        <p class="idp-nd-track-content">{{ t.content }}</p>
+                        <div class="idp-nd-track-meta">
+                          <span>衡量标准：{{ t.measure || '—' }}</span>
+                          <span>计划完成时间：{{ t.planDueDate || '—' }}</span>
+                        </div>
+                        <textarea
+                          v-model="trackRows[t.taskId].comment"
+                          class="m-idp-track-textarea"
+                          :class="{ 'is-missing': trackMissing.has(t.taskId) }"
+                          rows="2"
+                          maxlength="500"
+                          placeholder="复盘说明（必填）：进展 / 延期原因等"
+                          @input="clearTrackMissing(t.taskId)"
+                        />
+                      </div>
                     </div>
-                    <textarea
-                      v-model="trackRows[t.taskId].comment"
-                      class="m-idp-track-textarea"
-                      :class="{ 'is-missing': trackMissing.has(t.taskId) }"
-                      rows="2"
-                      maxlength="500"
-                      placeholder="复盘说明（必填）：进展 / 延期原因等"
-                      @input="clearTrackMissing(t.taskId)"
-                    />
                   </div>
                   <div class="m-idp-overall-edit">
                     <span class="m-idp-overall-label">整体总结（可选）</span>
@@ -625,35 +638,48 @@
                 <p v-else class="idp-nd-empty">本区间暂无任务</p>
               </template>
 
-              <!-- 结果态（只读） -->
+              <!-- 结果态（只读）：同填报态的 能力项块 → 721 分节 → 任务卡（2027-01 用户定） -->
               <template v-else>
-                <div v-if="trackTasks(selectedReview).length" class="idp-nd-track-cards">
-                  <div v-for="t in trackTasks(selectedReview)" :key="t.taskId" class="idp-nd-track-card">
-                    <div class="idp-nd-track-card-top">
-                      <span class="idp-nd-track-item">
-                        {{ t.itemName }}
-                        <span class="idp-nd-cmp-cat-tag is-track-cat" :class="`is-cat-${t.category}`">
-                          {{ CAT_NAMES[CAT_CHAR[Number(t.category)]] }}
-                        </span>
-                      </span>
-                      <span class="idp-nd-track-status" :class="taskCls(t.status)">{{ taskName(t.status) }}</span>
+                <div v-if="trackTasks(selectedReview).length">
+                  <div v-for="g in mTrackGroups(trackTasks(selectedReview))" :key="g.itemName" class="m-idp-track-item-block">
+                    <div class="m-idp-track-item-head">
+                      <span class="m-idp-track-item-bar" />
+                      <h5 class="m-idp-track-item-name">{{ g.itemName }}</h5>
+                      <span class="m-idp-track-item-count">{{ g.sections.reduce((n, s) => n + s.tasks.length, 0) }} 项</span>
                     </div>
-                    <p class="idp-nd-track-content">{{ t.content }}</p>
-                    <div class="idp-nd-track-meta">
-                      <span>衡量标准：{{ t.measure || '—' }}</span>
-                      <span>计划完成时间：{{ t.planDueDate || '—' }}</span>
-                      <span>责任人：{{ t.owners?.length ? t.owners.join('、') : '—' }}</span>
-                    </div>
-                    <!-- 本人/责任人填写的复盘内容 -->
-                    <div v-if="t.selfResult != null || t.selfComment" class="idp-nd-track-fill">
-                      <span class="idp-nd-track-fill-tag">本人</span>
-                      <b :class="t.selfResult === 1 ? 'is-green' : 'is-blue'">{{ t.selfResult === 1 ? '✓ 已完成' : '○ 进行中' }}</b>
-                      <span v-if="t.selfComment">{{ t.selfComment }}</span>
-                    </div>
-                    <div v-for="c in respFills(selectedReview, t)" :key="c.reviewId" class="idp-nd-track-fill is-resp">
-                      <span class="idp-nd-track-fill-tag is-resp">责任人</span>
-                      <span>{{ c.name }}</span>
-                      <span v-if="c.comment">{{ c.comment }}</span>
+                    <div
+                      v-for="sec in g.sections"
+                      :key="sec.cat"
+                      :class="['m-idp-track-sec', `m-idp-track-sec-${sec.cat}`]"
+                    >
+                      <div class="m-idp-track-sec-head">
+                        <span :class="['m-idp-track-sec-badge', `m-idp-track-sec-badge-${sec.cat}`]">{{ CAT_PCT_NUM[sec.cat] }}</span>
+                        <span class="m-idp-track-sec-name">{{ sec.name }}</span>
+                        <span class="m-idp-track-sec-count">{{ sec.tasks.length }} 项</span>
+                      </div>
+                      <div v-for="t in sec.tasks" :key="t.taskId" class="idp-nd-track-card">
+                        <div class="idp-nd-track-card-top">
+                          <span class="idp-nd-track-item">{{ t.itemName === g.itemName ? '具体行动' : t.itemName }}</span>
+                          <span class="idp-nd-track-status" :class="taskCls(t.status)">{{ taskName(t.status) }}</span>
+                        </div>
+                        <p class="idp-nd-track-content">{{ t.content }}</p>
+                        <div class="idp-nd-track-meta">
+                          <span>衡量标准：{{ t.measure || '—' }}</span>
+                          <span>计划完成时间：{{ t.planDueDate || '—' }}</span>
+                          <span>责任人：{{ t.owners?.length ? t.owners.join('、') : '—' }}</span>
+                        </div>
+                        <!-- 本人/责任人填写的复盘内容 -->
+                        <div v-if="t.selfResult != null || t.selfComment" class="idp-nd-track-fill">
+                          <span class="idp-nd-track-fill-tag">本人</span>
+                          <b :class="t.selfResult === 1 ? 'is-green' : 'is-blue'">{{ t.selfResult === 1 ? '✓ 已完成' : '○ 进行中' }}</b>
+                          <span v-if="t.selfComment">{{ t.selfComment }}</span>
+                        </div>
+                        <div v-for="c in respFills(selectedReview, t)" :key="c.reviewId" class="idp-nd-track-fill is-resp">
+                          <span class="idp-nd-track-fill-tag is-resp">责任人</span>
+                          <span>{{ c.name }}</span>
+                          <span v-if="c.comment">{{ c.comment }}</span>
+                        </div>
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -1465,6 +1491,36 @@ const mTrackEditable = computed(() => props.compact && trackRowEditable.value)
 
 /** 移动端填报任务集：直接用复盘填写接口的任务（与复盘页/PC 同口径） */
 const mTrackFillTasks = computed(() => trackFill.value?.tasks ?? [])
+
+/* 移动端复盘卡片 721 分组（2027-01 用户定，对齐发展计划 tab）：能力项块 → 类别分节(70/20/10) → 任务卡；
+   同能力项保持首次出现顺序，块内类别 在岗历练 → 他人辅导 → 课堂学习 */
+interface MTrackGroup {
+  itemName: string
+  sections: { cat: string; name: string; tasks: IdpTrackTaskRow[] }[]
+}
+const CAT_OF_NUM: Record<number, string> = { 1: 'A', 2: 'B', 3: 'C' }
+const CAT_PCT_NUM: Record<string, string> = { A: '70', B: '20', C: '10' }
+const CAT_ORDER_A = ['A', 'B', 'C']
+const mTrackGroups = (tasks: IdpTrackTaskRow[]): MTrackGroup[] => {
+  const byItem = new Map<string, IdpTrackTaskRow[]>()
+  for (const t of tasks) {
+    const key = t.itemName || '未命名'
+    const list = byItem.get(key)
+    if (list) list.push(t)
+    else byItem.set(key, [t])
+  }
+  return [...byItem.entries()].map(([itemName, list]) => ({
+    itemName,
+    sections: CAT_ORDER_A
+      .map((cat) => ({
+        cat,
+        name: CAT_NAMES[cat],
+        tasks: list.filter((t) => CAT_OF_NUM[Number(t.category)] === cat),
+      }))
+      .filter((s) => s.tasks.length),
+  }))
+}
+const mTrackFillGroups = computed(() => mTrackGroups(mTrackFillTasks.value))
 
 /** 表格行：可编辑时用复盘填写接口的任务（与复盘页同口径），否则用 trackTasks 只读展示 */
 const trackTableRows = computed<TrackTableRow[]>(() => {
@@ -2836,6 +2892,70 @@ const periodSummary = (p: PeriodDot) => {
 .m-idp-track-tip {
   margin: 0 0 8px;
   font-size: 12px;
+  color: var(--color-text-muted, #86909c);
+}
+/* 移动端复盘 721 分组（2027-01 用户定，对齐发展计划 tab）：能力项块 → 类别分节（蓝色系深浅递进 70→20→10） */
+.m-idp-track-item-block {
+  margin-bottom: 14px;
+}
+.m-idp-track-item-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 2px 0 8px;
+}
+.m-idp-track-item-bar {
+  width: 4px;
+  height: 14px;
+  border-radius: 2px;
+  background: #1d4ed8;
+  flex-shrink: 0;
+}
+.m-idp-track-item-name {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--color-text, #1d2129);
+}
+.m-idp-track-item-count {
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--color-text-muted, #86909c);
+}
+.m-idp-track-sec {
+  border-radius: 10px;
+  padding: 8px 10px 10px;
+  margin-bottom: 10px;
+}
+.m-idp-track-sec-A { background: #e8f1fc; border-left: 4px solid #1d4ed8; }
+.m-idp-track-sec-B { background: #f0f6fe; border-left: 3px solid #5b8ff0; }
+.m-idp-track-sec-C { background: #f8fbff; border-left: 2px solid #a8c6f4; }
+.m-idp-track-sec-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 2px 0 8px;
+}
+.m-idp-track-sec-badge {
+  min-width: 26px;
+  text-align: center;
+  font-size: 11px;
+  font-weight: 700;
+  color: #fff;
+  border-radius: 999px;
+  padding: 1px 7px;
+  font-variant-numeric: tabular-nums;
+}
+.m-idp-track-sec-badge-A { background: #1d4ed8; }
+.m-idp-track-sec-badge-B { background: #5b8ff0; }
+.m-idp-track-sec-badge-C { background: #a8c6f4; }
+.m-idp-track-sec-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-text, #1d2129);
+}
+.m-idp-track-sec-count {
+  font-size: 11px;
   color: var(--color-text-muted, #86909c);
 }
 .idp-nd-track-card.is-fill {

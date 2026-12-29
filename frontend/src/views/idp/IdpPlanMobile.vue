@@ -72,28 +72,42 @@
         />
       </div>
 
-      <!-- 发展计划：能力项分组 → 明细块卡（2027-01 对齐 PC 表格：字段齐全、每行一块、按能力项分大类；
-           组头带当前→目标等级对应 PC 合并单元格的前三列，PC 剩余列全进卡） -->
+      <!-- 发展计划：能力项分组（可折叠）→ 721 类别分节 → 明细块卡（2027-01 对齐 PC 表格字段；
+           组头带当前→目标等级对应 PC 合并单元格前三列；三类小节带占比徽标同色系深浅递进，
+           标明 70-20-10 培养法则是一套体系） -->
       <template v-if="tab === 'plan'">
         <template v-if="finalDetails.length">
           <div v-for="block in itemBlocks" :key="block.itemId" class="m-idp-cat-block">
-            <div class="m-idp-item-head">
+            <div class="m-idp-item-head" role="button" :aria-expanded="!collapsed.has(block.itemId)" @click="toggleItem(block.itemId)">
+              <span class="m-idp-item-arrow" :class="{ 'is-open': !collapsed.has(block.itemId) }">▸</span>
               <h3 class="m-idp-cat-title">{{ block.itemName }}</h3>
               <span class="m-idp-item-level">{{ block.currentLevelName || '暂无' }} → {{ block.targetLevelName || '—' }}</span>
             </div>
-            <div v-for="d in block.rows" :key="d.id" class="m-idp-card m-idp-detail-card">
-              <div class="m-idp-detail-top">
-                <span class="m-idp-detail-cat">{{ catName(d.category) }}</span>
-                <span :class="['m-idp-status', taskCls(d.status)]">{{ taskName(d.status) }}</span>
+            <template v-if="!collapsed.has(block.itemId)">
+              <div
+                v-for="sec in catSections(block.rows)"
+                :key="sec.cat"
+                :class="['m-idp-sec', `m-idp-sec-${sec.cat}`]"
+              >
+                <div class="m-idp-sec-head">
+                  <span :class="['m-idp-sec-badge', `m-idp-sec-badge-${sec.cat}`]">{{ sec.pct }}</span>
+                  <span class="m-idp-sec-name">{{ CAT_NAMES[sec.cat] }}</span>
+                  <span class="m-idp-sec-count">{{ sec.rows.length }} 项</span>
+                </div>
+                <div v-for="d in sec.rows" :key="d.id" class="m-idp-card m-idp-detail-card">
+                  <div class="m-idp-detail-top">
+                    <span :class="['m-idp-status', taskCls(d.status)]">{{ taskName(d.status) }}</span>
+                  </div>
+                  <p class="m-idp-detail-content">{{ d.content }}</p>
+                  <p class="m-idp-detail-row"><span>衡量标准</span>{{ d.measure || '—' }}</p>
+                  <p class="m-idp-detail-row"><span>责任人</span>{{ d.owners?.map(o => o.name).join('、') || '—' }}</p>
+                  <div class="m-idp-detail-meta">
+                    <span>计划 {{ d.dueDate || '—' }}</span>
+                    <span>实际 {{ d.finishDate || '—' }}</span>
+                  </div>
+                </div>
               </div>
-              <p class="m-idp-detail-content">{{ d.content }}</p>
-              <p class="m-idp-detail-row"><span>衡量标准</span>{{ d.measure || '—' }}</p>
-              <p class="m-idp-detail-row"><span>责任人</span>{{ d.owners?.map(o => o.name).join('、') || '—' }}</p>
-              <div class="m-idp-detail-meta">
-                <span>计划 {{ d.dueDate || '—' }}</span>
-                <span>实际 {{ d.finishDate || '—' }}</span>
-              </div>
-            </div>
+            </template>
           </div>
         </template>
         <template v-else-if="detail.goals?.length">
@@ -342,8 +356,19 @@ const itemBlocks = computed(() => {
   return blocks
 })
 
-/** 类别数字 → 名称（1 在岗历练 / 2 他人辅导 / 3 课堂学习） */
-const catName = (c?: number) => CAT_NAMES[catOf(c)] ?? '—'
+/** 能力项折叠态（按 itemId 记录；默认全展开） */
+const collapsed = reactive(new Set<number>())
+const toggleItem = (itemId: number) => {
+  if (collapsed.has(itemId)) collapsed.delete(itemId)
+  else collapsed.add(itemId)
+}
+
+/** 721 类别分节：70-20-10 培养法则（在岗历练为主体），只出有明细的类，按 70→20→10 排 */
+const CAT_PCT: Record<string, string> = { A: '70', B: '20', C: '10' }
+const catSections = (rows: IdpDetailRow[]) =>
+  (['A', 'B', 'C'] as const)
+    .map((cat) => ({ cat, pct: CAT_PCT[cat], rows: rows.filter((d) => catOf(Number(d.category)) === cat) }))
+    .filter((s) => s.rows.length > 0)
 
 /* —— 复盘记录：展开/评价的展开态（按 periodId 记录，互不挤占查看区） —— */
 
@@ -518,17 +543,29 @@ const doEval = async (p: IdpPeriodReviews) => {
   gap: 4px;
 }
 
-/* 发展计划：能力项分组 → 明细块卡（2027-01 对齐 PC 表格版式） */
+/* 发展计划：能力项分组（可折叠）→ 721 类别分节 → 明细块卡。
+   三类小节同色系（蓝）深浅递进 + 占比徽标 70/20/10，标明同属 70-20-10 培养法则 */
 .m-idp-cat-block {
   margin-bottom: 14px;
 }
 .m-idp-item-head {
   display: flex;
   align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
+  gap: 6px;
   margin: 10px 0 8px;
+  padding: 6px 0;
+  cursor: pointer;
+  user-select: none;
+}
+.m-idp-item-arrow {
+  flex-shrink: 0;
+  font-size: 13px;
+  color: var(--color-text-muted, #86909c);
+  transition: transform 0.15s ease;
+  align-self: center;
+}
+.m-idp-item-arrow.is-open {
+  transform: rotate(90deg);
 }
 .m-idp-cat-title {
   font-size: 15px;
@@ -539,9 +576,56 @@ const doEval = async (p: IdpPeriodReviews) => {
   color: var(--color-text, #1d2129);
 }
 .m-idp-item-level {
+  margin-left: auto;
   font-size: 12px;
   color: var(--color-text-secondary, #4e5969);
   white-space: nowrap;
+}
+/* 721 类别小节：同一蓝色系，深浅递进（70 最深 → 10 最浅），左边框粗细同步 */
+.m-idp-sec {
+  border-radius: 10px;
+  padding: 8px 10px 10px;
+  margin-bottom: 10px;
+}
+.m-idp-sec-A {
+  background: #e8f1fc;
+  border-left: 4px solid #1d4ed8;
+}
+.m-idp-sec-B {
+  background: #f0f6fe;
+  border-left: 3px solid #5b8ff0;
+}
+.m-idp-sec-C {
+  background: #f8fbff;
+  border-left: 2px solid #a8c6f4;
+}
+.m-idp-sec-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 2px 0 8px;
+}
+.m-idp-sec-badge {
+  min-width: 26px;
+  text-align: center;
+  font-size: 11px;
+  font-weight: 700;
+  color: #fff;
+  border-radius: 999px;
+  padding: 1px 7px;
+  font-variant-numeric: tabular-nums;
+}
+.m-idp-sec-badge-A { background: #1d4ed8; }
+.m-idp-sec-badge-B { background: #5b8ff0; }
+.m-idp-sec-badge-C { background: #a8c6f4; }
+.m-idp-sec-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-text, #1d2129);
+}
+.m-idp-sec-count {
+  font-size: 11px;
+  color: var(--color-text-muted, #86909c);
 }
 .m-idp-detail-card {
   position: relative;
@@ -550,16 +634,9 @@ const doEval = async (p: IdpPeriodReviews) => {
 .m-idp-detail-top {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
   gap: 8px;
   margin-bottom: 6px;
-}
-.m-idp-detail-cat {
-  font-size: 12px;
-  color: var(--color-primary, #2563eb);
-  background: var(--color-primary-light, #eff4ff);
-  border-radius: 999px;
-  padding: 1px 8px;
 }
 .m-idp-detail-content {
   margin: 0 0 6px;

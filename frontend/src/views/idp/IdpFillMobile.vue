@@ -20,16 +20,11 @@
           : '您正在填写上级版本，本人版本将在合并时对比。' }}
       </p>
 
-      <!-- 已提交（未撤回）：锁定回执 -->
-      <template v-if="draft.submitTime && !editing">
+      <!-- 已提交 + 终稿已生效：只读回执（2027-01 用户定：合并生效前不再锁表单，直接就地编辑重提） -->
+      <template v-if="draft.submitTime && draft.canWithdraw === false">
         <div class="m-idp-card m-idp-lock">
           <p class="m-lock-title">发展计划已提交</p>
-          <p class="m-lock-sub">提交于 {{ fmt(draft.submitTime) }}</p>
-          <p class="m-lock-sub">
-            {{ draft.canWithdraw === false ? '终稿已生效，不可再修改' : '合并生效前可撤回重新编辑' }}
-          </p>
-          <button v-if="draft.canWithdraw !== false" class="m-idp-action is-plain" :disabled="acting"
-                  @click="withdraw">撤回重新编辑</button>
+          <p class="m-lock-sub">终稿已生效，不可再修改</p>
           <button class="m-idp-action is-plain"
                   @click="router.replace(`/m/idp/plan/${planId}${maskSelf ? '?maskSelf=1' : ''}`)">
             返回详情
@@ -184,7 +179,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import request from '@/utils/request'
-import { cacheIdpDraftItem, getIdpMyDraft, submitIdpDraft, withdrawIdpDraft } from '@/api/idp'
+import { cacheIdpDraftItem, getIdpMyDraft, submitIdpDraft } from '@/api/idp'
 import { vAutosize } from '@/utils/autosizeTextarea'
 import type { IdpDraftCacheItemRequest, IdpMyDraft } from '@/types/idp'
 
@@ -209,16 +204,18 @@ interface EditRow {
 
 const route = useRoute()
 const router = useRouter()
-const planId = computed(() => Number(route.params.id))
+/** 嵌入模式（2027-01 用户定：详情页发展计划 tab 直接渲染本表单）：planId 由父组件传入；
+    提交成功 emit('submitted') 且不跳转。不传 = 路由页原用法 */
+const props = defineProps<{ planId?: number }>()
+const emit = defineEmits<{ submitted: [] }>()
+const planId = computed(() => props.planId ?? Number(route.params.id))
 /** 我的发展链路进来的脱敏口径（2026-12-15）：回详情时原样带回；菜单/推送进来则无 */
 const maskSelf = computed(() => route.query.maskSelf === '1')
 
 const loading = ref(true)
 const draft = ref<IdpMyDraft | null>(null)
 const rows = ref<EditRow[]>([])
-const editing = ref(false)
 const submitting = ref(false)
-const acting = ref(false)
 /** 校验未过的明细行（key 集合）：行内缺格输入框标红 */
 const missingFields = ref<Set<number>>(new Set())
 /** 折叠起来的能力项（itemId 集合）：手风琴——同一时间最多展开一个，默认展开第一个未填完的 */
@@ -467,7 +464,6 @@ const load = async () => {
   loading.value = true
   try {
     const d = await getIdpMyDraft(planId.value)
-    editing.value = false
     hydrate(d)
     draft.value = d
   } finally {
@@ -550,19 +546,6 @@ onBeforeUnmount(() => {
 
 onMounted(load)
 
-const withdraw = async () => {
-  acting.value = true
-  try {
-    await withdrawIdpDraft(planId.value)
-    ElMessage.success('已撤回，可重新编辑')
-    editing.value = true
-    autosaveStopped = false
-    for (const id of new Set(rows.value.map(r => r.itemId))) lastSavedSig.set(id, sigOf(id))
-  } finally {
-    acting.value = false
-  }
-}
-
 const submit = async () => {
   if (!rows.value.length) {
     ElMessage.warning('尚未选择能力项，无法提交发展计划')
@@ -615,8 +598,13 @@ const submit = async () => {
       })),
     })
     ElMessage.success('发展计划已提交')
-    // 提交后统一回「我的发展」（待办所在地），用户定稿 2026-12-18
-    router.replace('/m/idp/todo')
+    if (props.planId != null) {
+      // 嵌入模式（详情页发展计划 tab）：提交后留在详情页，由父组件刷新数据
+      emit('submitted')
+    } else {
+      // 路由页：提交后统一回「我的发展」（待办所在地），用户定稿 2026-12-18
+      router.replace('/m/idp/todo')
+    }
   } catch (e) {
     // 提交失败：页面仍可编辑，恢复自动暂存
     autosaveStopped = false
@@ -626,7 +614,6 @@ const submit = async () => {
   }
 }
 
-const fmt = (s?: string) => (s ? s.replace('T', ' ').slice(0, 16) : '')
 /** 保存时间取 HH:mm（后端回 yyyy-MM-dd HH:mm:ss；异常时用本地时间兜底） */
 const hmOf = (s?: string) => {
   if (s && s.length >= 16) return s.replace('T', ' ').slice(11, 16)

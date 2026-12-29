@@ -33,12 +33,7 @@
         class="m-idp-action is-primary"
         @click="router.push(`/m/idp/plan/${planId}/merge${maskSelf ? '?maskSelf=1' : ''}`)"
       >去合并</button>
-      <!-- 双方填写中：本人/上级各填各的草稿，直达移动填写页 -->
-      <button
-        v-if="(isLeader || isSelf) && detail.status === 1"
-        class="m-idp-action is-primary"
-        @click="router.push(`/m/idp/plan/${planId}/fill${maskSelf ? '?maskSelf=1' : ''}`)"
-      >填写发展计划</button>
+      <!-- 状态 1/2 的填写已就地落在「发展计划」tab（2027-01 用户定），不再给跳转按钮 -->
       <!-- 执行中的复盘：2027-01 对齐 PC（2026-12-21 定）——不再给「去复盘」跳转按钮，
            未复盘区间在「进度监控」节点里就地填报，操作过即显示结果 -->
 
@@ -69,11 +64,17 @@
         />
       </div>
 
-      <!-- 发展计划：能力项分组（可折叠）→ 721 类别分节 → 明细块卡（2027-01 对齐 PC 表格字段；
+      <!-- 发展计划：合并生效前（状态1/2）本人/上级 = 就地填写表单（2027-01 用户定：显示处即编辑处）；
+           其余 = 能力项分组（可折叠）→ 721 类别分节 → 明细块卡（2027-01 对齐 PC 表格字段；
            组头带当前→目标等级对应 PC 合并单元格前三列；三类小节带占比徽标同色系深浅递进，
            标明 70-20-10 培养法则是一套体系） -->
       <template v-if="tab === 'plan'">
-        <template v-if="finalDetails.length">
+        <IdpFillMobile
+          v-if="selfOrLeaderDrafting"
+          :plan-id="planId"
+          @submitted="load"
+        />
+        <template v-else-if="finalDetails.length">
           <div v-for="block in itemBlocks" :key="block.itemId" class="m-idp-cat-block">
             <div class="m-idp-item-head" role="button" :aria-expanded="!collapsed.has(block.itemId)" @click="toggleItem(block.itemId)">
               <span class="m-idp-item-arrow" :class="{ 'is-open': !collapsed.has(block.itemId) }">▸</span>
@@ -223,6 +224,7 @@ import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import IdpProgressMonitor from '@/components/idp/IdpProgressMonitor.vue'
+import IdpFillMobile from '@/views/idp/IdpFillMobile.vue'
 import { getIdpPlan, getIdpReviews, submitIdpResponsibleReview } from '@/api/idp'
 import type { IdpDetailRow, IdpPeriodReviews, IdpPlanDetail, IdpReviewsView } from '@/types/idp'
 import { useUserStore } from '@/stores/user'
@@ -267,6 +269,13 @@ const isLeader = computed(() =>
 const isSelf = computed(() =>
   !!detail.value && userStore.user?.resourceId === detail.value.resourceId,
 )
+
+/** 合并生效前就地编辑（2027-01 用户定）：状态 1/2 且我是本人或上级 → 发展计划 tab 直接渲染填写表单 */
+const selfOrLeaderDrafting = computed(() => {
+  const d = detail.value
+  if (!d) return false
+  return (d.status === 1 || d.status === 2) && (isSelf.value || isLeader.value)
+})
 
 const statusName = (s: number) =>
   ({ 0: '待上级填写', 1: '双方填写中', 2: '待合并', 3: '执行中', 4: '已结束', 5: '已作废' })[s] ?? '—'

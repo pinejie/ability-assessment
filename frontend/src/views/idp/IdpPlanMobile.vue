@@ -39,12 +39,8 @@
         class="m-idp-action is-primary"
         @click="router.push(`/m/idp/plan/${planId}/fill${maskSelf ? '?maskSelf=1' : ''}`)"
       >填写发展计划</button>
-      <!-- 执行中：本人给主按钮，不带 periodId 自动进当前复盘节点（后端日期+状态实时算） -->
-      <button
-        v-if="isSelf && detail.status === 3"
-        class="m-idp-action is-primary"
-        @click="router.push(`/m/idp/review/${planId}${maskSelf ? '?maskSelf=1' : ''}`)"
-      >去复盘</button>
+      <!-- 执行中的复盘：2027-01 对齐 PC（2026-12-21 定）——不再给「去复盘」跳转按钮，
+           未复盘区间在「进度监控」节点里就地填报，操作过即显示结果 -->
 
       <!-- 三个区块：进度监控 / 发展计划 / 复盘记录（内容与 PC 详情页一致，布局重排为移动优先） -->
       <div class="m-idp-tabs" role="tablist">
@@ -69,6 +65,7 @@
           :periods="detail.periods"
           :plan="detail"
           :reviews="reviews?.periods ?? null"
+          @reviewed="load"
         />
       </div>
 

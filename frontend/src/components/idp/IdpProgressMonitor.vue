@@ -567,46 +567,93 @@
               <span class="idp-nd-draft-time">{{ selectedReview.periodStart }} ~ {{ selectedReview.periodEnd }}</span>
               <span :class="periodCls(selectedReview)" class="idp-nd-track-state">{{ periodName(selectedReview) }}</span>
               <span class="idp-nd-draft-time">任务 {{ selectedReview.taskDone }}/{{ selectedReview.taskTotal }} 完成</span>
-              <el-button
-                v-if="!readonly && compact && selectedReview.canSelfReview"
-                link type="primary"
-                class="idp-nd-track-review-btn"
-                @click="goReview(selectedReview)"
-              >复盘</el-button>
               </h4>
-            <!-- 手机端紧凑模式：保持卡片 -->
+            <!-- 手机端紧凑模式（2027-01 用户定：对齐 PC「当前节点=填报页，操作过=看结果」）：
+                 当前区间未复盘且本人可复盘 → 就地填报表单（与复盘页/PC 同校验），提交后翻转成结果；
+                 已复盘/无资格 → 只读结果卡（本人✓/○、责任人确认），不再有「复盘」跳转按钮 -->
             <template v-if="compact">
-              <div v-if="trackTasks(selectedReview).length" class="idp-nd-track-cards">
-                <div v-for="t in trackTasks(selectedReview)" :key="t.taskId" class="idp-nd-track-card">
-                  <div class="idp-nd-track-card-top">
-                    <span class="idp-nd-track-item">{{ t.itemName }}</span>
-                    <span class="idp-nd-track-status" :class="taskCls(t.status)">{{ taskName(t.status) }}</span>
+              <!-- 填报态 -->
+              <template v-if="mTrackEditable">
+                <p class="m-idp-track-tip">状态只填「完成 / 进行中」两态（默认进行中）；逾期与否由系统按计划完成日期自动判定。</p>
+                <div v-if="trackFillLoading" class="idp-nd-empty">加载中…</div>
+                <template v-else-if="mTrackFillTasks.length">
+                  <div v-for="t in mTrackFillTasks" :key="t.taskId" class="idp-nd-track-card is-fill">
+                    <div class="idp-nd-track-card-top">
+                      <span class="idp-nd-track-item">{{ t.itemName }}</span>
+                      <span :class="['m-idp-track-pick', { 'is-done': trackRows[t.taskId]?.result === 1 }]" role="group">
+                        <button
+                          type="button"
+                          :class="{ 'is-on': trackRows[t.taskId]?.result === 0 }"
+                          @click="trackRows[t.taskId].result = 0"
+                        >进行中</button>
+                        <button
+                          type="button"
+                          :class="{ 'is-on': trackRows[t.taskId]?.result === 1 }"
+                          @click="trackRows[t.taskId].result = 1"
+                        >完成</button>
+                      </span>
+                    </div>
+                    <p class="idp-nd-track-content">{{ t.content }}</p>
+                    <div class="idp-nd-track-meta">
+                      <span>衡量标准：{{ t.measure || '—' }}</span>
+                      <span>计划完成时间：{{ t.planDueDate || '—' }}</span>
+                    </div>
+                    <textarea
+                      v-model="trackRows[t.taskId].comment"
+                      class="m-idp-track-textarea"
+                      :class="{ 'is-missing': trackMissing.has(t.taskId) }"
+                      rows="2"
+                      maxlength="500"
+                      placeholder="复盘说明（必填）：进展 / 延期原因等"
+                      @input="clearTrackMissing(t.taskId)"
+                    />
                   </div>
-                  <p class="idp-nd-track-content">{{ t.content }}</p>
-                  <div class="idp-nd-track-meta">
-                    <span>衡量标准：{{ t.measure || '—' }}</span>
-                    <span>计划完成时间：{{ t.planDueDate || '—' }}</span>
-                    <span>责任人：{{ t.owners?.length ? t.owners.join('、') : '—' }}</span>
+                  <div class="m-idp-overall-edit">
+                    <span class="m-idp-overall-label">整体总结（可选）</span>
+                    <textarea v-model="trackSummary" class="m-idp-track-textarea" rows="3" maxlength="500" placeholder="本区间整体情况（可留空）" />
+                    <button class="m-idp-track-submit" :disabled="trackSubmitting" @click="submitTrackReview">
+                      {{ trackSubmitting ? '提交中…' : '提交复盘' }}
+                    </button>
+                    <p class="m-idp-track-note">提交后总进度 +1/N；未完成任务保留在当前任务集，下个区间复盘继续跟进。</p>
                   </div>
-                  <!-- 本人/责任人填写的复盘内容 -->
-                  <div v-if="t.selfResult != null || t.selfComment" class="idp-nd-track-fill">
-                    <span class="idp-nd-track-fill-tag">本人</span>
-                    <b :class="t.selfResult === 1 ? 'is-green' : 'is-blue'">{{ t.selfResult === 1 ? '✓ 已完成' : '○ 进行中' }}</b>
-                    <span v-if="t.selfComment">{{ t.selfComment }}</span>
-                  </div>
-                  <div v-for="c in respFills(selectedReview, t)" :key="c.reviewId" class="idp-nd-track-fill is-resp">
-                    <span class="idp-nd-track-fill-tag is-resp">责任人</span>
-                    <span>{{ c.name }}</span>
-                    <span v-if="c.comment">{{ c.comment }}</span>
+                </template>
+                <p v-else class="idp-nd-empty">本区间暂无任务</p>
+              </template>
+
+              <!-- 结果态（只读） -->
+              <template v-else>
+                <div v-if="trackTasks(selectedReview).length" class="idp-nd-track-cards">
+                  <div v-for="t in trackTasks(selectedReview)" :key="t.taskId" class="idp-nd-track-card">
+                    <div class="idp-nd-track-card-top">
+                      <span class="idp-nd-track-item">{{ t.itemName }}</span>
+                      <span class="idp-nd-track-status" :class="taskCls(t.status)">{{ taskName(t.status) }}</span>
+                    </div>
+                    <p class="idp-nd-track-content">{{ t.content }}</p>
+                    <div class="idp-nd-track-meta">
+                      <span>衡量标准：{{ t.measure || '—' }}</span>
+                      <span>计划完成时间：{{ t.planDueDate || '—' }}</span>
+                      <span>责任人：{{ t.owners?.length ? t.owners.join('、') : '—' }}</span>
+                    </div>
+                    <!-- 本人/责任人填写的复盘内容 -->
+                    <div v-if="t.selfResult != null || t.selfComment" class="idp-nd-track-fill">
+                      <span class="idp-nd-track-fill-tag">本人</span>
+                      <b :class="t.selfResult === 1 ? 'is-green' : 'is-blue'">{{ t.selfResult === 1 ? '✓ 已完成' : '○ 进行中' }}</b>
+                      <span v-if="t.selfComment">{{ t.selfComment }}</span>
+                    </div>
+                    <div v-for="c in respFills(selectedReview, t)" :key="c.reviewId" class="idp-nd-track-fill is-resp">
+                      <span class="idp-nd-track-fill-tag is-resp">责任人</span>
+                      <span>{{ c.name }}</span>
+                      <span v-if="c.comment">{{ c.comment }}</span>
+                    </div>
                   </div>
                 </div>
-              </div>
-              <p v-else class="idp-nd-empty">本区间暂无任务</p>
-              <!-- 本人复盘时填的整体总结（可选字段，留空不显示） -->
-              <div v-if="selectedReview.selfReview?.content?.trim()" class="idp-nd-overall">
-                <h5 class="idp-nd-overall-title">整体总结</h5>
-                <p class="idp-nd-overall-text">{{ selectedReview.selfReview.content }}</p>
-              </div>
+                <p v-else class="idp-nd-empty">本区间暂无任务</p>
+                <!-- 本人复盘时填的整体总结（可选字段，留空不显示） -->
+                <div v-if="selectedReview.selfReview?.content?.trim()" class="idp-nd-overall">
+                  <h5 class="idp-nd-overall-title">整体总结</h5>
+                  <p class="idp-nd-overall-text">{{ selectedReview.selfReview.content }}</p>
+                </div>
+              </template>
             </template>
 
             <!-- PC：复盘页同款表格 -->
@@ -813,7 +860,6 @@
  * 作废计划：进度条仍完整展示（走到哪一步停在哪），红点置尾。
  */
 import { computed, reactive, ref, watch } from 'vue'
-import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import IdpPlanDetailTable from '@/components/idp/IdpPlanDetailTable.vue'
 import { getIdpReviewFill, getIdpReviews, submitIdpReview } from '@/api/idp'
@@ -1327,19 +1373,6 @@ const togglePeriodExpand = (periodNo: number) => {
 const expandedReview = (periodNo: number) =>
   props.reviews?.find((r) => r.periodNo === periodNo) ?? null
 
-/** 执行跟踪内容头部「复盘」按钮：跳复盘填写页，?periodId= 精确补填该区间（canSelfReview 已含本人+当前节点/逾期未复盘判定） */
-const router = useRouter()
-const goReview = (r: IdpPeriodReviews) => {
-  const planId = props.plan?.id
-  if (!planId) return
-  const qs = [
-    `periodId=${r.periodId}`,
-    props.maskSelf ? 'maskSelf=1' : '',
-    props.bare ? 'bare=1' : '',
-  ].filter(Boolean).join('&')
-  router.push(`/idp/reviews/${planId}?${qs}`)
-}
-
 /** 当前展示的区间复盘（来自 reviews prop，plan.periods 是区间时间轨的数据源） */
 const selectedReview = computed<IdpPeriodReviews | null>(() => {
   const no = selectedPeriodNo.value ?? currentPeriod.value?.periodNo
@@ -1410,11 +1443,18 @@ const trackMissing = ref<Set<number>>(new Set())
 const trackSubmitting = ref(false)
 
 /** 可编辑（未复盘 + 本人可复盘 + 已拿到填写数据 + 未提交）：与复盘页一致的填写态 */
+/** 可编辑（未复盘 + 本人可复盘 + 已拿到填写数据 + 未提交）：与复盘页一致的填写态 */
 const trackRowEditable = computed(() => {
   const r = selectedReview.value
-  if (props.compact || !r || props.readonly) return false
+  if (!r || props.readonly) return false
   return !!r.canSelfReview && !r.selfReview && !!trackFill.value && !trackFill.value.submitted
 })
+
+/** 移动端（compact）就地填报态：与 PC trackRowEditable 同判据（2027-01 用户定：当前节点没操作=填报页） */
+const mTrackEditable = computed(() => props.compact && trackRowEditable.value)
+
+/** 移动端填报任务集：直接用复盘填写接口的任务（与复盘页/PC 同口径） */
+const mTrackFillTasks = computed(() => trackFill.value?.tasks ?? [])
 
 /** 表格行：可编辑时用复盘填写接口的任务（与复盘页同口径），否则用 trackTasks 只读展示 */
 const trackTableRows = computed<TrackTableRow[]>(() => {
@@ -1501,13 +1541,13 @@ const trackReadonlyStatus = (row: TrackTableRow) => {
   return taskName(row.status)
 }
 
-/** 选中区间 / 是否可复盘变化时，加载该区间复盘填写数据（仅 track 节点、PC、可复盘） */
+/** 选中区间 / 是否可复盘变化时，加载该区间复盘填写数据（track 节点可复盘即拉，PC/移动共用） */
 const loadTrackFill = async () => {
   const r = selectedReview.value
   const planId = props.plan?.id
   trackFill.value = null
   trackMissing.value = new Set()
-  if (props.compact || props.readonly || !planId || !r || !r.canSelfReview || r.selfReview) return
+  if (props.readonly || !planId || !r || !r.canSelfReview || r.selfReview) return
   trackFillLoading.value = true
   try {
     const v = await getIdpReviewFill(planId, r.periodId)
@@ -2220,11 +2260,6 @@ const periodSummary = (p: PeriodDot) => {
   font-size: 12px;
   font-weight: 400;
 }
-/* 执行跟踪内容头部的复盘入口：推到行尾 */
-.idp-nd-track-review-btn {
-  margin-left: auto;
-  font-size: 13px;
-}
 /* 责任人评价列（只读）：名 + 评语 */
 .idp-nd-track-resp {
   font-size: 13px;
@@ -2777,6 +2812,89 @@ const periodSummary = (p: PeriodDot) => {
   margin-top: 12px;
 }
 .idp-nd-track-note {
+  font-size: 12px;
+  color: var(--color-text-muted, #86909c);
+}
+
+/* —— 移动端就地填报（2027-01：当前节点没操作=填报页，操作过=看结果） —— */
+.m-idp-track-tip {
+  margin: 0 0 8px;
+  font-size: 12px;
+  color: var(--color-text-muted, #86909c);
+}
+.idp-nd-track-card.is-fill {
+  background: var(--color-bg, #f5f7fa);
+}
+.m-idp-track-pick {
+  display: inline-flex;
+  border: 1px solid var(--color-border, #e5e6eb);
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--color-card, #fff);
+}
+.m-idp-track-pick button {
+  border: none;
+  background: transparent;
+  padding: 4px 12px;
+  font-size: 12px;
+  font-family: inherit;
+  color: var(--color-text-secondary, #4e5969);
+  cursor: pointer;
+}
+.m-idp-track-pick button.is-on {
+  background: var(--color-primary, #2563eb);
+  color: #fff;
+  font-weight: 600;
+}
+.m-idp-track-pick .is-done {
+  font-weight: 600;
+}
+.m-idp-track-textarea {
+  width: 100%;
+  margin-top: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--color-border, #e5e6eb);
+  border-radius: 8px;
+  background: var(--color-card, #fff);
+  font-size: 13px;
+  font-family: inherit;
+  color: var(--color-text, #1d2129);
+  box-sizing: border-box;
+  resize: vertical;
+}
+.m-idp-track-textarea.is-missing {
+  border-color: var(--color-danger, #f53f3f);
+}
+.m-idp-overall-edit {
+  margin-top: 12px;
+  padding: 12px;
+  background: var(--color-card, #fff);
+  border-radius: 10px;
+}
+.m-idp-overall-label {
+  display: block;
+  margin-bottom: 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-text, #1d2129);
+}
+.m-idp-track-submit {
+  width: 100%;
+  margin-top: 10px;
+  border: none;
+  border-radius: 8px;
+  background: var(--color-primary, #2563eb);
+  color: #fff;
+  font-size: 15px;
+  font-family: inherit;
+  padding: 11px 0;
+  cursor: pointer;
+}
+.m-idp-track-submit:disabled {
+  opacity: 0.6;
+}
+.m-idp-track-note {
+  margin: 8px 0 0;
   font-size: 12px;
   color: var(--color-text-muted, #86909c);
 }

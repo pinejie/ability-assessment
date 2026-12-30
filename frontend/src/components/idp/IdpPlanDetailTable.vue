@@ -26,7 +26,7 @@
         <span class="idp-plan-level is-target">{{ itemInfoOf(row).targetLevelName || '—' }}</span>
       </template>
     </el-table-column>
-    <el-table-column label="类别" width="130" class-name="col-mid">
+    <el-table-column label="721类型" width="130" class-name="col-mid">
       <template #default="{ row }">
         <span class="idp-plan-cat" :class="`is-cat-${row.category}`">
           {{ CAT_NAMES[catOf(row.category)] }}
@@ -160,15 +160,37 @@ const itemSpans = computed(() => {
   return spans
 })
 
-/** 前四列（能力项/当前等级/目标等级/类别）不参与隔行底色（2026-12-21 用户定） */
+/** 同能力项同类别连续段（721类型列合并用，规则同填写页）：`${itemId}|${category}` → [起始下标, 跨度] */
+const catSpans = computed(() => {
+  const spans = new Map<string, [number, number]>()
+  const list = rows.value
+  let i = 0
+  while (i < list.length) {
+    const key = `${list[i].itemId}|${list[i].category}`
+    let j = i + 1
+    while (j < list.length && `${list[j].itemId}|${list[j].category}` === key) j++
+    spans.set(key, [i, j - i])
+    i = j
+  }
+  return spans
+})
+
+/** 前四列（能力项/当前等级/目标等级/721类型）不参与隔行底色（2026-12-21 用户定） */
 const planCellClass = ({ columnIndex }: { columnIndex: number }) =>
   columnIndex < 4 ? 'col-plain' : ''
 
-/** el-table 合并单元格：能力项(列0)/当前等级(列1)/目标等级(列2) 同能力项合并，其余不合并 */
+/** el-table 合并单元格：能力项(列0)/当前等级(列1)/目标等级(列2) 同能力项合并；
+ *  721类型(列3) 按同能力项+同类别合并（2026-12-30 用户定，对齐填写页） */
 const planSpanMethod = ({ rowIndex, columnIndex }: { rowIndex: number; columnIndex: number }) => {
-  if (columnIndex !== 0 && columnIndex !== 1 && columnIndex !== 2) return [1, 1]
   const row = rows.value[rowIndex]
   if (!row) return [1, 1]
+  if (columnIndex === 3) {
+    const span = catSpans.value.get(`${row.itemId}|${row.category}`)
+    if (!span) return [1, 1]
+    const [start, count] = span
+    return rowIndex === start ? [count, 1] : [0, 0]
+  }
+  if (columnIndex !== 0 && columnIndex !== 1 && columnIndex !== 2) return [1, 1]
   const span = itemSpans.value.get(row.itemId)
   if (!span) return [1, 1]
   const [start, count] = span

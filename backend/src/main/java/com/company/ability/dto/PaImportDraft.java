@@ -50,6 +50,14 @@ public class PaImportDraft {
          * AI 把 firstDataRow 报成 4，R1 整行漏读，权重合计只剩 92%）。</p>
          */
         private List<String> skippedSuspectRows = new ArrayList<>();
+
+        /**
+         * 数据行范围内、整行有内容但<b>能力项名一格为空</b>而被跳过的行（「表「X」第 N 行」）。
+         *
+         * <p>正常应为空。非空时问题构造器要出提醒：用户不知道自己的行被跳过了。
+         * 只记「行有其他内容、唯独能力项名空」的 —— 空行/分隔行不算（那本来就不是能力项）。</p>
+         */
+        private List<String> blankNameRows = new ArrayList<>();
     }
 
     @Data
@@ -71,6 +79,9 @@ public class PaImportDraft {
         private int rater360;
         /** 评价主体原文（Excel 那格写了什么）。认不出来时也照样留着，用户才知道错在哪 */
         private String raterText;
+
+        /** 特殊 360 来源标记（sql/89）：0=无 1=分管领导 2=下属 3=两者，判定见装配器 raterSourceOf */
+        private Integer raterSource;
         private int sort;
         private List<LevelDraft> levels = new ArrayList<>();
 

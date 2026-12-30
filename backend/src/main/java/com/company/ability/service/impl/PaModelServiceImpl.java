@@ -242,6 +242,8 @@ public class PaModelServiceImpl implements PaModelService {
         // copyProperties 已带过来，这里再规整一次：纯空格存进去，页面上是个空白标签，看不出是「没填」
         item.setRaterText(trimToNull(dto.getRaterText()));
         item.setDimensionId(DimensionContext.getOrDefault());
+        // 手工新建没有来源原文，标记为无特殊来源（NOT NULL 列，显式设免依赖 DB 默认值）
+        item.setRaterSource(0);
         itemMapper.insert(item);
 
         saveLevels(item.getId(), dto.getLevels(), List.of());

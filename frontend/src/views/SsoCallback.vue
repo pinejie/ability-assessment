@@ -21,7 +21,14 @@ import { onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { fetchSsoCallbackParam, ssoLoginCallback } from '@/api/auth'
 import { useUserStore } from '@/stores/user'
-import { redirectToSsoLogin, resolveDimensionId, ssoVariant } from '@/utils/auth'
+import {
+  clearStaleIdentityContext,
+  markJustAuthed,
+  prevResourceId,
+  redirectToSsoLogin,
+  resolveDimensionId,
+  ssoVariant,
+} from '@/utils/auth'
 
 /** 票据参数名的兜底候选：泛微用 ticket，标准 OAuth2 用 code */
 const FALLBACK_PARAMS = ['ticket', 'code']
@@ -75,7 +82,13 @@ onMounted(async () => {
   }
   try {
     const result = await ssoLoginCallback({ ticket, state, dimensionId, s: variant })
+    // 换号残留清理在写入新身份前做：身份变了（本机泛微换过账号）才清旧账号的
+    // 数据维度上下文 —— 同一个人刷新/重登不丢手动选过的租户
+    clearStaleIdentityContext(prevResourceId(), result.user.resourceId)
     userStore.login(result.token, result.user)
+    // 登录成功即视为「本标签页已用泛微当前会话核对过身份」：window.location.replace
+    // 是整页导航，冷启动守卫消费这个一次性标记放行，否则登录回来又核对一遍成环
+    markJustAuthed()
     // 整页跳转（而非 router.replace）：让布局按新登录态完整初始化
     const redirect = result.redirect && result.redirect.startsWith('/') ? result.redirect : '/'
     window.location.replace(redirect)

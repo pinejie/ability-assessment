@@ -80,6 +80,7 @@ public class PaImportService {
     private static final String SLOT_LEVELS_SUFFIX = ".levels";
     /** slot 后缀：评价主体（与 {@link PaImportQuestionBuilder#slotRater} 对应） */
     private static final String SLOT_RATER_SUFFIX = ".rater";
+    private static final String SLOT_BLANK_ROWS_SUFFIX = ".blankRows";
 
     private final PaImportSessionMapper sessionMapper;
     private final PaExcelReader excelReader;
@@ -164,7 +165,9 @@ public class PaImportService {
         } catch (BusinessException e) {
             throw e;
         } catch (Exception e) {
-            throw new BusinessException("读取 Excel 失败：" + e.getMessage());
+            // 异常原文（POI 的类名/偏移量之类）对用户没意义，人话 + 原始异常进日志
+            throw new BusinessException("文件读不出来，请确认它是未加密的 Excel（.xlsx / .xls）"
+                    + "后重新上传。若反复出现请联系管理员", e);
         }
 
         PaImportSession session = new PaImportSession();
@@ -738,7 +741,12 @@ public class PaImportService {
         } catch (BusinessException e) {
             fail(session, e.getMessage(), e);
         } catch (Exception e) {
-            fail(session, "写入失败：" + e.getMessage() + "（已全部回滚，库里没有任何改动）", e);
+            // 用户消息给人话：意外写库错误的原文（SQL/约束名/堆栈）对普通使用者是噪音。
+            // 定位信息尽量由 Applier 的 explainWriteFailure 带出来；走到这里的都是没包上的意外。
+            // 技术细节照常进日志（fail 记完整异常），报错里附时间戳方便管理员对日志
+            fail(session, "系统处理导入时遇到意外问题，已全部回滚，数据没有任何改动。"
+                    + "请稍后重试；若再次失败请联系管理员（发生时间 "
+                    + java.time.LocalDateTime.now().withNano(0) + "）", e);
         }
     }
 
@@ -920,6 +928,19 @@ public class PaImportService {
                     item.setRaterLeader(rater[0]);
                     item.setRater360(rater[1]);
                     resolved.put(slot, value);
+                    continue;
+                }
+                if (slot != null && slot.endsWith(SLOT_BLANK_ROWS_SUFFIX)) {
+                    // 空名行跳过：用户确认「这些行不要」才销问题。答案只销问题不改草稿是安全的 ——
+                    // 这些行本来就没进草稿，不存在「值没落进草稿」的问题（与 rater/weight 分支不同源）
+                    String v = value == null ? "" : value.trim();
+                    if (v.contains("跳过") || v.contains("不要") || v.contains("忽略")
+                            || v.contains("不要了") || v.contains("没问题")) {
+                        resolved.put(slot, "skip");
+                        continue;
+                    }
+                    problems.put(slot, "没看懂这个回答。这些行要导入的话请回表格补上能力项名后重新上传；"
+                            + "确认不要的话请回答「跳过这些行」");
                     continue;
                 }
                 if (slot != null && slot.endsWith(SLOT_LEVELS_SUFFIX)) {

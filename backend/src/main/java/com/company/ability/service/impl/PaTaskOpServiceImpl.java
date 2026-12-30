@@ -607,8 +607,11 @@ public class PaTaskOpServiceImpl implements PaTaskOpService {
     public PaTaskVO.RemindResult remind(Long taskId, PaTaskOpDTO.RemindRequest req) {
         TaskHead head = loadTask(taskId);
         requireOperable(head);
-        if (head.status != TASK_RUNNING) {
-            throw new BusinessException(ERR_STATE_INVALID, "只有进行中的任务可以催办");
+        // 进行中 / 已完成都可催。已完成时唯一可能的待评人是自评（口径 #13：
+        // 自评不阻断出分，收口后仍可补交，但补交前 HR 该能催）；
+        // 非自评若还有待评的，任务不可能已完成。
+        if (head.status != TASK_RUNNING && head.status != TASK_DONE) {
+            throw new BusinessException(ERR_STATE_INVALID, "只有进行中或已完成的任务可以催办");
         }
 
         List<Long> only = req == null ? null : req.getRaterResourceIds();
@@ -654,9 +657,14 @@ public class PaTaskOpServiceImpl implements PaTaskOpService {
         result.setRound(round);
         result.setPushedCount(written);
         String warning = outcome.warningText();
+        // 已完成任务此时的待评人必然全是自评（口径 #13），文案点明这一点，
+        // 否则操作人看到「已完成」任务还能催办会疑惑催的是谁。
+        String audience = head.status == TASK_DONE
+                ? "位未提交的自评人发送补交提醒"
+                : "位未提交的评价人发送催办提醒";
         result.setMessage(warning == null
-                ? "已向 " + written + " 位未提交的评价人发送催办提醒"
-                : "已向 " + written + " 位未提交的评价人发送催办提醒。" + warning);
+                ? "已向 " + written + " " + audience
+                : "已向 " + written + " " + audience + "。" + warning);
         return result;
     }
 
@@ -1083,6 +1091,11 @@ public class PaTaskOpServiceImpl implements PaTaskOpService {
             where.append(" AND t.department_id = ?");
             args.add(q.getDepartmentId());
         }
+        if (q.getResourceId() != null) {
+            // 人员自动补全点选（2026-12-29）：精确到人。与 keyword 是两个独立条件，叠加不过滤
+            where.append(" AND t.resource_id = ?");
+            args.add(q.getResourceId());
+        }
         if (q.getKeyword() != null && !q.getKeyword().isBlank()) {
             where.append(" AND (h.lastname LIKE ? OR h.workcode LIKE ?)");
             String like = "%" + q.getKeyword().trim() + "%";
@@ -1116,7 +1129,18 @@ public class PaTaskOpServiceImpl implements PaTaskOpService {
                 "       (SELECT COUNT(*) FROM uf_assess_task_rater r WHERE r.task_id = t.id AND r.status = 1) AS submitted_count," +
                 "       (SELECT COUNT(*) FROM uf_assess_task_rater r WHERE r.task_id = t.id" +
                 "          AND r.rater_type = 'SELF' AND r.status = 0) AS self_pending" +
-                from + where + " ORDER BY t.id DESC OFFSET ? ROWS FETCH NEXT ? ROWS ONLY",
+                from + where
+                // 排序（2026-12-29）：这页的定位是盯进度催办。进行中（status=0）排最前，
+                // 已完成（status=2）/已撤回（status=4）沉底；进行中组内完成进度低的在前
+                // （最该催的浮到显眼处），同进度按发起倒序（新发的在前）。
+                // 进度 = 1.0*submitted/rater_total（1.0* 防整数除法截断），
+                // NULLIF 防除零（纯保险——每任务至少有自评，rater_total ≥ 1）。
+                // SELECT 别名（submitted_count 等）不能出现在 ORDER BY 的表达式里
+                // （H2/SQL Server 均如此），所以这里内联重写两个子查询。
+                // 低并发 HR 页面，活排序正反映真实进度，分页位置随提交变化是预期行为。
+                + " ORDER BY t.status ASC, (1.0 * (SELECT COUNT(*) FROM uf_assess_task_rater r WHERE r.task_id = t.id AND r.status = 1))"
+                + "        / NULLIF((SELECT COUNT(*) FROM uf_assess_task_rater r WHERE r.task_id = t.id), 0) ASC, t.id DESC"
+                + " OFFSET ? ROWS FETCH NEXT ? ROWS ONLY",
                 pageArgs.toArray());
 
         List<PaTaskVO.TaskItem> items = new ArrayList<>();
@@ -1223,15 +1247,21 @@ public class PaTaskOpServiceImpl implements PaTaskOpService {
             m.setTaskStatus(intOf(r.get("task_status")));
             m.setAccessToken(str(r.get("access_token")));
             m.setPath("/pa/assess-fill/" + str(r.get("access_token")));
-            m.setStatusText(myStatusText(intOf(r.get("task_status")), intOf(r.get("rater_status"))));
+            m.setStatusText(myStatusText(intOf(r.get("task_status")), intOf(r.get("rater_status")),
+                    str(r.get("rater_type"))));
             out.add(m);
         }
         return out;
     }
 
-    private static String myStatusText(int taskStatus, int raterStatus) {
+    /**
+     * 「我的评价」状态文案。任务已完成 + 自评未交（2026-12-29）：不再笼统说「已完成」——
+     * 那会让自评人以为没自己的事了；明确说「待自评」，配合填写页的补交提示把人带回来。
+     */
+    private static String myStatusText(int taskStatus, int raterStatus, String raterType) {
         if (taskStatus == TASK_DONE) {
-            return "已完成";
+            return raterStatus != RATER_SUBMITTED && "SELF".equals(raterType)
+                    ? "待自评补交" : "已完成";
         }
         return raterStatus == RATER_SUBMITTED ? "已提交 · 等待其他评价人" : "待评价";
     }

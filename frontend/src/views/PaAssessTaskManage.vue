@@ -46,8 +46,17 @@
           />
         </el-form-item>
         <el-form-item label="被测人">
-          <el-input v-model="query.keyword" clearable placeholder="姓名或工号" style="width: 180px"
-                    @input="onKeywordInput" @keyup.enter="reloadNow" @clear="reloadNow" />
+          <!--
+            人员自动补全（2026-12-29，与测评报告页同一套）：输入姓名/拼音弹候选点选，
+            选中/清空即查。原来这里是个纯文本框按姓名/工号模糊匹配，
+            同名分不清是哪个人 —— 点选具体人后走 resourceId 精确过滤。
+          -->
+          <ResourceAutocomplete
+            v-model="query.resourceId"
+            placeholder="搜索人员（姓名/拼音）"
+            style="width: 200px"
+            @change="onResourceFilterChange"
+          />
         </el-form-item>
         <el-form-item>
           <el-button @click="reset">重置</el-button>
@@ -72,7 +81,13 @@
               class="progress-bar"
             />
             <!-- 自评不参与算分（口径 #4），但没交也要让 HR 看得见，否则「进度满格却没出分」无解释 -->
-            <el-tooltip v-if="row.selfPending" content="自评未提交，不影响出分" placement="top">
+            <el-tooltip
+              v-if="row.selfPending"
+              :content="row.status === 2
+                ? '自评未提交（不影响出分）。任务已完成，自评人仍可补交，可点击催办提醒。'
+                : '自评未提交，不影响出分'"
+              placement="top"
+            >
               <span class="self-pending">自评未交</span>
             </el-tooltip>
           </template>
@@ -98,8 +113,12 @@
         <el-table-column label="操作" width="300" fixed="right">
           <template #default="{ row }">
             <el-button link type="primary" @click.stop="openDetail(row)">详情</el-button>
+            <!--
+              催办：进行中可催全部未交者；已完成只剩自评可补交（口径 #13 延伸，2026-12-29），
+              也要给 HR 一个催的入口 —— selfPending 为真且已完成时按钮才出现。
+            -->
             <el-button
-              v-if="row.status === 0"
+              v-if="row.status === 0 || (row.status === 2 && row.selfPending)"
               link
               type="primary"
               @click.stop="doRemind(row)"
@@ -287,19 +306,31 @@
           <div v-else-if="raterAdd.itemOptions.length === 0" class="add-rater-hint">
             该岗位没有需要 360 评价的能力项，无法添加 360 测评人
           </div>
-          <el-checkbox-group v-else v-model="raterAdd.itemIds">
-            <div class="add-rater-items">
-              <el-checkbox
-                v-for="it in raterAdd.itemOptions"
-                :key="it.itemId"
-                :value="it.itemId"
-                class="add-rater-item"
-              >
-                {{ it.categoryName ? `【${it.categoryName}】` : '' }}{{ it.itemName }}
-                <span v-if="it.raterText" class="add-rater-ratertext">（{{ it.raterText }}）</span>
-              </el-checkbox>
-            </div>
-          </el-checkbox-group>
+          <template v-else>
+            <!--
+              全选复选框（2026-12-30）：勾上=全部指派，取消=清空，与发起页按人视图同款。
+              状态从 itemIds 反推，部分勾选显示半选态。
+            -->
+            <el-checkbox
+              class="add-rater-check-all"
+              :model-value="raterAdd.itemIds.length === raterAdd.itemOptions.length"
+              :indeterminate="raterAdd.itemIds.length > 0 && raterAdd.itemIds.length < raterAdd.itemOptions.length"
+              @change="toggleAllRaterAddItems"
+            >全选</el-checkbox>
+            <el-checkbox-group v-model="raterAdd.itemIds">
+              <div class="add-rater-items">
+                <el-checkbox
+                  v-for="it in raterAdd.itemOptions"
+                  :key="it.itemId"
+                  :value="it.itemId"
+                  class="add-rater-item"
+                >
+                  {{ it.categoryName ? `【${it.categoryName}】` : '' }}{{ it.itemName }}
+                  <span v-if="it.raterText" class="add-rater-ratertext">（{{ it.raterText }}）</span>
+                </el-checkbox>
+              </div>
+            </el-checkbox-group>
+          </template>
         </el-form-item>
       </el-form>
       <el-alert type="info" :closable="false" show-icon class="void-alert">
@@ -427,7 +458,7 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, onUnmounted, reactive, ref } from 'vue'
+import { onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
@@ -471,6 +502,8 @@ const query = reactive({
   status: null as number | null,
   departmentId: null as number | null,
   keyword: '',
+  /** 被测人精确过滤（自动补全点选，2026-12-29）；undefined=不过滤（组件 v-model 的清空值就是 undefined） */
+  resourceId: undefined as number | undefined,
 })
 
 const voidDialog = reactive({
@@ -512,6 +545,14 @@ const raterAdd = reactive({
   itemIds: [] as number[],
 })
 
+/**
+ * 补加弹窗的「全选」（2026-12-30）：勾上=全部指派，取消=清空，与发起页按人视图同款。
+ * @change 带目标态（true/false），不用自己反推。
+ */
+const toggleAllRaterAddItems = (checked: boolean | string | number) => {
+  raterAdd.itemIds = checked ? raterAdd.itemOptions.map(it => it.itemId) : []
+}
+
 const statusTagType = (status: number): 'primary' | 'success' | 'warning' | 'info' | 'danger' => {
   switch (status) {
     case 0: return 'primary'
@@ -539,6 +580,7 @@ const load = async () => {
       status: query.status,
       departmentId: query.departmentId,
       keyword: query.keyword || null,
+      resourceId: query.resourceId,
     })
     items.value = page.items
     total.value = page.total
@@ -553,27 +595,14 @@ const load = async () => {
  * 筛选一律「改完就查」（2026-11-14），不再需要查询按钮。
  * 下拉是离散选择，一个动作只产生一次变化，直接查；
  * 文字输入要防抖，否则每敲一个字就发一次请求。
+ * （被测人换自动补全后本页已无文字输入，防抖逻辑随之删除，2026-12-29）
  */
-const KEYWORD_DEBOUNCE_MS = 400
-let keywordTimer: ReturnType<typeof setTimeout> | null = null
 
-/** 输入停顿后才查；清空按钮走 @clear 立即查，不用等 400ms */
-const onKeywordInput = () => {
-  if (keywordTimer) {
-    clearTimeout(keywordTimer)
-  }
-  keywordTimer = setTimeout(() => {
-    keywordTimer = null
-    reload()
-  }, KEYWORD_DEBOUNCE_MS)
-}
-
-/** 回车：取消待触发的防抖，马上查，免得连发两次 */
-const reloadNow = () => {
-  if (keywordTimer) {
-    clearTimeout(keywordTimer)
-    keywordTimer = null
-  }
+/**
+ * 被测人自动补全：选中或清空都立即查（与页面「条件变更即查」的口径一致）。
+ * 值是具体人（resourceId 精确过滤），不存在逐字输入，不用防抖。
+ */
+const onResourceFilterChange = () => {
   reload()
 }
 
@@ -584,14 +613,11 @@ const reload = () => {
 
 /** 重置：条件先清完再查一次，不能让每个 @change 各发一次请求 */
 const reset = () => {
-  if (keywordTimer) {
-    clearTimeout(keywordTimer)
-    keywordTimer = null
-  }
   query.year = null
   query.status = null
   query.departmentId = null
   query.keyword = ''
+  query.resourceId = undefined
   reload()
 }
 
@@ -622,11 +648,17 @@ const doRemind = async (row: PaTaskItem) => {
     ElMessage.info('所有评价人均已提交，无需催办')
     return
   }
+  // 已完成任务此时待评的必然只有自评（口径 #13：自评不阻断出分），
+  // 弹窗文案按补交语境说，别让操作人误以为还能催出总分变化。
+  const isDone = row.status === 2
   try {
     await ElMessageBox.confirm(
-      `将向 ${pending} 位未提交的评价人发送催办提醒。\n\n` +
+      `将向 ${pending} 位未提交的评价人发送${isDone ? '自评补交' : '催办'}提醒。\n\n` +
       '· 消息通过泛微 OA 发送，通常 1 分钟内送达\n' +
       '· 已提交的评价人不会收到\n' +
+      (isDone
+        ? '· 任务已出分，自评补交只更新报告中的自评结果，不改变总得分\n'
+        : '') +
       '· 可重复催办，评价人不会因此丢失已填内容',
       '确认催办',
       { type: 'info', confirmButtonText: '确认催办', cancelButtonText: '再想想' }
@@ -945,14 +977,6 @@ onMounted(async () => {
   loadDeptTree()
   load()
 })
-
-/** 切走页面时清掉挂起的防抖，否则 400ms 后还会对着已卸载的页面发一次请求 */
-onUnmounted(() => {
-  if (keywordTimer) {
-    clearTimeout(keywordTimer)
-    keywordTimer = null
-  }
-})
 </script>
 
 <style scoped>
@@ -1040,6 +1064,12 @@ onUnmounted(() => {
   display: flex;
   align-items: center;
   gap: 12px;
+}
+
+/* 补加弹窗的全选复选框（2026-12-30）：和能力项清单之间留一点空隙 */
+.add-rater-check-all {
+  display: block;
+  margin-bottom: 8px;
 }
 </style>
 

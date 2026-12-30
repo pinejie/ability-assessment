@@ -64,6 +64,18 @@ export interface PaRater360ItemBrief {
    * 岗位模型里的写法照抄；没填为 null，页面显示「—」（不按布尔反推）。
    */
   raterText: string | null
+  /**
+   * 特殊 360 来源标记（2026-12-29，sql/89）：0=无 1=分管领导 2=下属 3=两者。
+   * 分类体系不变（仍看 raterLeader/rater_360），标记只用于发起页带人 + 徽标。
+   */
+  raterSource?: number
+  /**
+   * 按组织关系推荐的测评人（2026-12-29）：分管领导=部门矩阵 bmfgld、下属=managerid 指向被测人。
+   * 查不到人为空数组，页面照旧手选。仅「带被测人」查询时才有值。
+   */
+  suggestedResourceIds?: number[]
+  /** 推荐人姓名，与 suggestedResourceIds 同序 */
+  suggestedNames?: string[]
 }
 
 /** 一个没收到消息的评价人 */
@@ -85,6 +97,8 @@ export interface PaTaskCreateResult {
   raters: PaRaterLink[]
   noticeCount: number
   noticeError: string | null
+  /** 直接上级出现在 360 名单时的合并说明；null = 未发生合并 */
+  leaderMergedNotice: string | null
   /** 没收到消息的评价人；消息按收件人所属维度分流后，算不出维度的人不推 */
   skipped: PaSkippedNotice[] | null
 }
@@ -210,6 +224,8 @@ export interface PaFillPage {
   /** FILLING / SUBMITTED / VOIDED / CANCELLED / PERIOD_CLOSED */
   status: string
   message: string | null
+  /** 任务已完成但本页未提交（自评补交场景）：前端据此显示「仍可提交」提示条 */
+  taskDone?: boolean
   taskId?: number
   raterId?: number
   raterType?: string
@@ -219,7 +235,7 @@ export interface PaFillPage {
   postName?: string | null
   year?: number
   dimensionName?: string | null
-  /** 截止测评日期 = 发起日 + 5 天；纯展示口径 */
+  /** 截止测评日期 = 年度最后一天（该年 12-31）；纯展示口径 */
   deadlineDate?: string | null
   items?: PaFillItemVO[]
   /** {itemId: levelId} */

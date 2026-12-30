@@ -60,6 +60,8 @@ public class PaFillServiceImpl implements PaFillService {
     static final int ERR_COMMENT_REQUIRED = 40409;
     static final int ERR_COMMENT_TOO_LONG = 40410;
     static final int ERR_PERIOD_CLOSED = 40411;
+    /** 自评补交遇已封存报告 —— 与 PaTaskOpService.ERR_SHEET_SEALED 同码，前端按 code 统一提示 */
+    static final int ERR_SHEET_SEALED = 40209;
 
     /** uf_assess_task.status */
     private static final int TASK_RUNNING = 0;
@@ -142,10 +144,9 @@ public class PaFillServiceImpl implements PaFillService {
         page.setRaterTypeName(RATER_TYPE_NAMES.getOrDefault(ctx.raterType, ctx.raterType));
         page.setYear(ctx.year);
         page.setDimensionName(ctx.dimensionName);
-        // 截止日期：发起日 + 5 天，纯展示口径（任务不因它关闭，年度关闭才是硬闸门）
-        if (ctx.taskCreateTime != null) {
-            page.setDeadlineDate(ctx.taskCreateTime.plusDays(5).toLocalDate());
-        }
+        // 截止日期：年度最后一天（该年 12 月 31 日）。纯展示口径 —— 任务不因它关闭，
+        // 提交硬闸门只有年度关闭与管理员撤回/取消；年初发起的任务天然有整年可填。
+        page.setDeadlineDate(java.time.LocalDate.of(ctx.year, 12, 31));
         page.setTargetName(ctx.targetName);
         page.setDeptName(ctx.deptName);
         page.setPostName(ctx.postName);
@@ -160,6 +161,15 @@ public class PaFillServiceImpl implements PaFillService {
         int[] progress = progress(ctx.taskId);
         page.setSubmittedCount(progress[0]);
         page.setRaterTotal(progress[1]);
+        // 自评补交提示（口径 #13 延伸，2026-12-29）：任务已完成但自评还没交 ——
+        // 页面照常渲染填写表单，让本人知道「别人都交完了，您的自评仍然有效」，
+        // 不给这个提示，进度条满格 + 任务已完成会让自评人以为来晚了。
+        if (ctx.taskStatus == TASK_DONE && ctx.raterStatus != RATER_SUBMITTED
+                && "SELF".equals(ctx.raterType) && !sealed(ctx.sheetId)) {
+            page.setTaskDone(true);
+            page.setMessage("其他评价人均已完成，测评已出分。您的自评不参与总分计算，"
+                    + "仍可提交，提交后报告的自评结果会随之更新。");
+        }
         if (ctx.raterStatus == RATER_SUBMITTED) {
             page.setSubmitTime(ctx.submitTime);
             page.setMessage(ctx.taskStatus == TASK_DONE
@@ -310,7 +320,13 @@ public class PaFillServiceImpl implements PaFillService {
         } else {
             scoreService.finish(ctx.taskId);
             result.setCalculated(true);
-            result.setMessage("您已提交，全部评价人已完成，系统已计算得分");
+            // 自评在任务完成后补交：算分收口早已发生，这次只是刷新报告的自评列
+            //（总分不含自评，重算前后总分不变）。措辞与首次收口区分开，
+            // 否则自评人会误以为「原来没算分、是我这一下才算的」。
+            boolean selfLate = ctx.taskStatus == TASK_DONE && "SELF".equals(ctx.raterType);
+            result.setMessage(selfLate
+                    ? "您的自评已提交，报告中的自评结果已更新（自评不参与总分计算）"
+                    : "您已提交，全部评价人已完成，系统已计算得分");
         }
         log.info("评价提交 taskId={}, raterId={}, type={}, 已算分={}",
                 ctx.taskId, ctx.raterId, ctx.raterType, result.getCalculated());
@@ -559,11 +575,19 @@ public class PaFillServiceImpl implements PaFillService {
         if (ctx.taskStatus == TASK_CANCELLED) {
             throw new BusinessException(ERR_TASK_NOT_RUNNING, "该测评已被取消，无法继续填写");
         }
-        if (ctx.taskStatus == TASK_DONE) {
+        // 任务完成（TASK_DONE）意味着算分已收口，非自评从此锁死；
+        // 但自评不参与计算（口径 #13），收口不该连带没收自评的提交权 ——
+        // 否则「其他人全交完的瞬间，自评人页面还开着、点提交才报错」。
+        // 例外只放行 SELF，且封存的报告照旧拦截（补交会与封存快照分叉）。
+        if (ctx.taskStatus == TASK_DONE && !"SELF".equals(ctx.raterType)) {
             throw new BusinessException(ERR_ALREADY_SUBMITTED, "该测评已完成，不能再修改评价");
         }
-        if (ctx.taskStatus != TASK_RUNNING) {
+        if (ctx.taskStatus != TASK_RUNNING && ctx.taskStatus != TASK_DONE) {
             throw new BusinessException(ERR_TASK_NOT_RUNNING, "该测评当前不可填写");
+        }
+        if (ctx.taskStatus == TASK_DONE && sealed(ctx.sheetId)) {
+            throw new BusinessException(ERR_SHEET_SEALED,
+                    "该报告已封存，自评不能再补交。如需补交，请联系人力资源部解除封存");
         }
         // 年度已关闭：暂存与提交一律拒绝。放在任务状态之后，
         // 让「已撤回/已取消/已完成」优先报出更具体的原因。
@@ -572,6 +596,13 @@ public class PaFillServiceImpl implements PaFillService {
                     "该年度已关闭，不能再提交评价。如需补评，请联系人力资源部重新开启年度");
         }
         assertCurrentUser(ctx);
+    }
+
+    /** 报告是否已封存（sql/64）。填写链路原本不感知封存，自评补交是第一个要碰它的写操作 */
+    private boolean sealed(long sheetId) {
+        Integer seal = jdbc.queryForObject(
+                "SELECT seal_status FROM uf_pa_sheet WHERE id = ?", Integer.class, sheetId);
+        return seal != null && seal == 1;
     }
 
     /**

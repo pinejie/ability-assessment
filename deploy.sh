@@ -28,6 +28,70 @@ done
 
 log() { printf '\n\033[1;36m==> %s\033[0m\n' "$*"; }
 
+# ==================== 部署前置防线：只允许主工作区的主分支发布 ====================
+#
+# 背景（2026-12-30 事故）：并行会话从 .claude/worktrees/ 下的 IDP worktree 构建
+# 部署，其分支不含主分支上的 SSO 防串号修复，产物覆盖线上 dist —— 修复被静默
+# 回滚，用户复测「切号仍显老账号」。worktree 是独立代码副本，构建产物自然缺
+# 主分支的新提交；而 systemd 服务读的是主工作区的固定路径，谁构建谁覆盖。
+#
+# 规矩（与 .claude/rules/dev-commands.rules 同步维护）：
+#   1. 部署只走主工作区（本脚本所在的 /home/wgd/ws/ability-assessment）
+#   2. 部署前先把当前 worktree 的内容合并到主分支，保证主分支包含全部已提交工作
+#   3. 主分支 = MAIN_BRANCH（当前 feat/rater-comment-menu-groups，开发主线）
+#
+# 边界说明：本防线只对「带本段的脚本」生效。旧分支/worktree 里的旧版 deploy.sh
+# 没有这段，从那里调旧脚本拦不住 —— 根治靠把各分支合并进主分支后删旧 worktree
+# （合并是另一条任务线）。本段拦住的是主工作区里的日常误操作。
+MAIN_BRANCH="feat/rater-comment-menu-groups"
+
+deploy_guard() {
+  # ① 不在 worktree 里部署：worktree 有自己的分支，产物必缺主分支提交。
+  #    判定用 --git-dir（worktree 是 .git/worktrees/<name>，主工作区是 .git 本身）；
+  #    不能用 --git-common-dir —— 它在 worktree 里也返回主 .git，区分不了。
+  #    另外脚本若被 worktree 自己的副本调用，ROOT 在 worktree 下、但 cwd 在主区时
+  #    也属误用 —— 两种都以「当前目录归属」一票判定。
+  local gitdir cwd_real
+  gitdir=$(git rev-parse --path-format=absolute --git-dir 2>/dev/null || true)
+  if [[ "$gitdir" == "$ROOT/.git/worktrees/"* ]]; then
+    echo "❌ 检测到在 worktree 里执行部署 —— 已拒绝"
+    echo "   当前 git 目录: $gitdir"
+    echo "   部署只走主工作区：cd $ROOT && ./deploy.sh"
+    echo "   若你改了东西，先在 worktree 提交并合并进主分支 $MAIN_BRANCH"
+    exit 1
+  fi
+  # 脚本副本在 worktree 里被调用（不管 cwd 在哪）同样拒绝：ROOT 本身落在 worktree 下
+  if [[ "$ROOT" == *".claude/worktrees/"* ]]; then
+    echo "❌ 这是 worktree 里的 deploy.sh 副本 —— 已拒绝部署"
+    echo "   worktree 的脚本可能是旧版（无最新防线）。部署只走主工作区的 deploy.sh"
+    exit 1
+  fi
+  # 未提交改动不拦（历史上有过部署时带测试性改动的情况），但亮出来让人知情
+  if ! git diff --quiet || ! git diff --cached --quiet; then
+    log "⚠️  工作区有未提交改动（将一并构建进产物，注意是否为预期内容）"
+    git status --porcelain | head -5
+  fi
+  # ② 只允许主分支：其他分支先合并进主分支再部署
+  local branch
+  branch=$(git branch --show-current)
+  if [[ "$branch" != "$MAIN_BRANCH" ]]; then
+    echo "❌ 当前分支是 $branch，不是主分支 $MAIN_BRANCH —— 已拒绝部署"
+    echo "   先切换/合并：git checkout $MAIN_BRANCH && git merge <你的分支>"
+    exit 1
+  fi
+  # ③ 主分支不得落后远端：落后说明别处有新提交没同步进来，发出去的就是旧代码
+  git fetch --quiet origin "$MAIN_BRANCH" 2>/dev/null || true
+  if [[ "$(git rev-list --count "$MAIN_BRANCH..origin/$MAIN_BRANCH" 2>/dev/null || echo 0)" != "0" ]]; then
+    echo "❌ 本地 $MAIN_BRANCH 落后 origin/$MAIN_BRANCH —— 已拒绝部署"
+    echo "   先同步：git pull --ff-only origin $MAIN_BRANCH"
+    git log --oneline "$MAIN_BRANCH..origin/$MAIN_BRANCH" | head -5
+    exit 1
+  fi
+  log "部署前置检查通过：主工作区 · 主分支 $MAIN_BRANCH · 与远端同步"
+}
+
+deploy_guard
+
 if [[ $DO_BUILD -eq 1 ]]; then
   # 前置检查：.env.production 被 .gitignore 排除、新机器上不存在。
   # 缺它时 Vite 会把 import.meta.env.VITE_API_BASE_URL 替成字面量 undefined，

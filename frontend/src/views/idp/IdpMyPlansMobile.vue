@@ -92,7 +92,9 @@ const load = async () => {
 
 onMounted(load)
 
-const goPlan = (p: IdpPlanRow) => router.push(`/m/idp/plan/${p.id}`)
+// 本人计划列表=本人视角：详情带 ?maskSelf=1（与 PC 我的计划页 mask-self 常开同口径），
+// 否则 reviews 按 non-maskSelf 拉 → canSelfReview=false → 当前区间只能看不能填（2027-01 用户反馈修复）
+const goPlan = (p: IdpPlanRow) => router.push(`/m/idp/plan/${p.id}?maskSelf=1`)
 const goResponsible = () => router.push('/m/idp/responsible')
 </script>
 

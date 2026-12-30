@@ -156,6 +156,11 @@
         </div>
       </header>
 
+      <!-- 自评补交提示（口径 #13 延伸，2026-12-29）：任务已收口出分但自评还没交 -->
+      <div v-if="page?.taskDone" class="m-banner is-info">
+        其他评价人均已完成，测评已出分。您的自评不参与总分计算，仍可提交。
+      </div>
+
       <!-- 权重合计不为 100% 只提醒：加权平均不受合计影响（口径 #2） -->
       <div
         v-if="weightTotal !== null && Math.abs(weightTotal - 100) > 0.001"
@@ -440,7 +445,7 @@ const weightTotal = computed(() =>
   page.value?.weightTotal == null ? null : Number(page.value.weightTotal)
 )
 
-/** 截止日期：后端给的是发起日+5 天，完整 yyyy-MM-dd 直出 */
+/** 截止日期：后端给的是年度最后一天（该年 12-31），完整 yyyy-MM-dd 直出 */
 const deadlineText = computed(() => page.value?.deadlineDate || '')
 
 const statusTitle = computed(() => {
@@ -686,6 +691,7 @@ onUnmounted(dispose)
 
 .m-banner.is-success { background: #e8ffea; color: #1a7f37; }
 .m-banner.is-warning { background: #fff7e8; color: #ad6800; }
+.m-banner.is-info { background: #e8f3ff; color: #1668dc; }
 
 /* ============ 题目区 ============ */
 .m-body {

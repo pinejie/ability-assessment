@@ -31,6 +31,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.jdbc.core.JdbcTemplate;
+import javax.sql.DataSource;
+import java.sql.Connection;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -75,6 +77,28 @@ public class IdpFillServiceImpl implements IdpFillService {
     private final IdpReviewPeriodMapper periodMapper;
     private final IdpLogMapper logMapper;
     private final JdbcTemplate jdbc;
+    private final DataSource dataSource;
+
+    /** 测试库（H2）标记：行锁方言选择用（懒探测，探一次缓存） */
+    private volatile boolean h2Database;
+
+    private boolean isH2() {
+        if (!h2ProbeDone) {
+            synchronized (this) {
+                if (!h2ProbeDone) {
+                    try (Connection c = dataSource.getConnection()) {
+                        h2Database = c.getMetaData().getDatabaseProductName().toLowerCase().contains("h2");
+                    } catch (Exception e) {
+                        log.warn("数据库产品探测失败，按 SQL Server 方言处理：{}", e.getMessage());
+                    }
+                    h2ProbeDone = true;
+                }
+            }
+        }
+        return h2Database;
+    }
+
+    private volatile boolean h2ProbeDone;
     private final ObjectMapper objectMapper;
     private final AssessPushService pushService;
 
@@ -84,7 +108,7 @@ public class IdpFillServiceImpl implements IdpFillService {
     @Transactional(rollbackFor = Exception.class)
     public void submitPart1(Long planId, IdpFillDTO.Part1Request req) {
         LoginUser user = requireLogin();
-        IdpPlan plan = requirePlan(planId);
+        IdpPlan plan = requirePlanForUpdate(planId);
         requireLeader(plan, user, "第一部分");
         requireStatus(plan, IdpPlanServiceImpl.ST_DRAFT_HR, "第一部分");
 
@@ -352,7 +376,7 @@ public class IdpFillServiceImpl implements IdpFillService {
     @Transactional(rollbackFor = Exception.class)
     public void submitDraft(Long planId, IdpFillDTO.DraftRequest req) {
         LoginUser user = requireLogin();
-        IdpPlan plan = requirePlan(planId);
+        IdpPlan plan = requirePlanForUpdate(planId);
         int role = resolveDraftRole(plan, user);
         // 2026-12-30 放开：待合并也允许重新提交（覆盖更新）——就地改完不必撤回重走流程
         Integer st = plan.getStatus();
@@ -417,7 +441,7 @@ public class IdpFillServiceImpl implements IdpFillService {
     @Transactional(rollbackFor = Exception.class)
     public LocalDateTime cacheDraftItem(Long planId, IdpFillDTO.DraftCacheRequest req) {
         LoginUser user = requireLogin();
-        IdpPlan plan = requirePlan(planId);
+        IdpPlan plan = requirePlanForUpdate(planId);
         int role = resolveDraftRole(plan, user);
         // 2026-12-30 放开：待合并下也能暂存（就地编辑共用同一暂存通道）
         Integer st = plan.getStatus();
@@ -555,7 +579,7 @@ public class IdpFillServiceImpl implements IdpFillService {
     @Transactional(rollbackFor = Exception.class)
     public LocalDateTime saveDraftItem(Long planId, IdpFillDTO.DraftCacheRequest req) {
         LoginUser user = requireLogin();
-        IdpPlan plan = requirePlan(planId);
+        IdpPlan plan = requirePlanForUpdate(planId);
         int role = resolveDraftRole(plan, user);
         Integer st = plan.getStatus();
         if (st == null || (st != IdpPlanServiceImpl.ST_BOTH_FILLING && st != IdpPlanServiceImpl.ST_MERGING)) {
@@ -615,7 +639,7 @@ public class IdpFillServiceImpl implements IdpFillService {
     @Transactional(rollbackFor = Exception.class)
     public void reject(Long planId, IdpFillDTO.RejectRequest req) {
         LoginUser user = requireLogin();
-        IdpPlan plan = requirePlan(planId);
+        IdpPlan plan = requirePlanForUpdate(planId);
         requireLeader(plan, user, "驳回");
         requireStatus(plan, IdpPlanServiceImpl.ST_MERGING, "驳回");
 
@@ -694,7 +718,7 @@ public class IdpFillServiceImpl implements IdpFillService {
     @Transactional(rollbackFor = Exception.class)
     public void merge(Long planId, IdpFillDTO.MergeRequest req) {
         LoginUser user = requireLogin();
-        IdpPlan plan = requirePlan(planId);
+        IdpPlan plan = requirePlanForUpdate(planId);
         requireLeader(plan, user, "合并");
         requireStatus(plan, IdpPlanServiceImpl.ST_MERGING, "合并");
         if (req.getItems().isEmpty()) {
@@ -773,10 +797,11 @@ public class IdpFillServiceImpl implements IdpFillService {
         }
 
         // T6：初始任务集 = 全量复制明细（内容快照，生成后不可变；不再按区间结转，period_id 记初始区间①）
-        IdpReviewPeriod firstPeriod = periodMapper.selectOne(new LambdaQueryWrapper<IdpReviewPeriod>()
-                .eq(IdpReviewPeriod::getPlanId, planId)
-                .orderByAsc(IdpReviewPeriod::getPeriodNo)
-                .last("OFFSET 0 ROWS FETCH NEXT 1 ROWS ONLY"));
+        // 2026-12-30 修：区间查询绕开维度隔离——计划行已验过归属（发起人维度），
+        // 区间是计划的从属数据；合并时浏览器维度可能不同（个人链路不按维度，见
+        // IdpPersonalDimensionFreeTest），带隔离过滤会误判「计划没有复盘区间」
+        IdpReviewPeriod firstPeriod = periodMapper.selectByPlanIdIgnoreTenant(planId)
+                .stream().findFirst().orElse(null);
         if (firstPeriod == null) {
             // 发起时已生成区间；真缺说明数据被手工动过，不能静默生成无区间的计划
             throw new BusinessException(IdpPlanServiceImpl.ERR_STATE_ILLEGAL, "计划没有复盘区间，无法生效，请联系管理员");
@@ -831,6 +856,19 @@ public class IdpFillServiceImpl implements IdpFillService {
      * 不看浏览器当前维度，找到后把本次请求的维度切到计划自己的维度，
      * 后续带租户过滤的读写与 HR 判定都按计划所属维度走。
      */
+    /** 写路径专用：行锁版 requirePlan（2027-01 并发控制，先到先得、后到明确报错）。
+     *  方言按库选：生产 SQL Server 用 UPDLOCK，测试 H2 用标准 FOR UPDATE（启动时探测一次）。 */
+    private IdpPlan requirePlanForUpdate(Long planId) {
+        IdpPlan plan = isH2() ? planMapper.selectByIdForUpdateH2(planId) : planMapper.selectByIdForUpdate(planId);
+        if (plan == null) {
+            throw new BusinessException(IdpPlanServiceImpl.ERR_NOT_FOUND, "计划不存在");
+        }
+        if (plan.getDeleted() != null && plan.getDeleted() == 1) {
+            throw new BusinessException(IdpPlanServiceImpl.ERR_NOT_FOUND, "计划不存在");
+        }
+        return plan;
+    }
+
     private IdpPlan requirePlan(Long planId) {
         IdpPlan plan = planMapper.selectByIdIgnoreTenant(planId);
         if (plan == null) {

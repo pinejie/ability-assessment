@@ -51,9 +51,9 @@ export const precheckPaTask = (params: PaTaskPrecheckRequest): Promise<PaPrechec
 export const getPaLeader = (resourceId: number): Promise<PaLeaderInfo> =>
   request.get('/pa/assess-tasks/leader', { params: { resourceId } })
 
-/** 按岗位取能力模型信息（能力项数 / 360 项数 / 权重合计） */
-export const getPaPost = (postId: number): Promise<PaPostInfo> =>
-  request.get('/pa/assess-tasks/post', { params: { postId } })
+/** 按岗位取能力模型信息（能力项数 / 360 项数 / 权重合计）；带 resourceId 时 360 项附分管领导/下属推荐人 */
+export const getPaPost = (postId: number, resourceId?: number): Promise<PaPostInfo> =>
+  request.get('/pa/assess-tasks/post', { params: resourceId ? { postId, resourceId } : { postId } })
 
 // ==================== 发起草稿（2026-12-26） ====================
 
@@ -105,6 +105,8 @@ export const listPaTasks = (params: {
   status?: number | null
   departmentId?: number | null
   keyword?: string | null
+  /** 被测人精确过滤（人员自动补全点选用，2026-12-29） */
+  resourceId?: number | null
 }): Promise<PaTaskPage> => request.get('/pa/assess-tasks', { params })
 
 /** 任务详情 + 每个评价人的进度 */

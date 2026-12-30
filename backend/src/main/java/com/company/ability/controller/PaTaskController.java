@@ -58,10 +58,11 @@ public class PaTaskController {
      * 按岗位取能力模型信息：页面要在选中岗位的瞬间就知道
      * 「几项、要不要选 360」，否则只能等点发起才报错。
      */
-    @Operation(summary = "按岗位取能力模型信息（含能力项数与 360 项数）")
+    @Operation(summary = "按岗位取能力模型信息（含能力项数与 360 项数；带被测人时返回分管领导/下属推荐人）")
     @GetMapping("/post")
-    public Result<PaTaskVO.PostInfo> post(@RequestParam Long postId) {
-        return Result.success(taskService.resolvePost(postId));
+    public Result<PaTaskVO.PostInfo> post(@RequestParam Long postId,
+                                          @RequestParam(required = false) Long resourceId) {
+        return Result.success(taskService.resolvePost(postId, resourceId));
     }
 
     // ==================== 发起草稿（2026-12-26） ====================

@@ -32,6 +32,8 @@ public class PaTaskVO {
         /** 邀请消息写入条数（0 表示未写入或全部失败） */
         private Integer noticeCount;
         private String noticeError;
+        /** 直接上级出现在 360 名单时的合并说明（null = 未发生合并） */
+        private String leaderMergedNotice;
         /**
          * 没收到消息的评价人及原因（2026-12-02）。
          *
@@ -134,6 +136,23 @@ public class PaTaskVO {
          * 权重在页面顶部「权重合计」与模型页已经能看到，占一列反而挤掉有用信息。</p>
          */
         private String raterText;
+
+        /**
+         * 特殊 360 来源标记（sql/89，与 uf_pa_item.rater_source 同值域）：
+         * 0=无 1=分管领导 2=下属 3=两者。前端据此显示徽标。
+         */
+        private Integer raterSource;
+
+        /**
+         * 按组织关系推荐的测评人 id（sql/89）：
+         * 分管领导 → 「中达集团部门矩阵」bmfgld（按被测人部门）；
+         * 下属 → HrmResource.managerid = 被测人 的直接下属。
+         * 查不到人时为空表（页面照旧手选，不报错）。仅当 resourceId 非空时才计算。
+         */
+        private List<Long> suggestedResourceIds;
+
+        /** 推荐人姓名，与 suggestedResourceIds 同序；供前端不搜人就显示名字 */
+        private List<String> suggestedNames;
     }
 
     /** 发起前的人员预检结果 */

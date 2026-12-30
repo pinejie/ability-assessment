@@ -14,6 +14,7 @@ import com.company.ability.entity.PaItemLevel;
 import com.company.ability.entity.PaPost;
 import com.company.ability.entity.PaRating;
 import com.company.ability.entity.PaSheetItem;
+import com.company.ability.exception.BusinessException;
 import com.company.ability.mapper.PaBandMapper;
 import com.company.ability.mapper.PaCategoryMapper;
 import com.company.ability.mapper.PaItemLevelMapper;
@@ -39,6 +40,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -531,6 +533,32 @@ class PaImportApplierTest {
         PaPost genericPost = posts.stream().filter(p -> p.getDepartmentId() == null).findFirst().orElseThrow();
         assertEquals(DEPT, deptPost.getDepartmentId(), "原部门岗位不能被动到");
         assertNull(genericPost.getDepartmentName(), "通用岗位不该有部门名快照");
+    }
+
+    // ------------------------------------------------------------------ 报错翻译
+
+    @Test
+    @DisplayName("写库撞 CHECK 约束：用户消息带「哪张表第几行哪个能力项+怎么改」，不带 SQL 原文")
+    void writeFailureExplainsInPlainLanguage() {
+        // 还原 2026-12-28 宣传办文件的真实故障：评价主体留在 0/0（装配漏铜时代写进去的），
+        // 写库撞 CK_pa_item_rater。修完装配漏铜后这天然不会发生，这里直接手工摆出
+        // 这组值来锁「万一再有人写出脏数据，用户看到的报错长什么样」
+        PaImportDraft draft = onePost("质量工程师",
+                item("Q1", "检验能力", "100", 0, 0, (String) null, level("新手", "1"), level("能手", "2")));
+
+        PaImportPreview preview = planner.preview(draft, plan());
+        BusinessException e = assertThrows(BusinessException.class,
+                () -> applier.apply(draft, plan(), preview));
+
+        String msg = e.getMessage();
+        assertTrue(msg.contains("质量工程师"), "要带上 sheet 名方便定位：" + msg);
+        assertTrue(msg.contains("检验能力"), "要带上能力项名：" + msg);
+        assertTrue(msg.contains("评价主体"), "约束冲突要翻译成「评价主体」的人话：" + msg);
+        assertTrue(msg.contains("已全部撤销") || msg.contains("没有任何改动"),
+                "要说明已回滚，用户可以放心重试：" + msg);
+        assertFalse(msg.contains("SQL") && msg.contains("Cause:"),
+                "用户消息里不能出现 SQL 原文：" + msg);
+        assertNotNull(e.getCause(), "原始异常要作为 cause 保留，日志排查靠它");
     }
 
     // ------------------------------------------------------------------ 造数据

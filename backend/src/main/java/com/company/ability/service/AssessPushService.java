@@ -258,8 +258,15 @@ public class AssessPushService {
             long raterId = num(r.get("rater_resource_id"));
             String token = (String) r.get("access_token");
             String type = (String) r.get("rater_type");
-            String content = year + " 年度能力测评仍在进行中，请您尽快完成对 "
-                    + safe(targetName) + " 的评价。";
+            // 已完成任务里能被催到的只剩自评（其余角色待评则任务不可能已完成）：
+            // 正文换成补交语境 —— 「仍在进行中」对已完成任务是假话，
+            // 自评人看到会以为自己来晚了、交了也没用，反而不交了。
+            boolean lateSelf = "SELF".equals(type);
+            String content = lateSelf
+                    ? year + " 年度能力测评已出分，您的自评不参与总分计算，仍可补交，"
+                      + "提交后 " + safe(targetName) + " 报告中的自评结果会随之更新。"
+                    : year + " 年度能力测评仍在进行中，请您尽快完成对 "
+                      + safe(targetName) + " 的评价。";
             written += insert(raterId, null, inviteTitle(type, targetName), content, token,
                     FillPaths.PA, Hint.ENTRY_ONLY, skipped);
         }

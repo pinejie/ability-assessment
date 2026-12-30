@@ -74,3 +74,6 @@ docs/使用手册.md
 docs/使用手册.pptx
 # 手册截图/PPT 的一次性生成脚本，UI 改版后本地重跑用
 docs/pa_*.py
+
+# Claude Code 会话级 worktree（不是项目代码）
+.claude/worktrees/

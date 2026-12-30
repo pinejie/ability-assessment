@@ -144,6 +144,49 @@ class PaTaskServiceTest {
         assertEquals(4, r.getRaters().size());
     }
 
+    // ================================================================ 直接上级不预填（2026-12-29 反悔原拍板）
+
+    @Test
+    @DisplayName("推荐：评价主体写「直接上级」的 360 项也不预填上级（他有独立的上级评价链接）")
+    void postDoesNotSuggestDirectLeaderFor360Items() {
+        // H2 没有 Matrixtable_4，分管领导推荐自动降级为空 —— 推荐里本来也只剩直接上级一路可断言。
+        // 两个对照项在 resolvePost 之前一次改好：事务里 JdbcTemplate 的改动不进 MyBatis 一级缓存，
+        // 查两次会读到旧数据（踩过），所以只查一次
+        jdbc.update("UPDATE uf_pa_item SET rater_text = ? WHERE id = ?",
+                "直接上级、分管领导", itemWith360);
+        long itemQuiet = data.item(modelService, postId, data.category(modelService, postId, "协作类"),
+                "跨部门协作", "50", 1, 1);
+        jdbc.update("UPDATE uf_pa_item SET rater_text = ? WHERE id = ?", "360", itemQuiet);
+
+        PaTaskVO.PostInfo info = taskService.resolvePost(postId, PaTestData.TARGET);
+        PaTaskVO.Rater360ItemBrief brief = info.getRater360Items().stream()
+                .filter(b -> b.getItemId() == itemWith360).findFirst().orElseThrow();
+
+        assertTrue(brief.getSuggestedResourceIds().isEmpty(),
+                "360 项点名直接上级也不预填 —— 上级链接是任务固定角色，推荐列表不含他");
+
+        // 对照组：不点名直接上级的 360 项同样没有推荐（H2 里分管领导/下属都是空）
+        PaTaskVO.Rater360ItemBrief quiet = info.getRater360Items().stream()
+                .filter(b -> b.getItemId() == itemQuiet).findFirst().orElseThrow();
+        assertTrue(quiet.getSuggestedResourceIds().isEmpty(), "不点名直接上级就不预填");
+    }
+
+    @Test
+    @DisplayName("发起：直接上级勾进 360 名单自动合并，只保留上级评价一条链接")
+    void createMergesLeader360IntoLeaderLink() {
+        PaTaskVO.CreateResult r = taskService.create(req(List.of(PaTestData.RATER_A, PaTestData.LEADER)));
+
+        assertEquals(1, r.getRater360Count(), "上级被合并，360 只剩 RATER_A");
+        assertEquals(3, r.getRaters().size(), "自评 + 上级 + 360×1，没有第二条上级链接");
+        assertNotNull(r.getLeaderMergedNotice());
+        assertTrue(r.getLeaderMergedNotice().contains("李上级"), r.getLeaderMergedNotice());
+        assertEquals(0, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM uf_assess_task_rater WHERE task_id = ?"
+                        + " AND rater_resource_id = ? AND rater_type = 'RATER360'",
+                Integer.class, r.getTaskId(), PaTestData.LEADER),
+                "上级不能有 RATER360 行 —— 那会是一条重复链接");
+    }
+
     // ================================================================ 闸门
 
     @Test

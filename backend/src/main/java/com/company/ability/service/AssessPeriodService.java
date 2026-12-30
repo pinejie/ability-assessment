@@ -105,14 +105,38 @@ public class AssessPeriodService {
     public List<PeriodItem> list() {
         long dimensionId = DimensionContext.getOrDefault();
         return jdbc.query(
-                "SELECT id, year, status FROM uf_assess_period WHERE company_id = ? AND dimension_id = ? ORDER BY year DESC",
+                "SELECT id, year, status, auto_remind FROM uf_assess_period WHERE company_id = ? AND dimension_id = ? ORDER BY year DESC",
                 (rs, i) -> {
                     PeriodItem p = new PeriodItem();
                     p.setId(rs.getLong("id"));
                     p.setYear(rs.getInt("year"));
                     p.setStatus(rs.getInt("status"));
+                    p.setAutoRemind(rs.getInt("auto_remind"));
                     return p;
                 }, companyId, dimensionId);
+    }
+
+    /**
+     * 自动催办开关（sql/88，2026-12-29）。
+     *
+     * <p>打开后每日定时任务会给该年度下未提交的评价人发催办（含已完成任务里未交的自评）。
+     * 权限沿用本类「登录即可用」口径（2026-12-01 方案 C）；维度隔离靠 SQL 的 dimension_id 条件。</p>
+     */
+    @Transactional
+    public void changeAutoRemind(long id, int autoRemind) {
+        requireLogin();
+        if (autoRemind != 0 && autoRemind != 1) {
+            throw new BusinessException("开关取值不合法");
+        }
+        long dimensionId = DimensionContext.getOrDefault();
+        int updated = jdbc.update(
+                "UPDATE uf_assess_period SET auto_remind = ?, update_time = SYSDATETIME()" +
+                " WHERE id = ? AND company_id = ? AND dimension_id = ?",
+                autoRemind, id, companyId, dimensionId);
+        if (updated == 0) {
+            throw new BusinessException("年度不存在");
+        }
+        log.info("年度自动催办开关：年度id={} -> {}", id, autoRemind == 1 ? "开" : "关");
     }
 
     /**
@@ -140,5 +164,7 @@ public class AssessPeriodService {
         private Long id;
         private Integer year;
         private Integer status;
+        /** 自动催办开关（sql/88）：1 = 每日定时催办未提交者 */
+        private Integer autoRemind;
     }
 }

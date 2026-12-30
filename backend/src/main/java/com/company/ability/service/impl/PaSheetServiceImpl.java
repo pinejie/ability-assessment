@@ -196,6 +196,7 @@ public class PaSheetServiceImpl implements PaSheetService {
             row.setRaterLeader(item.getRaterLeader());
             row.setRater360(item.getRater360());
             row.setRaterText(item.getRaterText());
+            row.setRaterSource(item.getRaterSource());
             row.setRater360Count(0);
             // 项得分与刻度名此刻都没有：装配只快照配置，不出分。
             // 两者都由算分（PaScoreServiceImpl）一并写入，这里保持 NULL。

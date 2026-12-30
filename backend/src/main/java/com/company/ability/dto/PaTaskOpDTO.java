@@ -79,5 +79,7 @@ public class PaTaskOpDTO {
         private Long departmentId;
         /** 被测人姓名/工号模糊匹配 */
         private String keyword;
+        /** 被测人精确过滤（2026-12-29，人员自动补全点选用）；与 keyword 同时传时 AND 叠加 */
+        private Long resourceId;
     }
 }

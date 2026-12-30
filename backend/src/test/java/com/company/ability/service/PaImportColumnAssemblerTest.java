@@ -261,6 +261,91 @@ class PaImportColumnAssemblerTest {
     }
 
     @Test
+    @DisplayName("评价主体格子整格为空时标 -1 出阻断问题，不能留 0/0 写库撞约束")
+    void blankRaterCellIsBlockedNotSilentlyZero() {
+        PaExcelRaw.Sheet sheet = standardSheet();
+        // 第 3 行有评价主体，第 4 行整格为空 —— 真实文件里就是这种「某一行忘了填」
+        sheet.setLastColumn("K");
+        sheet.getRows().get(2).put("K", "评价主体");
+        sheet.getRows().get(3).put("K", "直接上级");
+        // 第 4 行故意不放 K
+        PaImportColumnMap.SheetMap sm = standardMap(sheet.getName());
+        sm.getColumns().setRater("K");
+
+        PaImportDraft draft = assembler.assembleColumns(rawOf(sheet), mapOf(sm));
+        PaImportDraft.ItemDraft blank = draft.getPosts().get(0).getItems().get(1);
+
+        assertEquals(-1, blank.getRaterLeader(),
+                "空格子必须标 -1。曾经空格子两个分支都不进，留在 int 默认值 0/0，"
+                        + "问题构造器只拦 <0，一路绿灯写库撞 CHECK 约束整包回滚（2026-12-28 实测）");
+        assertEquals(-1, blank.getRater360());
+
+        PaImportQuestion q = new PaImportQuestionBuilder()
+                .build(draft, PaImportQuestionBuilder.none())
+                .stream().filter(x -> x.getSlot() != null && x.getSlot().endsWith(".rater"))
+                .findFirst().orElse(null);
+        assertNotNull(q, "空格子要生成阻断问题让用户补，而不是带病写库");
+        assertTrue(q.isBlocking(), "评价主体是写库必填项，空格子的问题必须阻断");
+        assertTrue(q.getQuestion().contains("是空的"),
+                "空格子的问题文案要说「一栏是空的」，和「认不出来」分开：" + q.getQuestion());
+    }
+
+    @Test
+    @DisplayName("行有内容但能力项名为空：记录提醒不再静默丢行")
+    void blankNameRowIsReportedNotSwallowed() {
+        PaExcelRaw.Sheet sheet = standardSheet();
+        // 第 4 行能力项名（C 列）清空，但编号/权重等列仍有值 —— 真实文件「忘写名字」的样子
+        sheet.getRows().get(4).remove("C");
+        PaImportColumnMap.SheetMap sm = standardMap(sheet.getName());
+
+        PaImportDraft draft = assembler.assembleColumns(rawOf(sheet), mapOf(sm));
+        PaImportDraft.PostDraft post = draft.getPosts().get(0);
+
+        assertEquals(1, post.getItems().size(), "只有第 3 行进了能力项");
+        assertFalse(post.getBlankNameRows().isEmpty(),
+                "第 4 行有编号有权重唯独没名字，必须记入提醒，不能静默吞掉：" + post.getBlankNameRows());
+        assertTrue(post.getBlankNameRows().get(0).contains("4"),
+                "提醒里要带行号方便用户回表格找：" + post.getBlankNameRows());
+
+        // 问题构造器要为它出阻断问题
+        PaImportQuestion q = new PaImportQuestionBuilder()
+                .build(draft, PaImportQuestionBuilder.none())
+                .stream().filter(x -> x.getSlot() != null && x.getSlot().endsWith(".blankRows"))
+                .findFirst().orElse(null);
+        assertNotNull(q, "空名行要出阻断问题告知用户");
+        assertTrue(q.isBlocking());
+        assertTrue(q.getQuestion().contains("跳过"), "要给出可对话解决的出路：" + q.getQuestion());
+    }
+
+    @Test
+    @DisplayName("评价主体来源标记：分管领导/下属/两者/部门负责人不算分管领导")
+    void raterSourceIsDetectedFromText() {
+        assertEquals(1, PaImportDraftAssembler.raterSourceOf("直接上级、分管领导"), "分管领导 → 1");
+        assertEquals(2, PaImportDraftAssembler.raterSourceOf("直接上级、下属"), "下属 → 2");
+        assertEquals(2, PaImportDraftAssembler.raterSourceOf("直接上级、下级"), "「下级」同义 → 2");
+        assertEquals(3, PaImportDraftAssembler.raterSourceOf("分管领导、下属"), "两者都有 → 3");
+        assertEquals(0, PaImportDraftAssembler.raterSourceOf("直接上级、部门负责人"),
+                "「部门负责人」是矩阵 bmfzr 列不是 bmfgld，标成分管领导会带错人");
+        assertEquals(0, PaImportDraftAssembler.raterSourceOf("直接上级"), "纯上级 → 0");
+        assertEquals(0, PaImportDraftAssembler.raterSourceOf(null), "空原文 → 0");
+        assertEquals(0, PaImportDraftAssembler.raterSourceOf("业务需求部门"), "普通 360 → 0");
+
+        // 走一遍完整装配：带「分管领导」的行，标记要落到 ItemDraft
+        PaExcelRaw.Sheet sheet = standardSheet();
+        sheet.setLastColumn("K");
+        sheet.getRows().get(2).put("K", "评价主体");
+        sheet.getRows().get(3).put("K", "直接上级、分管领导");
+        sheet.getRows().get(4).put("K", "直接上级、下属");
+        PaImportColumnMap.SheetMap sm = standardMap(sheet.getName());
+        sm.getColumns().setRater("K");
+
+        PaImportDraft draft = assembler.assembleColumns(rawOf(sheet), mapOf(sm));
+        List<PaImportDraft.ItemDraft> items = draft.getPosts().get(0).getItems();
+        assertEquals(1, items.get(0).getRaterSource());
+        assertEquals(2, items.get(1).getRaterSource());
+    }
+
+    @Test
     @DisplayName("「直接上级+同级」不能被压成只有上级（2026-12-01 报的 bug）")
     void combinedRaterKeepsSecondEvaluator() {
         PaExcelRaw.Sheet sheet = standardSheet();

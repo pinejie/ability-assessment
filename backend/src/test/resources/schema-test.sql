@@ -87,6 +87,7 @@ CREATE TABLE IF NOT EXISTS uf_assess_period (
     year INT NOT NULL,
     status INT DEFAULT 0,
     dimension_id BIGINT DEFAULT 1,
+    auto_remind INT DEFAULT 0,  -- sql/88：年度自动催办开关（1=每日定时催未提交者）
     create_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     update_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
@@ -265,6 +266,7 @@ CREATE TABLE IF NOT EXISTS uf_pa_item (
     rater_leader INT DEFAULT 1 NOT NULL,
     rater_360 INT DEFAULT 0 NOT NULL,
     rater_text VARCHAR(100),
+    rater_source INT DEFAULT 0 NOT NULL,
     sort INT DEFAULT 0 NOT NULL,
     status INT DEFAULT 1 NOT NULL,
     create_by BIGINT,
@@ -344,6 +346,7 @@ CREATE TABLE IF NOT EXISTS uf_pa_sheet_item (
     rater_leader INT DEFAULT 0 NOT NULL,
     rater_360 INT DEFAULT 0 NOT NULL,
     rater_text VARCHAR(100),
+    rater_source INT DEFAULT 0 NOT NULL,
     leader_score DECIMAL(10,4),
     rater360_score DECIMAL(10,4),
     self_score DECIMAL(10,4),

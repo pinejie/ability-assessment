@@ -168,59 +168,71 @@
       </template>
       <!-- tab2：该阶段的具体内容 -->
       <template v-else-if="ndTab === 'self-draft' || ndTab === 'leader-draft'">
-        <!-- 双方填写节点两 tab 版式（2026-12-30 用户定）：对齐终稿——PC 用 IdpPlanDetailTable，
-             自己那一侧通过插槽就地编辑（自动保存）；对方侧只读。compact 卡片式对齐终稿卡片 -->
+        <!-- 双方填写节点两 tab（2026-12-30 用户定）：自己那侧 = 填写页同款编辑表格（增/删/改 + 自动保存），
+             对方那侧 = 终稿同款只读表格。compact 卡片式同规则 -->
         <template v-if="compact">
-          <p v-if="fillTabCanEdit && editSaveHint" class="idp-nd-save-hint" :class="{ 'is-failed': !!failedCells.size }">{{ editSaveHint }}</p>
+          <p v-if="fillTabCanEdit && editSaveHint" class="idp-nd-save-hint" :class="{ 'is-failed': !!fillFailed.size }">{{ editSaveHint }}</p>
           <template v-if="fillTabBlocks.length">
             <div v-for="block in fillTabBlocks" :key="block.cat" class="idp-nd-cat">
               <h6 class="idp-nd-cat-title">{{ CAT_NAMES[block.cat] }} ({{ block.cat }})</h6>
               <div v-for="item in block.items" :key="item.itemName" class="idp-nd-merge-item">
-                <p class="idp-nd-group-title">{{ item.itemName }}</p>
+                <p class="idp-nd-group-title">
+                  {{ item.itemName }}
+                  <el-icon v-if="fillTabCanEdit" class="idp-nd-cat-add" title="加一条行动" @click="compactAddRow(block.cat, item.itemName)"><Plus /></el-icon>
+                </p>
                 <div class="idp-nd-merge-side idp-nd-merge-side-final">
                   <template v-if="item.rows.length">
                     <div v-for="(row, ri) in item.rows" :key="ri" class="idp-nd-rowcard">
-                      <el-input
-                        v-if="fillTabEditCell(item.itemName, catNoOf(block.cat), ri, row)"
-                        v-model="fillTabEditCell(item.itemName, catNoOf(block.cat), ri, row)!.content"
-                        type="textarea"
-                        :autosize="{ minRows: 1, maxRows: 4 }"
-                        maxlength="500"
-                        class="idp-nd-inline-input"
-                        @change="onCellChange(item.itemName, catNoOf(block.cat), ri, fillTabSide)"
-                      />
-                      <p v-else class="idp-nd-rowcard-content">{{ row.content }}</p>
-                      <div class="idp-nd-rowcard-meta">
-                        <template v-if="fillTabEditCell(item.itemName, catNoOf(block.cat), ri, row)">
+                      <template v-if="fillTabCanEdit">
+                        <el-input
+                          v-model="compactCellOf(block.cat, item.itemName, ri)!.content"
+                          type="textarea"
+                          :autosize="{ minRows: 1, maxRows: 4 }"
+                          maxlength="500"
+                          placeholder="一条填一件事"
+                          @change="compactSave(block.cat, item.itemName)"
+                        />
+                        <div class="idp-nd-rowcard-meta">
                           <el-input
-                            v-model="fillTabEditCell(item.itemName, catNoOf(block.cat), ri, row)!.measure"
+                            v-model="compactCellOf(block.cat, item.itemName, ri)!.measure"
                             type="textarea"
                             :autosize="{ minRows: 1, maxRows: 3 }"
                             maxlength="200"
-                            class="idp-nd-inline-input"
-                            @change="onCellChange(item.itemName, catNoOf(block.cat), ri, fillTabSide)"
+                            placeholder="衡量标准"
+                            @change="compactSave(block.cat, item.itemName)"
                           />
                           <el-date-picker
-                            v-model="fillTabEditCell(item.itemName, catNoOf(block.cat), ri, row)!.dueDate"
+                            v-model="compactCellOf(block.cat, item.itemName, ri)!.dueDate"
                             type="date"
                             value-format="YYYY-MM-DD"
-                            placeholder="完成时间"
+                            :disabled-date="dueDisabled"
+                            placeholder="选择日期"
                             style="width: 100%"
-                            @change="onCellChange(item.itemName, catNoOf(block.cat), ri, fillTabSide)"
+                            @change="compactSave(block.cat, item.itemName)"
                           />
-                          <IdpOwnerSearch
-                            v-model="fillTabEditCell(item.itemName, catNoOf(block.cat), ri, row)!.owners"
-                            placeholder="责任人（姓名/拼音搜索）"
-                            class="idp-nd-inline-owners"
-                            @update:model-value="onCellChange(item.itemName, catNoOf(block.cat), ri, fillTabSide)"
-                          />
-                        </template>
-                        <template v-else>
+                          <div class="idp-nd-rowcard-ops">
+                            <IdpOwnerSearch
+                              v-model="compactCellOf(block.cat, item.itemName, ri)!.owners"
+                              placeholder="姓名/拼音搜索"
+                              class="idp-nd-inline-owners"
+                              @update:model-value="compactSave(block.cat, item.itemName)"
+                            />
+                            <el-button
+                              v-if="compactSiblingCount(block.cat, item.itemName) > 1"
+                              link type="danger" size="small"
+                              @click="compactRemoveRow(block.cat, item.itemName, ri)"
+                            >删除</el-button>
+                          </div>
+                        </div>
+                      </template>
+                      <template v-else>
+                        <p class="idp-nd-rowcard-content">{{ row.content }}</p>
+                        <div class="idp-nd-rowcard-meta">
                           <span>衡量标准：{{ row.measure || '—' }}</span>
                           <span v-if="row.dueDate">完成时间：{{ row.dueDate }}</span>
-                        </template>
-                      </div>
-                      <p v-if="!fillTabEditCell(item.itemName, catNoOf(block.cat), ri, row)" class="idp-nd-rowcard-owners">责任人：{{ ownersStr(row) }}</p>
+                        </div>
+                        <p class="idp-nd-rowcard-owners">责任人：{{ ownersStr(row) }}</p>
+                      </template>
                     </div>
                   </template>
                   <p v-else class="idp-nd-empty">{{ fillTabSlot ? '未填写' : '没选择' }}</p>
@@ -238,64 +250,116 @@
               <template v-else>{{ fillTabRoleName }}（尚未提交）</template>
               <em v-if="fillTabCanEdit" class="idp-nd-edit-hint">可直接修改，自动保存</em>
             </span>
-            <span v-if="editSaveHint" class="idp-nd-save-hint" :class="{ 'is-failed': !!failedCells.size }">{{ editSaveHint }}</span>
+            <span v-if="editSaveHint" class="idp-nd-save-hint" :class="{ 'is-failed': !!fillFailed.size }">{{ editSaveHint }}</span>
           </p>
-          <!-- 版式与终稿 tab 完全一致（同一张表同一排序合并逻辑）；自己侧插编辑控件 -->
-          <IdpPlanDetailTable
-            v-if="fillTabRows.length"
-            :details="fillTabRows"
-            :plan-items="plan?.planItems"
-            :show-status="false"
-            :show-finish-date="false"
+          <!-- 自己那侧：填写页同款编辑表格（固定网格 + 加行/删行 + 正常输入框，自动保存） -->
+          <el-table
+            v-if="fillTabCanEdit && fillEditRows.length"
+            :data="fillEditRows"
+            border
+            stripe
+            row-key="key"
+            class="idp-nd-ft-table"
+            :row-class-name="fillRowClass"
+            :span-method="fillSpanMethod"
+            :cell-class-name="fillCellClass"
           >
-            <template v-if="fillTabCanEdit" #content="{ row }">
-              <el-input
-                v-if="fillTabEditCell(String(row.itemName), Number(row.category), row.__idx, row)"
-                v-model="fillTabEditCell(String(row.itemName), Number(row.category), row.__idx, row)!.content"
-                type="textarea"
-                :autosize="{ minRows: 1, maxRows: 4 }"
-                maxlength="500"
-                class="idp-nd-inline-input"
-                @change="onCellChange(String(row.itemName), Number(row.category), row.__idx, fillTabSide)"
-              />
-              <div v-else class="idp-plan-wrap">{{ row.content || '—' }}</div>
-            </template>
-            <template v-if="fillTabCanEdit" #measure="{ row }">
-              <el-input
-                v-if="fillTabEditCell(String(row.itemName), Number(row.category), row.__idx, row)"
-                v-model="fillTabEditCell(String(row.itemName), Number(row.category), row.__idx, row)!.measure"
-                type="textarea"
-                :autosize="{ minRows: 1, maxRows: 3 }"
-                maxlength="200"
-                class="idp-nd-inline-input"
-                @change="onCellChange(String(row.itemName), Number(row.category), row.__idx, fillTabSide)"
-              />
-              <div v-else class="idp-plan-wrap">{{ row.measure || '—' }}</div>
-            </template>
-            <template v-if="fillTabCanEdit" #owners="{ row }">
-              <IdpOwnerSearch
-                v-if="fillTabEditCell(String(row.itemName), Number(row.category), row.__idx, row)"
-                v-model="fillTabEditCell(String(row.itemName), Number(row.category), row.__idx, row)!.owners"
-                placeholder="姓名/拼音搜索"
-                class="idp-nd-inline-owners"
-                @update:model-value="onCellChange(String(row.itemName), Number(row.category), row.__idx, fillTabSide)"
-              />
-              <div v-else class="idp-plan-wrap">{{ ownersStr(row) }}</div>
-            </template>
-            <template v-if="fillTabCanEdit" #dueDate="{ row }">
-              <el-date-picker
-                v-if="fillTabEditCell(String(row.itemName), Number(row.category), row.__idx, row)"
-                v-model="fillTabEditCell(String(row.itemName), Number(row.category), row.__idx, row)!.dueDate"
-                type="date"
-                value-format="YYYY-MM-DD"
-                placeholder="选择日期"
-                style="width: 100%"
-                @change="onCellChange(String(row.itemName), Number(row.category), row.__idx, fillTabSide)"
-              />
-              <div v-else class="idp-plan-wrap">{{ row.dueDate || '—' }}</div>
-            </template>
-          </IdpPlanDetailTable>
-          <p v-else class="idp-nd-empty">{{ fillTabEmptyText }}</p>
+            <el-table-column label="能力项" width="110" fixed="left" class-name="col-mid">
+              <template #default="{ row }">
+                <span class="idp-nd-item-name">{{ row.itemName }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="当前等级" width="100" class-name="col-mid">
+              <template #default="{ row }">
+                <span class="idp-nd-level">{{ row.currentLevelName || '暂无' }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="目标等级" width="100" class-name="col-mid">
+              <template #default="{ row }">
+                <span class="idp-nd-level is-target">{{ row.targetLevelName || '—' }}</span>
+              </template>
+            </el-table-column>
+            <el-table-column label="721类型" width="130" class-name="col-mid">
+              <template #default="{ row }">
+                <span class="idp-nd-cat" :class="`is-cat-${row.category}`">{{ CAT_NAMES[CAT_CHAR[row.category]] }}</span>
+                <span class="idp-nd-cat-ops">
+                  <el-icon class="idp-nd-cat-add" title="加一条行动" @click="fillAddRowAfter(row)"><Plus /></el-icon>
+                </span>
+              </template>
+            </el-table-column>
+            <el-table-column label="具体行动/学习内容" min-width="280">
+              <template #default="{ row }">
+                <el-input
+                  v-model="row.content"
+                  type="textarea"
+                  :autosize="{ minRows: 1, maxRows: 4 }"
+                  maxlength="500"
+                  :class="{ 'is-missing': fillIsMissing(row, 'content') }"
+                  placeholder="一条填一件事"
+                  @change="fillScheduleSave(row.itemId)"
+                />
+              </template>
+            </el-table-column>
+            <el-table-column label="衡量标准" min-width="180" class-name="col-mid">
+              <template #default="{ row }">
+                <el-input
+                  v-model="row.measure"
+                  type="textarea"
+                  :autosize="{ minRows: 1, maxRows: 4 }"
+                  maxlength="200"
+                  :class="{ 'is-missing': fillIsMissing(row, 'measure') }"
+                  placeholder="衡量标准"
+                  @change="fillScheduleSave(row.itemId)"
+                />
+              </template>
+            </el-table-column>
+            <el-table-column label="责任人" min-width="180" class-name="col-mid">
+              <template #default="{ row }">
+                <IdpOwnerSearch
+                  v-model="row.owners"
+                  placeholder="姓名/拼音搜索"
+                  :class="{ 'is-missing': fillIsMissing(row, 'owners') }"
+                  @update:model-value="fillScheduleSave(row.itemId)"
+                />
+              </template>
+            </el-table-column>
+            <el-table-column label="计划完成时间" width="160" class-name="col-mid">
+              <template #default="{ row }">
+                <el-date-picker
+                  v-model="row.dueDate"
+                  type="date"
+                  value-format="YYYY-MM-DD"
+                  :disabled-date="dueDisabled"
+                  :class="{ 'is-missing': fillIsMissing(row, 'dueDate') }"
+                  placeholder="选择日期"
+                  style="width: 100%"
+                  @change="fillScheduleSave(row.itemId)"
+                />
+              </template>
+            </el-table-column>
+            <el-table-column label="操作" width="90" class-name="col-mid">
+              <template #default="{ row }">
+                <el-button
+                  v-if="fillSiblingCount(row) > 1"
+                  link
+                  type="danger"
+                  size="small"
+                  @click="fillRemoveRow(row)"
+                >删除</el-button>
+              </template>
+            </el-table-column>
+          </el-table>
+          <template v-else-if="!fillTabCanEdit">
+            <!-- 对方那侧：终稿同款只读表格 -->
+            <IdpPlanDetailTable
+              v-if="fillTabRows.length"
+              :details="fillTabRows"
+              :plan-items="plan?.planItems"
+              :show-status="false"
+              :show-finish-date="false"
+            />
+            <p v-else class="idp-nd-empty">{{ fillTabEmptyText }}</p>
+          </template>
         </div>
       </template>
 
@@ -805,6 +869,7 @@
 import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import { Plus } from '@element-plus/icons-vue'
 import IdpPlanDetailTable from '@/components/idp/IdpPlanDetailTable.vue'
 import IdpOwnerSearch, { type IdpOwnerPicked } from '@/components/idp/IdpOwnerSearch.vue'
 import { useUserStore } from '@/stores/user'
@@ -993,105 +1058,245 @@ const myRole = computed<1 | 2 | null>(() => {
 /** 某侧是否可就地编辑：该侧 = 登录人 + 该侧已提交（有快照才有内容可改） */
 const canEditOwn = (role: number) => myRole.value === role && !!mergeSlot(role as 1 | 2)
 
-/** 编辑态副本：key = `${itemName}|${category}|${rowIdx}|${side}`，改动前先落副本防直接改 props */
-interface EditCell { content: string; measure: string; dueDate?: string; owners: IdpOwnerPicked[] }
-const draftEdits = ref(new Map<string, EditCell>())
-const saveTimers = new Map<string, number>()
-const savingCells = reactive(new Set<string>())
-const failedCells = reactive(new Set<string>())
-let saveStopped = false
+/* —— 双方填写节点 · 本人稿/上级稿 tab · 填写页同款编辑（2026-12-30 用户定「跟填报页面一样」） —— */
 
-const cellKey = (itemName: string, category: number, idx: number, side: 'self' | 'leader') =>
-  `${itemName}|${category}|${idx}|${side}`
+/** 编辑表格行：与填写页 IdpFillTable.EditRow 同构 */
+interface FillEditRow {
+  key: number
+  itemId: number
+  itemName: string
+  currentLevelName?: string
+  targetLevelName?: string
+  category: 1 | 2 | 3
+  content: string
+  measure: string
+  dueDate?: string
+  owners: IdpOwnerPicked[]
+}
 
-/** 从草稿行生成可编辑副本（owners 转 IdpOwnerSearch 需要的 {resourceId,name}） */
-const toEditCell = (row: IdpDetailRow): EditCell => ({
-  content: row.content ?? '',
-  measure: row.measure ?? '',
-  dueDate: row.dueDate,
-  owners: (row.owners ?? []).map(o => ({ resourceId: o.resourceId, name: o.name })),
+/** 编辑态行（自己那侧 tab 渲染）：drafts 变化时重建 */
+const fillEditRows = ref<FillEditRow[]>([])
+const fillSaving = reactive(new Set<number>())
+const fillFailed = reactive(new Set<number>())
+const fillMissing = ref<Set<number>>(new Set())
+const fillSaveTimers = new Map<number, number>()
+let fillKeySeq = 1
+let fillSaveStopped = false
+
+/** 完成时间只能在计划周期内选（与填写页同口径） */
+const dueDisabled = (d: Date) => {
+  const s = plan.value?.periodStart
+  const e = plan.value?.periodEnd
+  if (!s || !e) return false
+  const day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+  return day < s || day > e
+}
+
+/** 草稿快照 + 计划能力项 → 固定网格行（同填写页 hydrate：每个能力项 × 三类至少一行） */
+const rebuildFillRows = () => {
+  const role = fillTabRole.value
+  const d = plan.value?.drafts?.find(x => x.authorRole === role)
+  if (!fillTabCanEdit.value) {
+    fillEditRows.value = []
+    return
+  }
+  const toRow = (
+    pi: { itemId: number; itemName: string; currentLevelName?: string; targetLevelName?: string },
+    cat: 1 | 2 | 3,
+    hit?: IdpDetailRow,
+  ): FillEditRow => ({
+    key: fillKeySeq++,
+    itemId: pi.itemId,
+    itemName: pi.itemName,
+    currentLevelName: pi.currentLevelName,
+    targetLevelName: pi.targetLevelName,
+    category: cat,
+    content: (hit?.content ?? '').trim(),
+    measure: hit?.measure ?? '',
+    dueDate: hit?.dueDate,
+    owners: (hit?.owners ?? []).map(o => ({ resourceId: o.resourceId, name: o.name })),
+  })
+  const out: FillEditRow[] = []
+  for (const pi of plan.value?.planItems ?? []) {
+    for (const cat of [1, 2, 3] as const) {
+      const hits = (d?.items ?? []).filter(it => it.itemId === pi.itemId && Number(it.category) === cat)
+      if (!hits.length) {
+        out.push(toRow(pi, cat))
+        continue
+      }
+      for (const hit of hits) out.push(toRow(pi, cat, hit))
+    }
+  }
+  // 草稿里独有的历史手填项追加在末尾防丢
+  for (const it of d?.items ?? []) {
+    if (out.some(r => r.itemId === it.itemId && r.category === Number(it.category))) continue
+    let pi = (plan.value?.planItems ?? []).find(p => p.itemId === it.itemId)
+    if (!pi) {
+      pi = { id: -fillKeySeq++, sort: 999, itemId: it.itemId, itemName: it.itemName, targetLevelName: it.targetLevelName }
+    }
+    out.push(toRow(pi, Number(it.category) as 1 | 2 | 3, it))
+  }
+  fillEditRows.value = out
+}
+
+watch(() => [props.plan?.id, props.plan?.drafts?.map(d => `${d.authorRole}:${d.submitTime}`).join(',')],
+  () => rebuildFillRows(),
+  { immediate: true })
+
+/** 同能力项连续段（能力项/当前等级/目标等级三列合并） */
+const fillItemSpans = computed(() => {
+  const spans = new Map<number, [number, number]>()
+  const list = fillEditRows.value
+  let i = 0
+  while (i < list.length) {
+    const itemId = list[i].itemId
+    let j = i + 1
+    while (j < list.length && list[j].itemId === itemId) j++
+    spans.set(itemId, [i, j - i])
+    i = j
+  }
+  return spans
 })
 
-const editCellOf = (itemName: string, category: number, idx: number, side: 'self' | 'leader', row: IdpDetailRow | null): EditCell | null => {
-  if (!row || !canEditOwn(side === 'self' ? 1 : 2)) return null
-  const key = cellKey(itemName, category, idx, side)
-  let cell = draftEdits.value.get(key)
-  if (!cell) {
-    cell = toEditCell(row)
-    draftEdits.value.set(key, cell)
+/** 同能力项同类别连续段（721类型列合并 + 加行落位） */
+const fillCatSpans = computed(() => {
+  const spans = new Map<string, [number, number]>()
+  const list = fillEditRows.value
+  let i = 0
+  while (i < list.length) {
+    const key = `${list[i].itemId}|${list[i].category}`
+    let j = i + 1
+    while (j < list.length && `${list[j].itemId}|${list[j].category}` === key) j++
+    spans.set(key, [i, j - i])
+    i = j
   }
-  return cell
+  return spans
+})
+
+/** 类别块首行（块边界稍深分隔线） */
+const fillRowCatSpans = computed(() => {
+  const map = new Map<number, boolean>()
+  for (const [, [start]] of fillCatSpans.value) map.set(fillEditRows.value[start].key, true)
+  return map
+})
+
+/** 一行四项是否填全 */
+const fillRowComplete = (row: FillEditRow) =>
+  !!row.content.trim() && !!row.measure.trim() && !!row.dueDate && row.owners.length > 0
+
+const fillRowClass = ({ row }: { row: FillEditRow }) => {
+  const cls: string[] = []
+  if (fillMissing.value.has(row.key) && !fillRowComplete(row)) cls.push('is-missing-row')
+  if (fillRowCatSpans.value.get(row.key)) cls.push('is-cat-block-start')
+  return cls.join(' ')
 }
 
-const onCellChange = (itemName: string, category: number, idx: number, side: 'self' | 'leader') => {
-  if (saveStopped) return
-  const key = cellKey(itemName, category, idx, side)
-  const old = saveTimers.get(key)
+const fillCellClass = ({ columnIndex }: { columnIndex: number }) => (columnIndex < 4 ? 'col-plain' : '')
+
+/** 合并单元格：能力项(0/1/2)按同能力项合并，721类型(3)按同能力项+同类别合并 */
+const fillSpanMethod = ({ rowIndex, columnIndex }: { rowIndex: number; columnIndex: number }) => {
+  const row = fillEditRows.value[rowIndex]
+  if (!row) return [1, 1]
+  if (columnIndex === 3) {
+    const span = fillCatSpans.value.get(`${row.itemId}|${row.category}`)
+    if (!span) return [1, 1]
+    const [start, count] = span
+    return rowIndex === start ? [count, 1] : [0, 0]
+  }
+  if (columnIndex !== 0 && columnIndex !== 1 && columnIndex !== 2) return [1, 1]
+  const span = fillItemSpans.value.get(row.itemId)
+  if (!span) return [1, 1]
+  const [start, count] = span
+  return rowIndex === start ? [count, 1] : [0, 0]
+}
+
+const fillIsMissing = (row: FillEditRow, field: 'content' | 'measure' | 'dueDate' | 'owners') => {
+  if (!fillMissing.value.has(row.key)) return false
+  if (field === 'owners') return row.owners.length === 0
+  if (field === 'dueDate') return !row.dueDate
+  return !row[field].trim()
+}
+
+/** 同能力项同类别的行数（删到 1 行不给删，与填写页同规则） */
+const fillSiblingCount = (row: FillEditRow) =>
+  fillEditRows.value.filter(r => r.itemId === row.itemId && r.category === row.category).length
+
+/** 加行：该行下方插同能力项同类别空行 */
+const fillAddRowAfter = (row: FillEditRow) => {
+  const idx = fillEditRows.value.findIndex(r => r.key === row.key)
+  if (idx < 0) return
+  fillEditRows.value.splice(idx + 1, 0, {
+    key: fillKeySeq++,
+    itemId: row.itemId,
+    itemName: row.itemName,
+    currentLevelName: row.currentLevelName,
+    targetLevelName: row.targetLevelName,
+    category: row.category,
+    content: '',
+    measure: '',
+    dueDate: undefined,
+    owners: [],
+  })
+  fillScheduleSave(row.itemId)
+}
+
+const fillRemoveRow = (row: FillEditRow) => {
+  if (fillSiblingCount(row) <= 1) return
+  const itemId = row.itemId
+  fillEditRows.value = fillEditRows.value.filter(r => r.key !== row.key)
+  fillScheduleSave(itemId)
+}
+
+/** 一个能力项的行数据 → save-item 接口入参（按能力项覆盖，三类别一起送） */
+const fillGroupItems = (itemId: number): IdpDraftCacheItemRequest[] =>
+  fillEditRows.value.filter(r => r.itemId === itemId).map(r => ({
+    category: r.category as IdpCategory,
+    content: r.content.trim(),
+    measure: r.measure.trim(),
+    dueDate: r.dueDate || undefined,
+    ownerIds: r.owners.map(o => o.resourceId),
+  }))
+
+const fillScheduleSave = (itemId: number, delay = 600) => {
+  if (fillSaveStopped) return
+  const old = fillSaveTimers.get(itemId)
   if (old !== undefined) window.clearTimeout(old)
-  saveTimers.set(key, window.setTimeout(() => {
-    saveTimers.delete(key)
-    void saveItem(itemName, category, side)
-  }, 600))
+  fillSaveTimers.set(itemId, window.setTimeout(() => {
+    fillSaveTimers.delete(itemId)
+    void fillSaveItemNow(itemId)
+  }, delay))
 }
 
-/** 一个「能力项 × 类别」块内所有属于本侧、已开编辑的行 → save-item 接口入参 */
-const groupItems = (itemName: string, category: number, side: 'self' | 'leader'): IdpDraftCacheItemRequest[] => {
-  const out: IdpDraftCacheItemRequest[] = []
-  for (const [key, cell] of draftEdits.value) {
-    const [itName, cat, , cellSide] = key.split('|')
-    if (itName !== itemName || Number(cat) !== category || cellSide !== side) continue
-    out.push({
-      category: Number(cat) as IdpCategory,
-      content: cell.content.trim(),
-      measure: cell.measure.trim(),
-      dueDate: cell.dueDate || undefined,
-      ownerIds: cell.owners.map(o => o.resourceId),
-    })
+const fillSaveItemNow = async (itemId: number): Promise<void> => {
+  if (fillSaveStopped || !props.plan) return
+  if (fillSaving.has(itemId)) {
+    fillScheduleSave(itemId, 300)
+    return
   }
-  return out
-}
-
-const saveItem = async (itemName: string, category: number, side: 'self' | 'leader') => {
-  if (saveStopped || !props.plan) return
-  const items = groupItems(itemName, category, side)
+  const items = fillGroupItems(itemId)
   if (!items.length) return
-  const blockKey = `${side}:${itemName}|${category}`
-  if (savingCells.has(blockKey)) return
-  savingCells.add(blockKey)
+  fillSaving.add(itemId)
   try {
-    await saveIdpDraftItem(props.plan.id, { itemId: items[0] ? draftEditsItemId(itemName) : 0, items })
-    failedCells.delete(blockKey)
+    await saveIdpDraftItem(props.plan.id, { itemId, items })
+    fillFailed.delete(itemId)
     emit('draft-saved')
   } catch {
-    failedCells.add(blockKey)
+    fillFailed.add(itemId)
   } finally {
-    savingCells.delete(blockKey)
+    fillSaving.delete(itemId)
   }
 }
 
-/** itemName → planItemId（save-item 接口按 plan_item 的能力项定位） */
-const draftEditsItemId = (itemName: string) => {
-  const hit = (props.plan?.planItems ?? []).find(p => p.itemName === itemName)
-  return hit?.itemId ?? 0
-}
-
-/** 保存状态提示：编辑中有保存中/失败的块则显示 */
+/** 保存状态提示 */
 const editSaveHint = computed(() => {
-  if (savingCells.size) return '保存中…'
-  if (failedCells.size) return '有改动未保存，改后会自动重试'
+  if (fillSaving.size) return '保存中…'
+  if (fillFailed.size) return '有改动未保存，改后会自动重试'
   return ''
 })
 
-/** 计划/草稿变化时丢弃编辑副本（提交人变了/重新加载了，副本作废重落） */
-watch(() => [props.plan?.id, props.plan?.drafts?.map(d => d.submitTime).join(',')],
-  () => {
-    draftEdits.value = new Map()
-    failedCells.clear()
-  })
-
 onBeforeUnmount(() => {
-  saveStopped = true
-  for (const t of saveTimers.values()) window.clearTimeout(t)
+  fillSaveStopped = true
+  for (const t of fillSaveTimers.values()) window.clearTimeout(t)
 })
 const periodTypeName = computed(() => PERIOD_TYPE_NAMES[Number(plan.value?.periodType)] ?? '—')
 const strategyName = computed(() => STRATEGY_NAMES[Number(plan.value?.reviewStrategy)] ?? '—')
@@ -1140,14 +1345,92 @@ const fillTabEmptyText = computed(() => (fillTabSlot.value ? '该侧没有填写
 /** compact 卡片块（对齐终稿 compact：大类 → 能力项 → 行卡），只取当前 tab 该侧 */
 const fillTabBlocks = computed(() => (fillTabSlot.value?.blocks ?? []))
 
-/**
- * 就地编辑副本（复用既有 draftEdits 体系）：当前 tab 该侧的取格函数。
- * PC 表格与 compact 卡片共用；不可编辑时返回 null 走只读分支。
- */
-const fillTabEditCell = (itemName: string, category: number, idx: number, row: IdpDetailRow | null): EditCell | null => {
-  if (!fillTabCanEdit.value) return null
-  return editCellOf(itemName, category, idx, fillTabSide.value, row)
+/* —— compact（移动端）自己侧就地编辑：以「大类|能力项」块为单位的行副本 —— */
+
+/** compact 编辑副本：key = `${cat}|${itemName}` → 行数组（与 fillTabBlocks 同构的本地副本） */
+const compactEdits = ref(new Map<string, { content: string; measure: string; dueDate?: string; owners: IdpOwnerPicked[] }[]>())
+const compactSaveTimers = new Map<string, number>()
+
+/** 取 compact 块内某行的可编辑副本（无则从行落副本） */
+const compactCellOf = (cat: string, itemName: string, ri: number) => {
+  const key = `${cat}|${itemName}`
+  let cells = compactEdits.value.get(key)
+  if (!cells) {
+    const item = fillTabBlocks.value.find(b => b.cat === cat)?.items.find(i => i.itemName === itemName)
+    cells = (item?.rows ?? []).map(r => ({
+      content: r.content ?? '',
+      measure: r.measure ?? '',
+      dueDate: r.dueDate,
+      owners: (r.owners ?? []).map(o => ({ resourceId: o.resourceId, name: o.name })),
+    }))
+    compactEdits.value.set(key, cells)
+  }
+  return cells[ri]
 }
+
+/** compact 块内行数（删到 1 行不给删） */
+const compactSiblingCount = (cat: string, itemName: string) =>
+  compactCellOf(cat, itemName, 0) ? compactEdits.value.get(`${cat}|${itemName}`)!.length : 0
+
+const compactSave = (cat: string, itemName: string, delay = 600) => {
+  if (fillSaveStopped) return
+  const key = `${cat}|${itemName}`
+  const old = compactSaveTimers.get(key)
+  if (old !== undefined) window.clearTimeout(old)
+  compactSaveTimers.set(key, window.setTimeout(() => {
+    compactSaveTimers.delete(key)
+    void compactSaveNow(cat, itemName)
+  }, delay))
+}
+
+/** compact 块保存：整块行送 save-item（能力项定位沿用 itemName → planItemId） */
+const compactSaveNow = async (cat: string, itemName: string) => {
+  if (fillSaveStopped || !props.plan) return
+  const cells = compactEdits.value.get(`${cat}|${itemName}`)
+  if (!cells?.length) return
+  const itemId = (plan.value?.planItems ?? []).find(p => p.itemName === itemName)?.itemId
+  if (!itemId) return
+  const items: IdpDraftCacheItemRequest[] = cells.map(c => ({
+    category: catNoOf(cat) as IdpCategory,
+    content: c.content.trim(),
+    measure: c.measure.trim(),
+    dueDate: c.dueDate || undefined,
+    ownerIds: c.owners.map(o => o.resourceId),
+  }))
+  try {
+    await saveIdpDraftItem(props.plan.id, { itemId, items })
+    emit('draft-saved')
+  } catch {
+    ElMessage.error('保存失败，请重试')
+  }
+}
+
+const compactAddRow = (cat: string, itemName: string) => {
+  const cells = compactCellOf(cat, itemName, 0)
+  if (!cells) return
+  compactEdits.value.get(`${cat}|${itemName}`)!.push({ content: '', measure: '', dueDate: undefined, owners: [] })
+  compactSave(cat, itemName)
+}
+
+const compactRemoveRow = (cat: string, itemName: string, ri: number) => {
+  const key = `${cat}|${itemName}`
+  const cells = compactEdits.value.get(key)
+  if (!cells || cells.length <= 1) return
+  cells.splice(ri, 1)
+  compactSave(cat, itemName)
+}
+
+/** compact 编辑副本随草稿变化作废重建 */
+watch(() => [props.plan?.id, props.plan?.drafts?.map(d => `${d.authorRole}:${d.submitTime}`).join(',')],
+  () => {
+    compactEdits.value = new Map()
+    for (const t of compactSaveTimers.values()) window.clearTimeout(t)
+    compactSaveTimers.clear()
+  })
+
+onBeforeUnmount(() => {
+  for (const t of compactSaveTimers.values()) window.clearTimeout(t)
+})
 
 /** 明细行按培养类别 → 能力项分组（与 detailBlocks 同构） */
 const groupByCat = (rows: IdpDetailRow[]) => {
@@ -2663,16 +2946,53 @@ const periodSummary = (p: PeriodDot) => {
   color: var(--color-text-muted, #86909c);
 }
 .idp-nd-save-hint.is-failed { color: var(--color-danger, #f56c6c); }
-/* 就地编辑输入件：视觉弱化，贴近只读文本 */
-.idp-nd-inline-input :deep(.el-textarea__inner),
-.idp-nd-fill-cmp .col-cell :deep(.el-input__wrapper),
-.idp-nd-fill-cmp .col-cell :deep(.el-date-editor .el-input__wrapper) {
-  box-shadow: none;
-  background: transparent;
+/* compact 自己侧责任人+删除一行排 */
+.idp-nd-rowcard-ops {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
-.idp-nd-inline-owners :deep(.idp-owner-search-input .el-input__wrapper) {
-  box-shadow: none;
-  background: transparent;
+.idp-nd-rowcard-ops .idp-nd-inline-owners { flex: 1; min-width: 0; }
+/* compact 能力项标题旁的加行 +（2026-12-30 填写页同款） */
+.idp-nd-cat-add {
+  cursor: pointer;
+  font-size: 14px;
+  color: var(--color-primary, #2563eb);
+  margin-left: 6px;
+  vertical-align: middle;
+}
+.idp-nd-cat-add:hover { opacity: 0.75; }
+
+/* —— 双方填写节点 · 自己侧编辑表格（2026-12-30 与填写页 IdpFillTable 同款版式） —— */
+.idp-nd-ft-table { width: 100%; --el-table-row-hover-bg-color: transparent; }
+.idp-nd-ft-table :deep(.el-table__cell) { vertical-align: top; }
+.idp-nd-ft-table :deep(td.col-mid),
+.idp-nd-ft-table :deep(td.col-mid .cell) { vertical-align: middle; text-align: left; }
+.idp-nd-ft-table :deep(.el-table__cell) .cell { word-break: break-word; }
+.idp-nd-ft-table :deep(.el-table__body tr.el-table__row--striped td.el-table__cell:not(.col-plain)) { background: #e8f1fc; }
+.idp-nd-ft-table :deep(.el-table__body tr.el-table__row--striped td.el-table__cell.col-plain) { background: #ffffff; }
+.idp-nd-item-name { font-weight: 500; color: var(--color-text, #1d2129); }
+.idp-nd-level { font-size: 12px; color: #4e5969; }
+.idp-nd-level.is-target { color: var(--color-primary, #2563eb); }
+.idp-nd-cat { display: inline-block; font-size: 12px; padding: 2px 8px; border-radius: 4px; white-space: nowrap; }
+.idp-nd-cat.is-cat-1 { color: #1d4ed8; background: #e8f1ff; }
+.idp-nd-cat.is-cat-2 { color: #008c1e; background: #e8ffea; }
+.idp-nd-cat.is-cat-3 { color: #d25f00; background: #fff7e8; }
+.idp-nd-cat-ops { display: inline-flex; align-items: center; margin-left: 6px; vertical-align: middle; }
+/* 类别块与块之间的稍深分隔线（同填写页） */
+.idp-node-detail .idp-nd-ft-table
+  :deep(tr.el-table__row.is-cat-block-start:not(:first-child) td.el-table__cell:not(.col-plain)) {
+  border-top: 2px solid #8a93a6;
+}
+/* 缺格红框（同填写页）：校验后仍为空的输入框内描边红，填上即灭 */
+.idp-node-detail :deep(.el-textarea.is-missing .el-textarea__inner),
+.idp-node-detail :deep(.el-input.is-missing .el-input__wrapper),
+.idp-node-detail :deep(.el-date-editor.is-missing),
+.idp-node-detail :deep(.idp-owner-search.is-missing .el-input__wrapper) {
+  box-shadow: 0 0 0 1px #f56c6c inset;
+}
+.idp-node-detail .idp-nd-ft-table :deep(tr.el-table__row.is-missing-row td.el-table__cell) {
+  background: #fff8f8;
 }
 .idp-nd-cmp-block {
   margin-bottom: 18px;

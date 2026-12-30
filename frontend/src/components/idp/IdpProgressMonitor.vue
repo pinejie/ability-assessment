@@ -1094,9 +1094,13 @@ const dueDisabled = (d: Date) => {
 
 /** 草稿快照 + 计划能力项 → 固定网格行（同填写页 hydrate：每个能力项 × 三类至少一行） */
 const rebuildFillRows = () => {
-  const role = fillTabRole.value
+  const role = ndTab.value === 'leader-draft' ? 2 : 1
   const d = plan.value?.drafts?.find(x => x.authorRole === role)
-  if (!fillTabCanEdit.value) {
+  // 权限判定内联（fillTabCanEdit 声明在本函数之后，立即执行的 watch 不能引用它）
+  const myRoleNow = myRole.value
+  const slotNow = draftCards.value.find(dd => dd.authorRole === role)
+  const canEditNow = myRoleNow === role && !!slotNow
+  if (!canEditNow) {
     fillEditRows.value = []
     return
   }

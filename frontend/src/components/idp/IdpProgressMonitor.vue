@@ -1093,8 +1093,9 @@ const dueDisabled = (d: Date) => {
 }
 
 /** 草稿快照 + 计划能力项 → 固定网格行（同填写页 hydrate：每个能力项 × 三类至少一行）。
- *  2026-12-30 二次修：函数本体与 watch 挪到 fillTab 系 computed 之后（见 1330 行起）——
- *  上一版只内联守卫仍引用后声明的 draftCards，watch immediate 初始化执行时踩 TDZ 抛错被吞，表格空白 */
+ *  2026-12-30 三次修：watch 必须在 userStore（1673）/groupByCat（1440）声明之后注册——
+ *  immediate 首跑同步求值 fillTabCanEdit→myRole→userStore、draftCards→groupByCat，
+ *  任一引用点声明在 watch 之后即踩 TDZ，抛错被 Vue 吞掉 → fillEditRows 永远空 → 表格空白 */
 const rebuildFillRows = () => {
   const role = fillTabRole.value
   const d = plan.value?.drafts?.find(x => x.authorRole === role)
@@ -1343,17 +1344,19 @@ const fillTabEmptyText = computed(() => (fillTabSlot.value ? '该侧没有填写
 /** compact 卡片块（对齐终稿 compact：大类 → 能力项 → 行卡），只取当前 tab 该侧 */
 const fillTabBlocks = computed(() => (fillTabSlot.value?.blocks ?? []))
 
-/** 编辑表格行重建：plan/drafts 变化时重建（本 watch 必须在 fillTab 系 computed 声明之后注册，
- *  immediate 首次执行会同步调用 rebuildFillRows，引用未初始化的 const 会踩 TDZ 抛错） */
-watch(() => [props.plan?.id, props.plan?.drafts?.map(d => `${d.authorRole}:${d.submitTime}`).join(',')],
-  () => rebuildFillRows(),
-  { immediate: true })
-
 /* —— compact（移动端）自己侧就地编辑：以「大类|能力项」块为单位的行副本 —— */
 
 /** compact 编辑副本：key = `${cat}|${itemName}` → 行数组（与 fillTabBlocks 同构的本地副本） */
 const compactEdits = ref(new Map<string, { content: string; measure: string; dueDate?: string; owners: IdpOwnerPicked[] }[]>())
 const compactSaveTimers = new Map<string, number>()
+
+/** compact 编辑副本随草稿变化作废重建（非 immediate，无首跑时序问题；源含 fillTabRole——切 tab 副本也作废） */
+watch(() => [props.plan?.id, props.plan?.drafts?.map(d => `${d.authorRole}:${d.submitTime}`).join(','), fillTabRole.value],
+  () => {
+    compactEdits.value = new Map()
+    for (const t of compactSaveTimers.values()) window.clearTimeout(t)
+    compactSaveTimers.clear()
+  })
 
 /** 取 compact 块内某行的可编辑副本（无则从行落副本） */
 const compactCellOf = (cat: string, itemName: string, ri: number) => {
@@ -1423,14 +1426,6 @@ const compactRemoveRow = (cat: string, itemName: string, ri: number) => {
   cells.splice(ri, 1)
   compactSave(cat, itemName)
 }
-
-/** compact 编辑副本随草稿变化作废重建 */
-watch(() => [props.plan?.id, props.plan?.drafts?.map(d => `${d.authorRole}:${d.submitTime}`).join(',')],
-  () => {
-    compactEdits.value = new Map()
-    for (const t of compactSaveTimers.values()) window.clearTimeout(t)
-    compactSaveTimers.clear()
-  })
 
 onBeforeUnmount(() => {
   for (const t of compactSaveTimers.values()) window.clearTimeout(t)
@@ -1671,6 +1666,25 @@ const expandedReview = (periodNo: number) =>
 /** 执行跟踪内容头部「复盘」按钮：跳复盘填写页，?periodId= 精确补填该区间（canSelfReview 已含本人+当前节点/逾期未复盘判定） */
 const router = useRouter()
 const userStore = useUserStore()
+
+/** 编辑表格行重建：plan/drafts/登录角色/当前 tab 任一变化都重建。
+ *  2026-12-30 三次修（真根因）：immediate 首跑同步求值链 rebuildFillRows → fillTabCanEdit →
+ *  myRole → userStore、rebuildFillRows → draftCards → groupByCat——userStore/groupByCat
+ *  声明在本组件后段，watch 若注册在它们之前（前两版的位置），首跑即踩 TDZ 抛错被 Vue 吞掉，
+ *  fillEditRows 永远空 → tab 下只有提交信息没有表格。故本 watch 必须放在全组件最后段。
+ *  源含 fillTabRole：切本人稿/上级稿 tab 时按对应角色重建行（上一版缺失 → 上级稿 tab 空白） */
+watch(
+  () => [
+    props.plan?.id,
+    props.plan?.drafts?.map(d => `${d.authorRole}:${d.submitTime}`).join(','),
+    props.status,
+    myRole.value,
+    fillTabRole.value,
+  ],
+  () => rebuildFillRows(),
+  { immediate: true },
+)
+
 const goReview = (r: IdpPeriodReviews) => {
   const planId = props.plan?.id
   if (!planId) return

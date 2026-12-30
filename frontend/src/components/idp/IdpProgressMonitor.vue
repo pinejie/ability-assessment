@@ -1092,15 +1092,13 @@ const dueDisabled = (d: Date) => {
   return day < s || day > e
 }
 
-/** 草稿快照 + 计划能力项 → 固定网格行（同填写页 hydrate：每个能力项 × 三类至少一行） */
+/** 草稿快照 + 计划能力项 → 固定网格行（同填写页 hydrate：每个能力项 × 三类至少一行）。
+ *  2026-12-30 二次修：函数本体与 watch 挪到 fillTab 系 computed 之后（见 1330 行起）——
+ *  上一版只内联守卫仍引用后声明的 draftCards，watch immediate 初始化执行时踩 TDZ 抛错被吞，表格空白 */
 const rebuildFillRows = () => {
-  const role = ndTab.value === 'leader-draft' ? 2 : 1
+  const role = fillTabRole.value
   const d = plan.value?.drafts?.find(x => x.authorRole === role)
-  // 权限判定内联（fillTabCanEdit 声明在本函数之后，立即执行的 watch 不能引用它）
-  const myRoleNow = myRole.value
-  const slotNow = draftCards.value.find(dd => dd.authorRole === role)
-  const canEditNow = myRoleNow === role && !!slotNow
-  if (!canEditNow) {
+  if (!fillTabCanEdit.value) {
     fillEditRows.value = []
     return
   }
@@ -1142,10 +1140,6 @@ const rebuildFillRows = () => {
   }
   fillEditRows.value = out
 }
-
-watch(() => [props.plan?.id, props.plan?.drafts?.map(d => `${d.authorRole}:${d.submitTime}`).join(',')],
-  () => rebuildFillRows(),
-  { immediate: true })
 
 /** 同能力项连续段（能力项/当前等级/目标等级三列合并） */
 const fillItemSpans = computed(() => {
@@ -1348,6 +1342,12 @@ const fillTabEmptyText = computed(() => (fillTabSlot.value ? '该侧没有填写
 
 /** compact 卡片块（对齐终稿 compact：大类 → 能力项 → 行卡），只取当前 tab 该侧 */
 const fillTabBlocks = computed(() => (fillTabSlot.value?.blocks ?? []))
+
+/** 编辑表格行重建：plan/drafts 变化时重建（本 watch 必须在 fillTab 系 computed 声明之后注册，
+ *  immediate 首次执行会同步调用 rebuildFillRows，引用未初始化的 const 会踩 TDZ 抛错） */
+watch(() => [props.plan?.id, props.plan?.drafts?.map(d => `${d.authorRole}:${d.submitTime}`).join(',')],
+  () => rebuildFillRows(),
+  { immediate: true })
 
 /* —— compact（移动端）自己侧就地编辑：以「大类|能力项」块为单位的行副本 —— */
 

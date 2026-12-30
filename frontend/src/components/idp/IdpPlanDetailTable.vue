@@ -11,22 +11,22 @@
     :span-method="planSpanMethod"
     :cell-class-name="planCellClass"
   >
-    <el-table-column label="能力项" width="90" class-name="col-mid">
+    <el-table-column label="能力项" width="110" class-name="col-mid">
       <template #default="{ row }">
         <span class="idp-plan-item-name">{{ row.itemName }}</span>
       </template>
     </el-table-column>
-    <el-table-column label="当前等级" width="80" class-name="col-mid">
+    <el-table-column label="当前等级" width="100" class-name="col-mid">
       <template #default="{ row }">
         <span class="idp-plan-level">{{ itemInfoOf(row).currentLevelName || '暂无' }}</span>
       </template>
     </el-table-column>
-    <el-table-column label="目标等级" width="80" class-name="col-mid">
+    <el-table-column label="目标等级" width="100" class-name="col-mid">
       <template #default="{ row }">
         <span class="idp-plan-level is-target">{{ itemInfoOf(row).targetLevelName || '—' }}</span>
       </template>
     </el-table-column>
-    <el-table-column label="类别" width="80" class-name="col-mid">
+    <el-table-column label="类别" width="130" class-name="col-mid">
       <template #default="{ row }">
         <span class="idp-plan-cat" :class="`is-cat-${row.category}`">
           {{ CAT_NAMES[catOf(row.category)] }}
@@ -35,28 +35,29 @@
     </el-table-column>
     <!-- 四个内容列均可选插槽化（2026-12-30 双方填写节点两 tab 复用本表）：
          不传插槽 = 原样只读渲染（详情页/终稿 tab 不受影响）；传了 = 调用方自定义（就地编辑） -->
-    <el-table-column label="具体行动/学习内容" min-width="420">
+    <!-- 列宽（2026-12-30 用户定）：与填写页 IdpFillTable 逐列一致——同一份内容在编辑/只读两视图列宽相同，切换不跳动 -->
+    <el-table-column label="具体行动/学习内容" min-width="280">
       <template #default="{ row }">
         <slot name="content" :row="row">
           <div class="idp-plan-wrap">{{ row.content || '—' }}</div>
         </slot>
       </template>
     </el-table-column>
-    <el-table-column label="衡量标准" min-width="240">
+    <el-table-column label="衡量标准" min-width="180">
       <template #default="{ row }">
         <slot name="measure" :row="row">
           <div class="idp-plan-wrap">{{ row.measure || '—' }}</div>
         </slot>
       </template>
     </el-table-column>
-    <el-table-column label="责任人" width="90" class-name="col-mid">
+    <el-table-column label="责任人" width="180" class-name="col-mid">
       <template #default="{ row }">
         <slot name="owners" :row="row">
           <div class="idp-plan-wrap">{{ ownerNames(row) }}</div>
         </slot>
       </template>
     </el-table-column>
-    <el-table-column label="计划完成时间" width="105" class-name="col-mid">
+    <el-table-column label="计划完成时间" width="160" class-name="col-mid">
       <template #default="{ row }">
         <slot name="dueDate" :row="row">{{ row.dueDate || '—' }}</slot>
       </template>

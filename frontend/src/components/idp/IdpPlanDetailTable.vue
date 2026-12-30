@@ -33,23 +33,33 @@
         </span>
       </template>
     </el-table-column>
+    <!-- 四个内容列均可选插槽化（2026-12-30 双方填写节点两 tab 复用本表）：
+         不传插槽 = 原样只读渲染（详情页/终稿 tab 不受影响）；传了 = 调用方自定义（就地编辑） -->
     <el-table-column label="具体行动/学习内容" min-width="420">
       <template #default="{ row }">
-        <div class="idp-plan-wrap">{{ row.content || '—' }}</div>
+        <slot name="content" :row="row">
+          <div class="idp-plan-wrap">{{ row.content || '—' }}</div>
+        </slot>
       </template>
     </el-table-column>
     <el-table-column label="衡量标准" min-width="240">
       <template #default="{ row }">
-        <div class="idp-plan-wrap">{{ row.measure || '—' }}</div>
+        <slot name="measure" :row="row">
+          <div class="idp-plan-wrap">{{ row.measure || '—' }}</div>
+        </slot>
       </template>
     </el-table-column>
     <el-table-column label="责任人" width="90" class-name="col-mid">
       <template #default="{ row }">
-        <div class="idp-plan-wrap">{{ ownerNames(row) }}</div>
+        <slot name="owners" :row="row">
+          <div class="idp-plan-wrap">{{ ownerNames(row) }}</div>
+        </slot>
       </template>
     </el-table-column>
     <el-table-column label="计划完成时间" width="105" class-name="col-mid">
-      <template #default="{ row }">{{ row.dueDate || '—' }}</template>
+      <template #default="{ row }">
+        <slot name="dueDate" :row="row">{{ row.dueDate || '—' }}</slot>
+      </template>
     </el-table-column>
     <el-table-column v-if="showFinishDate" label="实际完成时间" width="105" class-name="col-mid">
       <template #default="{ row }">{{ row.finishDate || '—' }}</template>

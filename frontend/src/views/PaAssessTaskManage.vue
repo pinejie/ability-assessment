@@ -306,19 +306,31 @@
           <div v-else-if="raterAdd.itemOptions.length === 0" class="add-rater-hint">
             该岗位没有需要 360 评价的能力项，无法添加 360 测评人
           </div>
-          <el-checkbox-group v-else v-model="raterAdd.itemIds">
-            <div class="add-rater-items">
-              <el-checkbox
-                v-for="it in raterAdd.itemOptions"
-                :key="it.itemId"
-                :value="it.itemId"
-                class="add-rater-item"
-              >
-                {{ it.categoryName ? `【${it.categoryName}】` : '' }}{{ it.itemName }}
-                <span v-if="it.raterText" class="add-rater-ratertext">（{{ it.raterText }}）</span>
-              </el-checkbox>
-            </div>
-          </el-checkbox-group>
+          <template v-else>
+            <!--
+              全选复选框（2026-12-30）：勾上=全部指派，取消=清空，与发起页按人视图同款。
+              状态从 itemIds 反推，部分勾选显示半选态。
+            -->
+            <el-checkbox
+              class="add-rater-check-all"
+              :model-value="raterAdd.itemIds.length === raterAdd.itemOptions.length"
+              :indeterminate="raterAdd.itemIds.length > 0 && raterAdd.itemIds.length < raterAdd.itemOptions.length"
+              @change="toggleAllRaterAddItems"
+            >全选</el-checkbox>
+            <el-checkbox-group v-model="raterAdd.itemIds">
+              <div class="add-rater-items">
+                <el-checkbox
+                  v-for="it in raterAdd.itemOptions"
+                  :key="it.itemId"
+                  :value="it.itemId"
+                  class="add-rater-item"
+                >
+                  {{ it.categoryName ? `【${it.categoryName}】` : '' }}{{ it.itemName }}
+                  <span v-if="it.raterText" class="add-rater-ratertext">（{{ it.raterText }}）</span>
+                </el-checkbox>
+              </div>
+            </el-checkbox-group>
+          </template>
         </el-form-item>
       </el-form>
       <el-alert type="info" :closable="false" show-icon class="void-alert">
@@ -532,6 +544,14 @@ const raterAdd = reactive({
   itemOptions: [] as PaRater360ItemBrief[],
   itemIds: [] as number[],
 })
+
+/**
+ * 补加弹窗的「全选」（2026-12-30）：勾上=全部指派，取消=清空，与发起页按人视图同款。
+ * @change 带目标态（true/false），不用自己反推。
+ */
+const toggleAllRaterAddItems = (checked: boolean | string | number) => {
+  raterAdd.itemIds = checked ? raterAdd.itemOptions.map(it => it.itemId) : []
+}
 
 const statusTagType = (status: number): 'primary' | 'success' | 'warning' | 'info' | 'danger' => {
   switch (status) {
@@ -1044,6 +1064,12 @@ onMounted(async () => {
   display: flex;
   align-items: center;
   gap: 12px;
+}
+
+/* 补加弹窗的全选复选框（2026-12-30）：和能力项清单之间留一点空隙 */
+.add-rater-check-all {
+  display: block;
+  margin-bottom: 8px;
 }
 </style>
 

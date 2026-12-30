@@ -151,7 +151,73 @@
         <el-form-item label="360 测评人">
           <div class="rater360-block">
             <template v-if="rater360Required">
-              <el-table :data="rater360Rows" size="small" border class="rater360-table">
+              <!--
+                选法切换（2026-12-30）：按项 / 按人。只切视图不动数据，
+                底层始终是 rater360Rows（项 → 人），提交与草稿不受视图影响。
+              -->
+              <div class="rater360-mode-bar">
+                <el-radio-group v-model="raterMode" size="small">
+                  <el-radio-button value="byItem">按能力项选人</el-radio-button>
+                  <el-radio-button value="byRater">先选人再勾项</el-radio-button>
+                </el-radio-group>
+              </div>
+
+              <!--
+                按人视图（2026-12-30）：一行一位测评人，勾他要评的能力项。
+                测评人搜索与按项视图共用同一套 searchPeople / knownPeople / formatPerson；
+                分管领导/下属由岗位带出的推荐人（suggestedResourceIds）自动进名单并勾好项。
+              -->
+              <el-table
+                v-if="raterMode === 'byRater'"
+                :data="raterPersonRows"
+                size="small"
+                border
+                class="rater360-table"
+              >
+                <el-table-column label="测评人" min-width="200">
+                  <template #default="{ row }">
+                    <span class="rater-person-name">{{ personLabel(row.resourceId) }}</span>
+                    <el-tag
+                      v-if="row.autoSource"
+                      size="small"
+                      type="warning"
+                      class="rater-source-tag"
+                    >{{ raterSourceLabel(row.autoSource) }}</el-tag>
+                  </template>
+                </el-table-column>
+                <el-table-column label="评价的能力项" min-width="380">
+                  <template #default="{ row }">
+                    <el-checkbox-group
+                      v-model="row.itemIds"
+                      class="rater-item-checks"
+                      @change="onPersonItemsChange(row)"
+                    >
+                      <el-checkbox
+                        v-for="item in rater360Rows"
+                        :key="item.itemId"
+                        :value="item.itemId"
+                        class="rater-item-check"
+                      >{{ item.itemName }}</el-checkbox>
+                    </el-checkbox-group>
+                  </template>
+                </el-table-column>
+                <el-table-column label="操作" width="130" align="center">
+                  <template #default="{ row }">
+                    <!--
+                      全选复选框（2026-12-30 业务方定稿）：勾上=全选，取消=全不选，
+                      部分勾选显示半选态。状态从 itemIds 反推，点击走 toggleAllItems。
+                    -->
+                    <el-checkbox
+                      :model-value="row.itemIds.length === rater360Rows.length"
+                      :indeterminate="row.itemIds.length > 0 && row.itemIds.length < rater360Rows.length"
+                      @change="toggleAllItems(row)"
+                    >全选</el-checkbox>
+                    <el-button link type="danger" size="small" @click="removePersonRow(row)">移除</el-button>
+                  </template>
+                </el-table-column>
+              </el-table>
+
+              <el-table v-else :data="rater360Rows" size="small" border class="rater360-table">
                 <el-table-column prop="categoryName" label="类别" width="140">
                   <template #default="{ row }">{{ row.categoryName || '—' }}</template>
                 </el-table-column>
@@ -221,13 +287,54 @@
               </el-table>
 
               <div class="rater360-summary">
-                <span class="form-hint">
-                  共 {{ rater360Rows.length }} 个能力项需要 360 评价，
-                  当前已给 {{ filledItemCount }} 项选了人，涉及 {{ distinctRaterCount }} 位测评人
-                </span>
-                <span v-if="missingItemNames.length" class="form-hint form-hint-warn">
-                  还有 {{ missingItemNames.length }} 项没选人：{{ missingItemNames.join('、') }}
-                </span>
+                <!--
+                  汇总与提示按当前视图分别出：两种视图看的是同一份数据，
+                  但 HR 关心的缺口不一样——按项看「哪项还没人评」，按人看「还没选人」。
+                -->
+                <template v-if="raterMode === 'byItem'">
+                  <span class="form-hint">
+                    共 {{ rater360Rows.length }} 个能力项需要 360 评价，
+                    当前已给 {{ filledItemCount }} 项选了人，涉及 {{ distinctRaterCount }} 位测评人
+                  </span>
+                  <span v-if="missingItemNames.length" class="form-hint form-hint-warn">
+                    还有 {{ missingItemNames.length }} 项没选人：{{ missingItemNames.join('、') }}
+                  </span>
+                </template>
+                <template v-else>
+                  <!-- 添加测评人（2026-12-30）：按人视图的名单全靠搜人添加，没有入口就选不了 -->
+                  <div class="rater-add-bar">
+                    <el-select
+                      v-model="raterAddPick"
+                      multiple
+                      filterable
+                      remote
+                      :reserve-keyword="false"
+                      :remote-method="searchRaters"
+                      :loading="raterLoading"
+                      :disabled="!form.year"
+                      placeholder="搜索姓名或拼音，添加 360 测评人"
+                      :no-data-text="raterEmptyText"
+                      @change="onRaterAddPick"
+                      style="width: 420px"
+                    >
+                      <el-option
+                        v-for="r in optionsForAdd()"
+                        :key="r.id"
+                        :label="formatPerson(r)"
+                        :value="r.id"
+                      />
+                      <template #empty>
+                        <div class="select-empty-hint">{{ raterEmptyText }}</div>
+                      </template>
+                    </el-select>
+                    <span class="form-hint">
+                      共 {{ raterPersonRows.length }} 位测评人，涉及 {{ distinctRaterCount }} 个能力项
+                    </span>
+                  </div>
+                  <span v-if="!raterPersonRows.length" class="form-hint form-hint-warn">
+                    还没有添加测评人：搜索姓名添加，或切回「按能力项选人」逐项挑选
+                  </span>
+                </template>
                 <!--
                   草稿状态条（2026-12-26）：改动即自动暂存，误关页面不丢。
                   文案三态与人才发展填写页同款（保存中 / 已自动暂存 HH:mm / 未保存会重试）。
@@ -458,6 +565,143 @@ const raterSourceLabel = (source: number): string => {
   return ''
 }
 
+/**
+ * 选人视图（2026-12-30）：byItem=按项选人（一行一项），byRater=按人选项（一行一人）。
+ * 固定默认按项：行为可预期，老用户不用重新适应。只影响展示与录入方式，
+ * 底层数据始终是 rater360Rows（项 → 人），提交/草稿/校验与视图无关。
+ */
+const raterMode = ref<'byItem' | 'byRater'>('byItem')
+
+/**
+ * 按人视图的一行：一位测评人 + 他要评的能力项。
+ *
+ * <p>勾选态不是独立数据：行的 itemIds 从底层 rater360Rows 反推
+ * （「该项的 resourceIds 里有他」即勾上），勾/取消都写回 rater360Rows。
+ * 提交、草稿、missingItemNames 全都读底层，按人视图只是它的另一种摆法。</p>
+ */
+interface RaterPersonRow {
+  resourceId: number
+  /** 系统推荐来源（分管领导/下属）：有值显示徽标 */
+  autoSource: number
+  itemIds: number[]
+}
+
+/**
+ * 显式加入按人视图名单的人（2026-12-30），按加入顺序排。
+ *
+ * <p>为什么不能只靠「出现在某项 resourceIds 里」推导行：刚添加、还没勾任何项的人
+ * 在数据里不存在，行会凭空消失，看起来像没加上。这份名单兜住零勾选的人；
+ * 系统推荐人（分管领导/下属）由 syncAddedRaters 一并收进来，取消全部勾选后行也不丢。</p>
+ */
+const addedRaterIds = ref<number[]>([])
+
+/** 把数据里出现（但不在显式名单里）的人收进名单，保持已有顺序 */
+const syncAddedRaters = () => {
+  rater360Rows.value.forEach(r => r.resourceIds.forEach(id => {
+    if (!addedRaterIds.value.includes(id)) {
+      addedRaterIds.value.push(id)
+    }
+  }))
+}
+
+/** 按人视图的行：显式名单 + 数据反推，人名来自 knownPeople（搜到过/带出过的人都在） */
+const raterPersonRows = computed<RaterPersonRow[]>(() => {
+  // 来源徽标：某人在带 raterSource 标记的项的 resourceIds 里，就带上那个标记
+  const sourceOf = new Map<number, number>()
+  for (const row of rater360Rows.value) {
+    if (!row.raterSource) {
+      continue
+    }
+    for (const id of row.resourceIds) {
+      // 同一人可能是多项的推荐人（3=两者），取最大标记
+      sourceOf.set(id, Math.max(sourceOf.get(id) ?? 0, row.raterSource))
+    }
+  }
+  // 先显式名单（加入顺序），再补数据里有但名单没有的（理论不出现，防御一下）
+  const ordered = [...addedRaterIds.value]
+  rater360Rows.value.forEach(r => r.resourceIds.forEach(id => {
+    if (!ordered.includes(id)) {
+      ordered.push(id)
+    }
+  }))
+  return ordered.map(resourceId => ({
+    resourceId,
+    autoSource: sourceOf.get(resourceId) ?? 0,
+    itemIds: rater360Rows.value.filter(r => r.resourceIds.includes(resourceId)).map(r => r.itemId),
+  }))
+})
+
+/**
+ * 按人视图勾项变化：把勾选态写回底层 rater360Rows。
+ *
+ * <p>el-checkbox-group 的 v-model 已把新勾选数组写进行对象，这里对每个能力项
+ * 双向增删对应项的 resourceIds。走 push/splice 原地改 —— rater360Rows 的行对象
+ * 被按项视图的下拉直接 v-model 绑定，重建数组会让那一侧的标签状态闪一下。</p>
+ */
+const onPersonItemsChange = (row: RaterPersonRow) => {
+  for (const r of rater360Rows.value) {
+    const has = r.resourceIds.includes(row.resourceId)
+    const checked = row.itemIds.includes(r.itemId)
+    if (has === checked) {
+      continue
+    }
+    if (checked) {
+      r.resourceIds.push(row.resourceId)
+    } else {
+      const idx = r.resourceIds.indexOf(row.resourceId)
+      if (idx >= 0) r.resourceIds.splice(idx, 1)
+    }
+  }
+}
+
+/**
+ * 行内「全选」复选框（2026-12-30 业务方定稿）：勾上=全选，取消=全不选，
+ * 部分勾选显示半选态。状态由 :model-value 从 itemIds 反推，点击切满/清空。
+ */
+const toggleAllItems = (row: RaterPersonRow) => {
+  const allChecked = row.itemIds.length === rater360Rows.value.length
+  row.itemIds = allChecked ? [] : rater360Rows.value.map(r => r.itemId)
+  onPersonItemsChange(row)
+}
+
+/**
+ * 移除测评人（2026-12-30）：从名单和数据里一起删。与按项视图标签上的 × 同语义 ——
+ * 只是删「这次发起的名单」，不动任何任务数据。
+ */
+const removePersonRow = (row: RaterPersonRow) => {
+  const idx = addedRaterIds.value.indexOf(row.resourceId)
+  if (idx >= 0) addedRaterIds.value.splice(idx, 1)
+  for (const r of rater360Rows.value) {
+    const at = r.resourceIds.indexOf(row.resourceId)
+    if (at >= 0) r.resourceIds.splice(at, 1)
+  }
+}
+
+/**
+ * 按人视图的添加框：选人即加入名单（不自动勾项，评哪些项在表格里勾）。
+ * 候选过滤掉已在名单里的人（与按项视图「选中即从候选消失」同一手感）。
+ * 分管领导/下属不走这里：岗位带出时已按推荐人预填并收进名单，行上带来源徽标。
+ */
+const raterAddPick = ref<number[]>([])
+const optionsForAdd = (): ResourceOption[] =>
+  raterOptions.value.filter(r => !raterPersonRowIds.value.has(r.id))
+
+/** 按人视图当前已有的人（set 版，添加框过滤用） */
+const raterPersonRowIds = computed(() => new Set(addedRaterIds.value))
+
+/**
+ * 添加框选中后立即清空：这个框不是「当前选择」，是「添加动作」——
+ * 留着已添加的人，框里会一直挂着标签，看起来像还有未确认的选择。
+ */
+const onRaterAddPick = (ids: number[]) => {
+  ids.forEach(id => {
+    if (!addedRaterIds.value.includes(id)) {
+      addedRaterIds.value.push(id)
+    }
+  })
+  raterAddPick.value = []
+}
+
 const form = reactive({
   year: null as number | null,
   resourceId: null as number | null,
@@ -666,10 +910,12 @@ const clearLeader = () => {
  * 清空逐项选人的结果。
  *
  * <p>不保留「上次给谁选过」是刻意的：换岗位后能力项 ID 全变了，
- * 留着上一套的行只会让人以为选过、实际提交的是空。</p>
+ * 留着上一套的行只会让人以为选过、实际提交的是空。
+ * 按人视图的显式名单（addedRaterIds）跟着清 —— 它兜的就是这套行。</p>
  */
 const resetRater360 = () => {
   rater360Rows.value = []
+  addedRaterIds.value = []
 }
 
 const onYearChange = () => {
@@ -757,6 +1003,9 @@ const onPostChange = async (postId: number | null) => {
     raterSource: item.raterSource ?? 0,
     resourceIds: [...(item.suggestedResourceIds ?? [])],
   }))
+  // 岗位带出的推荐人（分管领导/下属）已随 suggestedResourceIds 预填进各项，
+  // 收进按人视图的显式名单：切到「先选人」时他们的行直接摆好、项已勾上（2026-12-30）
+  syncAddedRaters()
 }
 
 /**
@@ -1689,10 +1938,39 @@ onBeforeUnmount(() => {
   color: #86909c;
 }
 
-/* 逐项选人（2026-11-23）：一表一行一项，每行自己选人 */
+/* 逐项选人（2026-11-23）：一表一行一项，每行自己选人；2026-12-30 加按人视图共用此块 */
 .rater360-block {
   width: 100%;
   max-width: 1000px;
+}
+
+/* 选法切换条：紧贴表格上方，和表格左对齐 */
+.rater360-mode-bar {
+  margin-bottom: 8px;
+}
+
+/* 按人视图：一行一人 */
+.rater-person-name {
+  font-weight: 500;
+}
+
+/* 勾项用小号复选框排开：能力项通常 5~15 个，流式排布比竖排省高度 */
+.rater-item-checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+}
+
+.rater-item-check {
+  height: auto;
+  margin-right: 0;
+}
+
+/* 添加测评人栏：搜索框 + 计数说明同一行 */
+.rater-add-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
 }
 
 .rater360-table {

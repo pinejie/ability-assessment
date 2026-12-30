@@ -587,10 +587,14 @@ class IdpFillFlowTest {
     }
 
     @Test
-    @DisplayName("撤回：进入待合并后不可撤回（双方均已提交）")
+    @DisplayName("撤回：待合并也可撤回自己的草稿（2026-12-29 放开）→ 状态回 1，额度用尽后不可再撤")
     void withdrawBlockedInMerging() {
         advanceToMerging();
         PaTestData.loginAs(SELF, "zhangbc");
+        // 待合并撤回：成功，状态回 1
+        fillService.withdrawDraft(planId);
+        assertEquals(1, statusOf(planId));
+        // R8 每轮一次：额度已用 → 再撤 40902
         BusinessException e = assertThrows(BusinessException.class, () -> fillService.withdrawDraft(planId));
         assertEquals(40902, e.getCode());
     }

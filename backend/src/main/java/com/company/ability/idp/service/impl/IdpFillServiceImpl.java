@@ -536,7 +536,13 @@ public class IdpFillServiceImpl implements IdpFillService {
         LoginUser user = requireLogin();
         IdpPlan plan = requirePlan(planId);
         int role = resolveDraftRole(plan, user);
-        requireStatus(plan, IdpPlanServiceImpl.ST_BOTH_FILLING, "撤回");
+        // 2026-12-29 放开：待合并（双方都已提交）也允许撤回自己的草稿改完重交——
+        // 修改入口在进度监控「双方填写」节点；每轮一次的 R8 额度不变。
+        Integer st = plan.getStatus();
+        if (st == null || (st != IdpPlanServiceImpl.ST_BOTH_FILLING && st != IdpPlanServiceImpl.ST_MERGING)) {
+            throw new BusinessException(IdpPlanServiceImpl.ERR_STATE_ILLEGAL,
+                    "只有「双方填写中」或「待合并」状态可以撤回重新编辑");
+        }
 
         IdpDraft draft = draftMapper.selectOne(new LambdaQueryWrapper<IdpDraft>()
                 .eq(IdpDraft::getPlanId, planId)
@@ -553,9 +559,18 @@ public class IdpFillServiceImpl implements IdpFillService {
         writeLog(planId, "撤回草稿", user.resourceId(),
                 (role == ROLE_SELF ? "培养对象" : "直接上级") + "撤回已提交的发展计划草稿，重新编辑");
 
-        // T2 反向：若对方也已提交导致计划已到 2，撤回把状态拉回 1（仍处 1 则保持）
-        jdbc.update("UPDATE uf_idp_plan SET status = 1, update_time = SYSDATETIME()"
-                        + " WHERE id = ? AND status = 2", planId);
+        // T2 反向：若对方也已提交导致计划已到 2，撤回把状态拉回 1（仍处 1 则保持）；
+        // 2026-12-29 起状态 2 也允许撤回，拉回 1 时通知对方——他的「去合并」待办已失效
+        int pulled = jdbc.update("UPDATE uf_idp_plan SET status = 1, update_time = SYSDATETIME()"
+                + " WHERE id = ? AND status = 2", planId);
+        if (pulled > 0) {
+            notify(plan, role == ROLE_SELF ? plan.getLeaderResourceId() : plan.getResourceId(),
+                    role == ROLE_SELF ? ROLE_LEADER : ROLE_SELF,
+                    "「" + plan.getPlanName() + "」的"
+                            + (role == ROLE_SELF ? "培养对象" : "直接上级")
+                            + "已撤回草稿重新编辑，合并暂缓，待其重新提交后再合并。",
+                    "/idp/plans/" + planId, "/m/idp/plan/" + planId);
+        }
     }
 
     /** 撤回次数：从 log 数动作（R8「驳回后重新计」由此天然成立） */

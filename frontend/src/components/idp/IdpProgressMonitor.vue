@@ -207,15 +207,18 @@
           </div>
         </template>
         <div v-else class="idp-nd-fill-cmp">
-          <!-- 顶部说明：本人/上级提交信息（没提交也占位） -->
+          <!-- 顶部说明：本人/上级提交信息（没提交也占位）；
+               2026-12-29 待合并可改自己草稿——编辑按钮挂在自己那一侧的提交信息旁 -->
           <p class="idp-nd-fill-cmp-meta">
             <span class="is-my">
               <template v-if="mergeSlot(1)">本人「{{ mergeSlot(1)!.authorName }}」 · 提交于 {{ fmtTime(mergeSlot(1)!.submitTime) }}</template>
               <template v-else>本人（尚未提交）</template>
+              <button v-if="canEditOwn(1)" type="button" class="idp-nd-edit-draft" @click="$emit('edit-draft')">修改</button>
             </span>
             <span class="is-leader">
               <template v-if="mergeSlot(2)">上级「{{ mergeSlot(2)!.authorName }}」 · 提交于 {{ fmtTime(mergeSlot(2)!.submitTime) }}</template>
               <template v-else>上级（尚未提交）</template>
+              <button v-if="canEditOwn(2)" type="button" class="idp-nd-edit-draft" @click="$emit('edit-draft')">修改</button>
             </span>
           </p>
           <!-- 版式对齐对比合并页（2026-12-21 用户定）：能力项块 → 721类别（同类合并）→ 字段分行；
@@ -816,10 +819,11 @@ import { computed, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import IdpPlanDetailTable from '@/components/idp/IdpPlanDetailTable.vue'
+import { useUserStore } from '@/stores/user'
 import { getIdpReviewFill, getIdpReviews, submitIdpReview } from '@/api/idp'
 import type { IdpDetailRow, IdpLogRow, IdpOwnerRef, IdpPeriodReviews, IdpPeriodRow, IdpPlanDetail, IdpReviewFillView, IdpTrackTaskRow } from '@/types/idp'
 
-const emit = defineEmits<{ reviewed: [] }>()
+const emit = defineEmits<{ reviewed: []; 'edit-draft': [] }>()
 
 const props = defineProps<{
   logs: IdpLogRow[] | null | undefined
@@ -841,6 +845,8 @@ const props = defineProps<{
   hideTrack?: boolean
   /** 只读（「下属的计划」页用）：不出现任何操作入口（就地复盘、复盘按钮） */
   readonly?: boolean
+  /** 待合并可改自己草稿（2026-12-29）：撤回额度未用=true。null/undefined=未判定（不显示） */
+  canEditOwnDraft?: boolean
   /** 责任人复盘确认列强制常显（「下属的计划/下属的复盘」页用）：无确认显「未确认」，
    *  有确认按【确认人 / 确认内容 / 确认日期】逐条分块展示（多人确认可见） */
   alwaysShowResponsible?: boolean
@@ -982,6 +988,16 @@ const TASK_STATUS: Record<number, { name: string; cls: string }> = {
 }
 
 const plan = computed(() => props.plan ?? null)
+
+/** 双方填写节点的「修改」按钮：登录人 = 该侧提交人 + 撤回额度未用（parent 判定好传入） */
+const myRole = computed(() => {
+  if (!props.plan || !props.canEditOwnDraft) return null
+  const uid = userStore.user?.resourceId
+  if (uid === props.plan.resourceId) return 1
+  if (uid === props.plan.leaderResourceId) return 2
+  return null
+})
+const canEditOwn = (role: number) => myRole.value === role
 const periodTypeName = computed(() => PERIOD_TYPE_NAMES[Number(plan.value?.periodType)] ?? '—')
 const strategyName = computed(() => STRATEGY_NAMES[Number(plan.value?.reviewStrategy)] ?? '—')
 const endTypeName = computed(() => END_TYPE_NAMES[Number(plan.value?.endType)] ?? '—')
@@ -1329,6 +1345,7 @@ const expandedReview = (periodNo: number) =>
 
 /** 执行跟踪内容头部「复盘」按钮：跳复盘填写页，?periodId= 精确补填该区间（canSelfReview 已含本人+当前节点/逾期未复盘判定） */
 const router = useRouter()
+const userStore = useUserStore()
 const goReview = (r: IdpPeriodReviews) => {
   const planId = props.plan?.id
   if (!planId) return
@@ -2595,6 +2612,17 @@ const periodSummary = (p: PeriodDot) => {
 }
 .idp-nd-fill-cmp-meta .is-my { color: #1d4ed8; }
 .idp-nd-fill-cmp-meta .is-leader { color: #2e9e5b; }
+/* 待合并改自己草稿（2026-12-29）：提交信息旁的小按钮 */
+.idp-nd-edit-draft {
+  margin-left: 8px;
+  padding: 1px 10px;
+  font-size: 12px;
+  border: 1px solid currentColor;
+  border-radius: 4px;
+  background: transparent;
+  cursor: pointer;
+}
+.idp-nd-edit-draft:hover { opacity: 0.75; }
 .idp-nd-cmp-block {
   margin-bottom: 18px;
 }

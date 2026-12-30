@@ -51,7 +51,9 @@
             :mask-self="maskSelf"
             :readonly="readonly"
             :always-show-responsible="readonly"
+            :can-edit-own-draft="canEditOwnDraft"
             @reviewed="load"
+            @edit-draft="goEditDraft"
           />
         </el-tab-pane>
 
@@ -116,8 +118,8 @@ import IdpLampBand from '@/components/idp/IdpLampBand.vue'
 import IdpStatusTag from '@/components/idp/IdpStatusTag.vue'
 import IdpProgressMonitor from '@/components/idp/IdpProgressMonitor.vue'
 import IdpPlanDetailTable from '@/components/idp/IdpPlanDetailTable.vue'
-import { deleteIdpPlan, getIdpPlan, getIdpReviews } from '@/api/idp'
-import type { IdpPlanDetail, IdpReviewsView } from '@/types/idp'
+import { deleteIdpPlan, getIdpMyDraft, getIdpPlan, getIdpReviews, withdrawIdpDraft } from '@/api/idp'
+import type { IdpMyDraft, IdpPlanDetail, IdpReviewsView } from '@/types/idp'
 import { useUserStore } from '@/stores/user'
 
 // 2026-12-19 用户定：tab 顺序 发展计划 → 进度监控 → 复盘记录，默认落在「发展计划」
@@ -169,6 +171,12 @@ const isLeader = computed(() =>
 const isSelf = computed(() =>
   !!detail.value && userStore.user?.resourceId === detail.value.resourceId,
 )
+/** 待合并可改自己草稿（2026-12-29）：本人/上级已提交 + 撤回额度未用（R8 每轮一次）。
+ *  myDraft 按登录人角色返回自己那份的提交状态，未提交/额度用完都不显示入口。 */
+const myDraft = ref<IdpMyDraft | null>(null)
+const canEditOwnDraft = computed(() =>
+  !!myDraft.value && !!myDraft.value.submitTime && !myDraft.value.withdrawUsed,
+)
 const detailActions = computed(() => {
   const d = detail.value
   if (!d || props.readonly) return []
@@ -177,6 +185,10 @@ const detailActions = computed(() => {
   if (isLeader.value && d.status === 0) actions.push({ label: '填写第一部分', go: () => to(`/idp/plans/${d.id}/part1`) })
   if (isLeader.value || isSelf.value) {
     if (d.status === 1) actions.push({ label: '去填写', go: () => to(`/idp/plans/${d.id}/fill`) })
+    // 2026-12-29：待合并也可改自己草稿（撤回重填，每轮一次）；填写页会带出已提交草稿
+    if (d.status === 2 && canEditOwnDraft.value) {
+      actions.push({ label: '修改我的草稿', go: () => to(`/idp/plans/${d.id}/fill`) })
+    }
   }
   if (isLeader.value && d.status === 2) actions.push({ label: '去合并', go: () => to(`/idp/plans/${d.id}/merge`) })
   // 2026-12-21 用户定：去掉状态 3 的「去复盘」（未复盘区间在「复盘记录 → 具体内容」里直接填）
@@ -186,11 +198,43 @@ const detailActions = computed(() => {
 const detail = ref<IdpPlanDetail | null>(null)
 const reviews = ref<IdpReviewsView | null>(null)
 
+/** 待合并改草稿（进度监控「双方填写」节点「修改」按钮）：确认后撤回 → 跳填写页。
+ *  撤回每轮一次（R8），动作条「修改我的草稿」直接跳页、由填写页内撤回（同状态 1 口径）。 */
+const goEditDraft = async () => {
+  const d = detail.value
+  if (!d) return
+  const to = () => router.push(props.bare ? `/idp/plans/${d.id}/fill?bare=1` : `/idp/plans/${d.id}/fill`)
+  try {
+    await ElMessageBox.confirm(
+      '撤回后将回到编辑状态修改，改完重新提交。撤回每轮只有一次机会，确认撤回？',
+      '修改我的草稿',
+      { confirmButtonText: '撤回并修改', cancelButtonText: '取消', type: 'warning' },
+    )
+  } catch {
+    return
+  }
+  try {
+    await withdrawIdpDraft(d.id)
+    ElMessage.success('已撤回，可重新编辑')
+    to()
+  } catch {
+    // 错误信息由 request 拦截器统一弹出
+  }
+}
+
 const load = async () => {
   if (!props.planId) return
   loading.value = true
   try {
     detail.value = await getIdpPlan(props.planId)
+    // 待合并「修改我的草稿」入口判定（接口 5 轻量查询，按登录人角色）
+    if (detail.value.status === 2 && !props.readonly) {
+      try {
+        myDraft.value = await getIdpMyDraft(props.planId)
+      } catch {
+        myDraft.value = null
+      }
+    }
     if (detail.value.status >= 3) {
       try {
         reviews.value = await getIdpReviews(props.planId, props.maskSelf)

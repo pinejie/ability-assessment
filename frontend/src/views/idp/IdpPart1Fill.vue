@@ -10,19 +10,28 @@
       </div>
 
       <template v-if="detail && detail.status === 0">
-        <!-- 绩效目标：不设上限，默认 1 条必填 -->
+        <!-- 绩效目标：不设上限，默认 1 条必填；表格化（2026-12-29 用户定）：每列带表头 -->
         <div class="idp-card">
           <h3 class="idp-card-title">绩效目标 <span class="idp-req">至少 1 条</span></h3>
-          <div v-for="(_, i) in goals" :key="i" class="idp-goal-row">
-            <span class="idp-goal-idx">{{ i + 1 }}.</span>
-            <el-input v-model="goals[i]" placeholder="请填写绩效目标" maxlength="200"
-                      show-word-limit>
-              <template #append v-if="goals.length > 1">
-                <el-button @click="goals.splice(i, 1)">删除</el-button>
+          <el-table :data="goals" border class="idp-p1-table">
+            <el-table-column label="序号" width="64" align="center" class-name="col-mid">
+              <template #default="{ $index }">{{ $index + 1 }}</template>
+            </el-table-column>
+            <el-table-column label="绩效目标" min-width="480">
+              <template #default="{ $index }">
+                <el-input v-model="goals[$index]" placeholder="请填写绩效目标" maxlength="200"
+                          show-word-limit />
               </template>
-            </el-input>
-          </div>
-          <el-button link type="primary" @click="goals.push('')">
+            </el-table-column>
+            <el-table-column label="操作" width="80" align="center" class-name="col-mid">
+              <template #default="{ $index }">
+                <el-button v-if="goals.length > 1" link type="danger"
+                           @click="goals.splice($index, 1)">删除</el-button>
+                <span v-else class="idp-p1-noop">—</span>
+              </template>
+            </el-table-column>
+          </el-table>
+          <el-button link type="primary" class="idp-p1-add" @click="goals.push('')">
             + 添加目标
           </el-button>
         </div>
@@ -50,48 +59,66 @@
             <p v-else-if="paPostId" class="idp-post-hint">
               测评岗位：{{ paPostName }}（能力项来自该岗位的能力模型）
             </p>
-            <div v-for="(item, i) in items" :key="i" class="idp-item-row">
-              <div class="idp-item-line">
-                <el-select v-if="paItems.length" v-model="item.itemId" filterable
-                           placeholder="选择能力项" style="width: 220px" @change="onItemPicked(i)">
-                  <el-option v-for="c in paItems" :key="c.itemId"
-                             :label="c.itemName" :value="c.itemId" />
-                  <el-option label="其他（手工填写）" :value="0" />
-                </el-select>
-                <span v-else class="idp-manual-badge">手填</span>
-                <template v-if="paItems.length && item.itemId === 0">
-                  <span class="idp-manual-badge">手填</span>
-                  <el-input v-model="item.itemName" placeholder="填写能力项名称（≤200字）"
-                            maxlength="200" style="width: 220px" />
+            <!-- 表格化（2026-12-29 用户定）：每列带表头；防重红字提示并入能力项列内 -->
+            <el-table :data="items" border class="idp-p1-table">
+              <el-table-column label="能力项" min-width="300">
+                <template #default="{ row, $index }">
+                  <div class="idp-item-cell">
+                    <div class="idp-item-cell-line">
+                      <el-select v-if="paItems.length" v-model="row.itemId" filterable
+                                 placeholder="选择能力项" style="width: 220px"
+                                 @change="onItemPicked($index)">
+                        <el-option v-for="c in paItems" :key="c.itemId"
+                                   :label="c.itemName" :value="c.itemId" />
+                        <el-option label="其他（手工填写）" :value="0" />
+                      </el-select>
+                      <span v-else class="idp-manual-badge">手填</span>
+                      <template v-if="paItems.length && row.itemId === 0">
+                        <span class="idp-manual-badge">手填</span>
+                        <el-input v-model="row.itemName" placeholder="填写能力项名称（≤200字）"
+                                  maxlength="200" style="width: 220px" />
+                      </template>
+                      <template v-else-if="!paItems.length">
+                        <el-input v-model="row.itemName" placeholder="填写能力项名称（≤200字）"
+                                  maxlength="200" style="width: 100%" />
+                      </template>
+                    </div>
+                    <!-- 行内即时防重提示（§3.6）：红字不锁提交，提交时仍会拦 + 后端再拦 -->
+                    <p v-if="dupHint($index) || candidateHint($index)" class="idp-row-err">
+                      {{ dupHint($index) || candidateHint($index) }}
+                    </p>
+                  </div>
                 </template>
-                <template v-else-if="!paItems.length">
-                  <el-input v-model="item.itemName" placeholder="填写能力项名称（≤200字）"
-                            maxlength="200" style="width: 300px" />
+              </el-table-column>
+              <el-table-column label="当前等级" width="110" align="center" class-name="col-mid">
+                <template #default="{ row }">
+                  {{ row.itemId === 0 ? '暂无' : (row.currentLevelName || '暂无') }}
                 </template>
-                <span class="idp-item-current">
-                  当前：{{ item.itemId === 0 ? '暂无' : (item.currentLevelName || '暂无') }}
-                </span>
-                <!-- 手填行（itemId===0）：固定五档下拉（v0.3.6，显示/落库均汉字，与测评项一致）；
-                     测评行：该岗位模型档位 -->
-                <el-select v-if="item.itemId === 0 || !paItems.length" v-model="item.targetLevelName"
-                           placeholder="目标等级（必填）" style="width: 150px"
-                           :disabled="item.itemId === null">
-                  <el-option v-for="lv in FIXED_LEVELS" :key="lv" :label="lv" :value="lv" />
-                </el-select>
-                <el-select v-else v-model="item.targetLevelName"
-                           placeholder="目标等级（必填）" style="width: 150px"
-                           :disabled="item.itemId === null">
-                  <el-option v-for="l in levelsOf(item)" :key="l.levelId"
-                             :label="l.levelName" :value="l.levelName" />
-                </el-select>
-                <el-button link type="danger" @click="items.splice(i, 1)">删除</el-button>
-              </div>
-              <!-- 行内即时防重提示（§3.6）：红字不锁提交，提交时仍会拦 + 后端再拦 -->
-              <p v-if="dupHint(i) || candidateHint(i)" class="idp-row-err">
-                {{ dupHint(i) || candidateHint(i) }}
-              </p>
-            </div>
-            <el-button link type="primary" @click="addRow">+ 添加能力项</el-button>
+              </el-table-column>
+              <el-table-column label="目标等级" width="170" class-name="col-mid">
+                <template #default="{ row }">
+                  <!-- 手填行（itemId===0）：固定五档下拉（v0.3.6，显示/落库均汉字，与测评项一致）；
+                       测评行：该岗位模型档位 -->
+                  <el-select v-if="row.itemId === 0 || !paItems.length" v-model="row.targetLevelName"
+                             placeholder="目标等级（必填）" style="width: 150px"
+                             :disabled="row.itemId === null">
+                    <el-option v-for="lv in FIXED_LEVELS" :key="lv" :label="lv" :value="lv" />
+                  </el-select>
+                  <el-select v-else v-model="row.targetLevelName"
+                             placeholder="目标等级（必填）" style="width: 150px"
+                             :disabled="row.itemId === null">
+                    <el-option v-for="l in levelsOf(row)" :key="l.levelId"
+                               :label="l.levelName" :value="l.levelName" />
+                  </el-select>
+                </template>
+              </el-table-column>
+              <el-table-column label="操作" width="80" align="center" class-name="col-mid">
+                <template #default="{ $index }">
+                  <el-button link type="danger" @click="items.splice($index, 1)">删除</el-button>
+                </template>
+              </el-table-column>
+            </el-table>
+            <el-button link type="primary" class="idp-p1-add" @click="addRow">+ 添加能力项</el-button>
           </template>
         </div>
 
@@ -412,19 +439,15 @@ const submit = async () => {
   color: var(--color-text-muted, #86909c);
   margin-left: 8px;
 }
-.idp-goal-row {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  margin-bottom: 10px;
+/* 表格化（2026-12-29 用户定）：第一部分两张卡各一张带表头表格，行内控件塞进单元格 */
+.idp-p1-table {
+  width: 100%;
 }
-/* 目标序号：按当前行位置实时算，增删自动重排（2026-12-19 用户定） */
-.idp-goal-idx {
-  flex: 0 0 auto;
-  min-width: 20px;
-  line-height: 32px;
-  font-size: 13px;
-  color: var(--color-text-secondary, #4e5969);
+.idp-p1-add {
+  margin-top: 10px;
+}
+.idp-p1-noop {
+  color: var(--color-text-muted, #86909c);
 }
 .idp-post-pick {
   display: flex;
@@ -445,16 +468,15 @@ const submit = async () => {
 .idp-post-pick .idp-post-hint {
   margin: 0;
 }
-.idp-item-row {
-  padding: 10px;
-  border: 1px solid var(--color-border, #e5e6eb);
-  border-radius: 6px;
-  margin-bottom: 10px;
+.idp-item-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
 }
-.idp-item-line {
+.idp-item-cell-line {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
 }
 /* 手填徽标（§3.6）：区分测评/手填来源 */
 .idp-manual-badge {
@@ -469,14 +491,9 @@ const submit = async () => {
 }
 /* 行内即时防重提示：红字不锁提交，提交时才拦（§3.6） */
 .idp-row-err {
-  margin: 6px 0 0;
+  margin: 0;
   font-size: 12px;
   color: #f56c6c;
-}
-.idp-item-current {
-  flex: 1;
-  font-size: 13px;
-  color: var(--color-text-secondary, #4e5969);
 }
 .idp-p1-actions {
   display: flex;

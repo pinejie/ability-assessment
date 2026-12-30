@@ -26,7 +26,7 @@
           <p class="m-lock-title">发展计划已提交</p>
           <p class="m-lock-sub">提交于 {{ fmt(draft.submitTime) }}</p>
           <p class="m-lock-sub">
-            {{ draft.withdrawUsed ? '撤回已用过，不可再撤回' : '在进入合并前可撤回一次重新编辑' }}
+            {{ draft.withdrawUsed ? '撤回已用过，不可再撤回' : '在合并前可撤回一次重新编辑' }}
           </p>
           <button v-if="!draft.withdrawUsed" class="m-idp-action is-plain" :disabled="acting"
                   @click="withdraw">撤回重新编辑</button>

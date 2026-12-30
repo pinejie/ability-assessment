@@ -120,9 +120,9 @@ export const cacheIdpDraftItem = (id: number, data: IdpDraftCacheRequest): Promi
   return request.post(`/idp/plans/${id}/draft/cache`, data)
 }
 
-/** 撤回草稿（R8）：每人每轮一次 */
-export const withdrawIdpDraft = (id: number): Promise<void> => {
-  return request.post(`/idp/plans/${id}/draft/withdraw`)
+/** 就地保存已提交草稿的某能力项（2026-12-30）：合并前直接改自己的内容，写回正式快照 */
+export const saveIdpDraftItem = (id: number, data: IdpDraftCacheRequest): Promise<string> => {
+  return request.post(`/idp/plans/${id}/draft/save-item`, data)
 }
 
 /** 驳回（R9）：上级，2→1，理由必填 */

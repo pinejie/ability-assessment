@@ -31,6 +31,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.jdbc.core.JdbcTemplate;
+import javax.sql.DataSource;
+import java.sql.Connection;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -41,19 +43,20 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
- * IDP 填写流转实现（接口 4~8 + 撤回/驳回）。
+ * IDP 填写流转实现（接口 4~8 + 驳回）。
  *
  * <p>角色口径（§5.2）：第一部分/合并/驳回仅限 {@code leader_resource_id} 本人
  * （不是 HR——T1/T3 明确「仅限上级」）；草稿按 author_role（1 本人/2 上级）各归各。
  * 全部写操作服务层校验 + 同事务写 {@code uf_idp_log}。</p>
  *
  * <p>留痕双轨（D2）：草稿快照存 {@code detail_json}（对比回放用），
- * 动作时间线存 log；撤回次数不落新列——从 log 数「撤回草稿」动作数得出，
- * 驳回（R9）后新一轮重新计时天然成立。</p>
+ * 动作时间线存 log。2026-12-30 起 R8 撤回废除——合并前（状态 1/2）双方草稿
+ * 就地可编辑（saveDraftItem 写回正式快照），「撤回」不再需要。</p>
  */
 @Slf4j
 @Service
@@ -74,6 +77,28 @@ public class IdpFillServiceImpl implements IdpFillService {
     private final IdpReviewPeriodMapper periodMapper;
     private final IdpLogMapper logMapper;
     private final JdbcTemplate jdbc;
+    private final DataSource dataSource;
+
+    /** 测试库（H2）标记：行锁方言选择用（懒探测，探一次缓存） */
+    private volatile boolean h2Database;
+
+    private boolean isH2() {
+        if (!h2ProbeDone) {
+            synchronized (this) {
+                if (!h2ProbeDone) {
+                    try (Connection c = dataSource.getConnection()) {
+                        h2Database = c.getMetaData().getDatabaseProductName().toLowerCase().contains("h2");
+                    } catch (Exception e) {
+                        log.warn("数据库产品探测失败，按 SQL Server 方言处理：{}", e.getMessage());
+                    }
+                    h2ProbeDone = true;
+                }
+            }
+        }
+        return h2Database;
+    }
+
+    private volatile boolean h2ProbeDone;
     private final ObjectMapper objectMapper;
     private final AssessPushService pushService;
 
@@ -287,10 +312,6 @@ public class IdpFillServiceImpl implements IdpFillService {
                     g.setItems(parseDraftItems(c.getDetailJson()));
                     return g;
                 }).toList());
-        // 2027-01：合并生效前（状态 1/2）可反复撤回；终稿后不可撤回
-        vo.setCanWithdraw(plan.getStatus() != null
-                && (plan.getStatus() == IdpPlanServiceImpl.ST_BOTH_FILLING
-                        || plan.getStatus() == IdpPlanServiceImpl.ST_MERGING));
 
         // 填写基础信息：能力项清单来自第一部分（双方共用同一份）
         vo.setPlanItems(planItemMapper.selectList(new LambdaQueryWrapper<IdpPlanItem>()
@@ -357,7 +378,12 @@ public class IdpFillServiceImpl implements IdpFillService {
         LoginUser user = requireLogin();
         IdpPlan plan = requirePlanForUpdate(planId);
         int role = resolveDraftRole(plan, user);
-        requireStatus(plan, IdpPlanServiceImpl.ST_BOTH_FILLING, "发展计划草稿");
+        // 2026-12-30 放开：待合并也允许重新提交（覆盖更新）——就地改完不必撤回重走流程
+        Integer st = plan.getStatus();
+        if (st == null || (st != IdpPlanServiceImpl.ST_BOTH_FILLING && st != IdpPlanServiceImpl.ST_MERGING)) {
+            throw new BusinessException(IdpPlanServiceImpl.ERR_STATE_ILLEGAL,
+                    "只有「双方填写中」或「待合并」状态可以提交发展计划草稿");
+        }
 
         validateDraftItems(req.getItems());
         validateDueDatesInPeriod(plan, req.getItems().stream()
@@ -417,7 +443,12 @@ public class IdpFillServiceImpl implements IdpFillService {
         LoginUser user = requireLogin();
         IdpPlan plan = requirePlanForUpdate(planId);
         int role = resolveDraftRole(plan, user);
-        requireStatus(plan, IdpPlanServiceImpl.ST_BOTH_FILLING, "暂存");
+        // 2026-12-30 放开：待合并下也能暂存（就地编辑共用同一暂存通道）
+        Integer st = plan.getStatus();
+        if (st == null || (st != IdpPlanServiceImpl.ST_BOTH_FILLING && st != IdpPlanServiceImpl.ST_MERGING)) {
+            throw new BusinessException(IdpPlanServiceImpl.ERR_STATE_ILLEGAL,
+                    "只有「双方填写中」或「待合并」状态可以暂存");
+        }
 
         IdpPlanItem planItem = planItemMapper.selectOne(new LambdaQueryWrapper<IdpPlanItem>()
                 .eq(IdpPlanItem::getPlanId, planId)
@@ -531,37 +562,76 @@ public class IdpFillServiceImpl implements IdpFillService {
         }
     }
 
-    // ================================================================ 撤回（R8）
+    // ================================================================ 就地保存（2026-12-30，R8 撤回废除）
 
+    /**
+     * 合并前直接改自己已提交的内容（2026-12-30 用户定「修改就是内容可编辑，不是按钮」）：
+     * 双方填写对比视图/填写页上自己一侧就地编辑，防抖后调本接口——写回正式草稿
+     * （detail_json 内按「能力项 × 类别」块覆盖）并刷新提交时间。R8「撤回限一次」同日废除：
+     * 自由编辑后撤回没有存在意义。
+     *
+     * <p>与 {@link #cacheDraftItem} 的区别：暂存写 uf_idp_draft_cache（半成品区），
+     * 本接口写 uf_idp_draft（正式快照）——合并页/详情页/终稿合并读的都是后者，
+     * 改完即对上级合并页生效。状态推进不看本接口（T2 只由正式提交触发，
+     * 已提交方就地保存不会重复触发状态机）。</p>
+     */
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public void withdrawDraft(Long planId) {
+    public LocalDateTime saveDraftItem(Long planId, IdpFillDTO.DraftCacheRequest req) {
         LoginUser user = requireLogin();
         IdpPlan plan = requirePlanForUpdate(planId);
         int role = resolveDraftRole(plan, user);
-        // 2027-01 用户定：合并生效前（状态 1 双方填写中 / 2 待合并）都可撤回重编，不限次数；
-        // 终稿生效（状态 3）后被 requireStatusIn 拦下——锁行保证与 merge 串行
-        requireStatusIn(plan, "撤回", IdpPlanServiceImpl.ST_BOTH_FILLING, IdpPlanServiceImpl.ST_MERGING);
-
+        Integer st = plan.getStatus();
+        if (st == null || (st != IdpPlanServiceImpl.ST_BOTH_FILLING && st != IdpPlanServiceImpl.ST_MERGING)) {
+            throw new BusinessException(IdpPlanServiceImpl.ERR_STATE_ILLEGAL,
+                    "只有「双方填写中」或「待合并」状态可以直接修改自己的内容");
+        }
         IdpDraft draft = draftMapper.selectOne(new LambdaQueryWrapper<IdpDraft>()
                 .eq(IdpDraft::getPlanId, planId)
                 .eq(IdpDraft::getAuthorRole, role));
         if (draft == null) {
-            throw new BusinessException(IdpPlanServiceImpl.ERR_STATE_ILLEGAL, "您还没有提交过发展计划草稿");
+            throw new BusinessException(IdpPlanServiceImpl.ERR_STATE_ILLEGAL,
+                    "您还没有提交过发展计划，请先从「去填写」提交后再改");
         }
-        // 撤回 = 删除快照回到「未提交」；留痕靠 log。删除而非清空：UI 上「未提交」
-        // 与「提交后撤回」的填写页没有区别，保留行反而要额外维护一个空快照态。
-        draftMapper.deleteById(draft.getId());
-        writeLog(planId, "撤回草稿", user.resourceId(),
-                (role == ROLE_SELF ? "培养对象" : "直接上级") + "撤回已提交的发展计划草稿，重新编辑");
 
-        // T2 反向：若对方也已提交导致计划已到 2，撤回把状态拉回 1（仍处 1 则保持）
-        jdbc.update("UPDATE uf_idp_plan SET status = 1, update_time = SYSDATETIME()"
-                        + " WHERE id = ? AND status = 2", planId);
+        IdpPlanItem planItem = planItemMapper.selectOne(new LambdaQueryWrapper<IdpPlanItem>()
+                .eq(IdpPlanItem::getPlanId, planId)
+                .eq(IdpPlanItem::getItemId, req.getItemId()));
+        if (planItem == null) {
+            throw new BusinessException(400, "能力项不属于本计划，请刷新页面后重试");
+        }
+        List<IdpFillDTO.DraftItem> items = req.getItems();
+        for (IdpFillDTO.DraftItem it : items) {
+            if (it == null || it.getCategory() == null || it.getCategory() < 1 || it.getCategory() > 3) {
+                throw new BusinessException(400, "培养类别非法（1 在岗历练 / 2 他人辅导 / 3 课堂学习）");
+            }
+            if (it.getOwnerIds() != null && !it.getOwnerIds().isEmpty()) {
+                try {
+                    IdpOwnerIds.format(it.getOwnerIds());
+                } catch (IdpOwnerIds.OwnerIdsFormatException e) {
+                    throw new BusinessException(400, e.getMessage());
+                }
+            }
+            it.setItemId(planItem.getItemId());
+            it.setItemName(planItem.getItemName());
+            it.setTargetLevelName(planItem.getTargetLevelName());
+        }
+
+        // 该类别（按 itemId+category）整组覆盖、其余行保留：
+        // 就地编辑按「能力项 × 类别」块修改，同块旧行删掉、新行追加；别的块不动。
+        List<IdpFillDTO.DraftItem> oldAll = fromJson(draft.getDetailJson());
+        Set<Integer> touchedCats = items.stream().map(IdpFillDTO.DraftItem::getCategory)
+                .collect(java.util.stream.Collectors.toSet());
+        List<IdpFillDTO.DraftItem> kept = oldAll.stream()
+                .filter(it -> !(Objects.equals(it.getItemId(), req.getItemId())
+                        && touchedCats.contains(it.getCategory())))
+                .collect(Collectors.toList());
+        kept.addAll(items);
+        draft.setDetailJson(toJson(kept));
+        draft.setSubmitTime(LocalDateTime.now());
+        draftMapper.updateById(draft);
+        return draft.getSubmitTime();
     }
-
-    /** 撤回次数已不再限制（2027-01：合并生效前可反复撤回）；保留方法待删除——当前无调用方 */
-    // withdrawCount 已删除（原 R8「每人限一次」计数）
 
     // ================================================================ 驳回（R9）
 
@@ -727,10 +797,11 @@ public class IdpFillServiceImpl implements IdpFillService {
         }
 
         // T6：初始任务集 = 全量复制明细（内容快照，生成后不可变；不再按区间结转，period_id 记初始区间①）
-        IdpReviewPeriod firstPeriod = periodMapper.selectOne(new LambdaQueryWrapper<IdpReviewPeriod>()
-                .eq(IdpReviewPeriod::getPlanId, planId)
-                .orderByAsc(IdpReviewPeriod::getPeriodNo)
-                .last("OFFSET 0 ROWS FETCH NEXT 1 ROWS ONLY"));
+        // 2026-12-30 修：区间查询绕开维度隔离——计划行已验过归属（发起人维度），
+        // 区间是计划的从属数据；合并时浏览器维度可能不同（个人链路不按维度，见
+        // IdpPersonalDimensionFreeTest），带隔离过滤会误判「计划没有复盘区间」
+        IdpReviewPeriod firstPeriod = periodMapper.selectByPlanIdIgnoreTenant(planId)
+                .stream().findFirst().orElse(null);
         if (firstPeriod == null) {
             // 发起时已生成区间；真缺说明数据被手工动过，不能静默生成无区间的计划
             throw new BusinessException(IdpPlanServiceImpl.ERR_STATE_ILLEGAL, "计划没有复盘区间，无法生效，请联系管理员");
@@ -785,29 +856,25 @@ public class IdpFillServiceImpl implements IdpFillService {
      * 不看浏览器当前维度，找到后把本次请求的维度切到计划自己的维度，
      * 后续带租户过滤的读写与 HR 判定都按计划所属维度走。
      */
+    /** 写路径专用：行锁版 requirePlan（2027-01 并发控制，先到先得、后到明确报错）。
+     *  方言按库选：生产 SQL Server 用 UPDLOCK，测试 H2 用标准 FOR UPDATE（启动时探测一次）。 */
+    private IdpPlan requirePlanForUpdate(Long planId) {
+        IdpPlan plan = isH2() ? planMapper.selectByIdForUpdateH2(planId) : planMapper.selectByIdForUpdate(planId);
+        if (plan == null) {
+            throw new BusinessException(IdpPlanServiceImpl.ERR_NOT_FOUND, "计划不存在");
+        }
+        if (plan.getDeleted() != null && plan.getDeleted() == 1) {
+            throw new BusinessException(IdpPlanServiceImpl.ERR_NOT_FOUND, "计划不存在");
+        }
+        return plan;
+    }
+
     private IdpPlan requirePlan(Long planId) {
         IdpPlan plan = planMapper.selectByIdIgnoreTenant(planId);
         if (plan == null) {
             throw new BusinessException(IdpPlanServiceImpl.ERR_NOT_FOUND, "计划不存在");
         }
         // 回收站中的计划对外不可见（2026-12-16）：填写/合并/撤回/驳回全被拦
-        if (plan.getDeleted() != null && plan.getDeleted() == 1) {
-            throw new BusinessException(IdpPlanServiceImpl.ERR_NOT_FOUND, "计划不存在");
-        }
-        IdpPlanServiceImpl.switchToPlanDimension(plan);
-        return plan;
-    }
-
-    /**
-     * 锁版 requirePlan（2027-01 填报/合并并发控制）：写路径（提交/撤回/合并/驳回）统一先经此
-     * 取计划——UPDLOCK 行锁住到事务结束，把「校验状态」与「写入」变成原子。
-     * 合并持锁期间用户提交/撤回会等锁，拿到后校验状态即报「终稿已生效」类错误；反之亦然。
-     */
-    private IdpPlan requirePlanForUpdate(Long planId) {
-        IdpPlan plan = planMapper.selectByIdForUpdate(planId);
-        if (plan == null) {
-            throw new BusinessException(IdpPlanServiceImpl.ERR_NOT_FOUND, "计划不存在");
-        }
         if (plan.getDeleted() != null && plan.getDeleted() == 1) {
             throw new BusinessException(IdpPlanServiceImpl.ERR_NOT_FOUND, "计划不存在");
         }
@@ -827,16 +894,6 @@ public class IdpFillServiceImpl implements IdpFillService {
             throw new BusinessException(IdpPlanServiceImpl.ERR_STATE_ILLEGAL,
                     "当前状态不允许" + what + "（计划状态 " + statusName(plan.getStatus()) + "）");
         }
-    }
-
-    /** 多状态版校验（2027-01：撤回放宽到「合并生效前」= 状态 1 或 2 均可） */
-    private void requireStatusIn(IdpPlan plan, String what, int... allowed) {
-        int st = plan.getStatus() == null ? -1 : plan.getStatus();
-        for (int a : allowed) {
-            if (st == a) return;
-        }
-        throw new BusinessException(IdpPlanServiceImpl.ERR_STATE_ILLEGAL,
-                "当前状态不允许" + what + "（计划状态 " + statusName(plan.getStatus()) + "）");
     }
 
     private static String joinPlaceholders(int n) {

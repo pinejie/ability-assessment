@@ -28,25 +28,15 @@
       <div class="idp-detail-tabs-wrap">
         <el-tabs v-model="tab" class="idp-detail-tabs">
         <el-tab-pane label="发展计划" name="plan">
-          <!-- 合并生效前（状态 1/2）+ 我是一方（本人或上级）：直接就地渲染填写表单
-               （2027-01 用户定：不要按钮，显示的地方即编辑处；改完直接提交/重新提交）
-               状态 3+ 与非当事人：照旧显示终稿明细 -->
-          <IdpFillTable
-            v-if="selfOrLeaderDrafting"
-            :plan-id="detail.id"
-            @submitted="load"
+          <!-- 列表展示（2026-12-21 用户定）：只显示终稿内容（adopted=0 的「不采用」行不展示），
+               版式对齐新版发展计划填写表格；表格本体抽成 IdpPlanDetailTable，
+               进度监控「合并生效 → 终稿」tab 共用同一张表 -->
+          <IdpPlanDetailTable
+            v-if="detail.details?.length"
+            :details="detail.details"
+            :plan-items="detail.planItems"
           />
-          <template v-else>
-            <!-- 列表展示（2026-12-21 用户定）：只显示终稿内容（adopted=0 的「不采用」行不展示），
-                 版式对齐新版发展计划填写表格；表格本体抽成 IdpPlanDetailTable，
-                 进度监控「合并生效 → 终稿」tab 共用同一张表 -->
-            <IdpPlanDetailTable
-              v-if="detail.details?.length"
-              :details="detail.details"
-              :plan-items="detail.planItems"
-            />
-            <el-empty v-else description="合并生效后这里展示最终计划明细" />
-          </template>
+          <el-empty v-else description="合并生效后这里展示最终计划明细" />
         </el-tab-pane>
 
         <el-tab-pane label="进度监控" name="logs">
@@ -62,6 +52,7 @@
             :readonly="readonly"
             :always-show-responsible="readonly"
             @reviewed="load"
+            @draft-saved="onDraftSaved"
           />
         </el-tab-pane>
 
@@ -126,7 +117,6 @@ import IdpLampBand from '@/components/idp/IdpLampBand.vue'
 import IdpStatusTag from '@/components/idp/IdpStatusTag.vue'
 import IdpProgressMonitor from '@/components/idp/IdpProgressMonitor.vue'
 import IdpPlanDetailTable from '@/components/idp/IdpPlanDetailTable.vue'
-import IdpFillTable from '@/views/idp/IdpFillTable.vue'
 import { deleteIdpPlan, getIdpPlan, getIdpReviews } from '@/api/idp'
 import type { IdpPlanDetail, IdpReviewsView } from '@/types/idp'
 import { useUserStore } from '@/stores/user'
@@ -180,19 +170,16 @@ const isLeader = computed(() =>
 const isSelf = computed(() =>
   !!detail.value && userStore.user?.resourceId === detail.value.resourceId,
 )
-/** 合并生效前就地编辑（2027-01 用户定）：状态 1/2 且我是本人或上级 → 发展计划 tab 直接渲染填写表单 */
-const selfOrLeaderDrafting = computed(() => {
-  const d = detail.value
-  if (!d || props.readonly) return false
-  return (d.status === 1 || d.status === 2) && (isSelf.value || isLeader.value)
-})
 const detailActions = computed(() => {
   const d = detail.value
   if (!d || props.readonly) return []
   const actions: { label: string; go: () => void }[] = []
   const to = (path: string) => router.push(props.bare ? `${path}?bare=1` : path)
   if (isLeader.value && d.status === 0) actions.push({ label: '填写第一部分', go: () => to(`/idp/plans/${d.id}/part1`) })
-  // 状态 1/2 的填写已就地落在「发展计划」tab（2027-01 用户定），不再给跳转按钮
+  // 2026-12-30：没提交过的一方给「去填写」；已提交的合并前直接在进度监控里改，不再给入口
+  if ((isLeader.value || isSelf.value) && d.status === 1) {
+    actions.push({ label: '去填写', go: () => to(`/idp/plans/${d.id}/fill`) })
+  }
   if (isLeader.value && d.status === 2) actions.push({ label: '去合并', go: () => to(`/idp/plans/${d.id}/merge`) })
   // 2026-12-21 用户定：去掉状态 3 的「去复盘」（未复盘区间在「复盘记录 → 具体内容」里直接填）
   return actions
@@ -200,6 +187,11 @@ const detailActions = computed(() => {
 
 const detail = ref<IdpPlanDetail | null>(null)
 const reviews = ref<IdpReviewsView | null>(null)
+
+/** 进度监控里就地保存成功 → 静默刷新详情（双方草稿快照/提交时间都是最新的），不打断编辑 */
+const onDraftSaved = () => {
+  getIdpPlan(props.planId).then((d) => { detail.value = d }).catch(() => { /* 下次操作再刷新 */ })
+}
 
 const load = async () => {
   if (!props.planId) return

@@ -4,11 +4,11 @@ import com.company.ability.idp.service.dto.IdpFillDTO;
 import com.company.ability.idp.service.vo.IdpFillVO;
 
 /**
- * IDP 填写流转（接口 4~8 + 撤回/驳回，02 文档 §3.1 流转规则 T1/T2/T3）。
+ * IDP 填写流转（接口 4~8 + 驳回，02 文档 §3.1 流转规则 T1/T2/T3）。
  *
  * <p>状态机：0 待上级填写 → 1 双方填写中（T1 仅上级）→ 2 待合并（T2 双方草稿齐自动）→
- * 3 执行中（T3 仅上级合并）。撤回（2027-01 改：合并生效前=状态 1/2 均可、不限次数）、
- * 驳回（R9）回 1。</p>
+ * 3 执行中（T3 仅上级合并）。合并前（状态 1/2）双方草稿就地可编辑自动保存
+ * （2026-12-30 用户定，R8 撤回机制同日废除）；驳回（R9）回 1。</p>
  */
 public interface IdpFillService {
 
@@ -25,7 +25,7 @@ public interface IdpFillService {
     IdpFillVO.MyDraft myDraft(Long planId);
 
     /**
-     * 接口 6：提交发展计划草稿（状态 1；重复提交覆盖更新）。
+     * 接口 6：提交发展计划草稿（状态 1/2；重复提交覆盖更新）。
      * 双方均处于提交态时自动置 2（T2）并通知上级进入合并。
      */
     void submitDraft(Long planId, IdpFillDTO.DraftRequest req);
@@ -37,11 +37,12 @@ public interface IdpFillService {
     java.time.LocalDateTime cacheDraftItem(Long planId, IdpFillDTO.DraftCacheRequest req);
 
     /**
-     * 撤回（2027-01 用户定）：已提交、合并生效前（状态 1 双方填写中 / 2 待合并），
-     * 本人/上级可撤回自己的提交重新编辑，不限次数；终稿生效（状态 3）后不可撤回。
-     * 写路径统一走计划行 UPDLOCK（2027-01 并发控制）：与合并/驳回串行，先到先得。
+     * 就地保存（2026-12-30 用户定）：状态 1/2 期间，已提交草稿的一方对某个能力项的行
+     * 直接修改并自动保存——写回正式草稿（uf_idp_draft.detail_json 覆盖该能力项的行）
+     * + 刷新提交时间。不校验必填（半成品允许）、不改计划状态、不写 log；
+     * 合并页/详情页读的都是最新快照，天然生效。
      */
-    void withdrawDraft(Long planId);
+    java.time.LocalDateTime saveDraftItem(Long planId, IdpFillDTO.DraftCacheRequest req);
 
     /**
      * 接口 7 附加：上级驳回（R9，状态 2 → 1，理由必填，双方收提醒）。

@@ -231,10 +231,8 @@ export interface IdpMyDraft {
   planId: number
   /** 1 本人 / 2 上级 */
   authorRole: 1 | 2
-  /** null = 未提交过（可编辑）；非 null = 已提交（撤回后可再编辑） */
+  /** null = 未提交过（可编辑）；非 null = 已提交（合并前仍可直接改，2026-12-30 起） */
   submitTime?: string
-  /** 2027-01：合并生效前（状态 1/2）可撤回重编，不限次数；终稿后 false */
-  canWithdraw: boolean
   items: IdpDraftItemRow[]
   /** 能力项级暂存（2026-12-19）：按能力项保存的半成品 */
   caches?: IdpDraftCacheGroup[]

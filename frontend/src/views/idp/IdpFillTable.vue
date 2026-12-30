@@ -18,19 +18,18 @@
         </p>
       </div>
 
-      <!-- 已提交 + 终稿已生效：只读回执（2027-01 用户定：合并生效前不再锁表单，直接就地编辑重提） -->
-      <el-result
-        v-if="draft.submitTime && draft.canWithdraw === false"
-        icon="success"
-        title="发展计划已提交"
-        sub-title="终稿已生效，不可再修改"
-      >
-        <template #extra>
-          <el-button @click="router.replace(`/idp/plans/${planId}`)">返回详情</el-button>
-        </template>
-      </el-result>
+      <!-- 已提交：2026-12-30 起合并前内容就地可编辑，不再有「锁定回执+撤回」——直接进编辑表格，
+           按钮变「重新提交」（重复提交覆盖更新，双方齐仍自动进合并） -->
+      <el-alert
+        v-if="draft.submitTime"
+        type="success"
+        :closable="false"
+        show-icon
+        class="idp-ft-submitted-alert"
+        :title="`发展计划已提交（${fmt(draft.submitTime)}）；合并前可直接修改下方内容，改完重新提交即可`"
+      />
 
-      <!-- 编辑态（2026-12-25 一对一版）：
+      <!-- 编辑态（2026-12-25 一对一版；2026-12-30 起已提交不再锁——合并前直接可改可重交）：
            一行 = 一条具体行动/学习内容，每行各带 衡量标准/责任人/计划完成时间（复盘与状态也按行独立）；
            能力项 × 721类别 下可加多条行动行（+ 添加行动行）。 -->
       <template v-else>
@@ -142,7 +141,7 @@
 
         <div class="idp-ft-actions">
           <el-button type="primary" :loading="submitting" :disabled="!rows.length" @click="submit">
-            提交发展计划
+            {{ draft?.submitTime ? '重新提交' : '提交发展计划' }}
           </el-button>
           <span class="idp-ft-save-state" :class="{ 'is-failed': saveFailedCount > 0 }">
             {{ saveStateText }}
@@ -166,7 +165,8 @@
  * 「具体行动/学习内容」是子明细（每条一个 1~4 行自动长高文本框，可增删，至少 1 条）；
  * 衡量标准、责任人、计划完成时间必填。
  *
- * 数据、暂存、提交与旧页完全同口径（同一批接口：接口 5 读取 / 接口 6 提交 + 暂存 / R8 撤回）。
+ * 数据、暂存、提交与旧页完全同口径（同一批接口：接口 5 读取 / 接口 6 提交 + 暂存；
+ * 2026-12-30 起 R8 撤回废除——已提交的合并前直接改 + 重新提交）。
  */
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -196,12 +196,7 @@ interface EditRow {
 
 const route = useRoute()
 const router = useRouter()
-
-/** 嵌入模式（2027-01 用户定：详情页发展计划 tab 直接渲染本表单，无需跳页/按钮）：
-    planId 由父组件传入；提交成功 emit('submitted') 且不跳转。不传 = 路由页原用法 */
-const props = defineProps<{ planId?: number }>()
-const emit = defineEmits<{ submitted: [] }>()
-const planId = computed(() => props.planId ?? Number(route.params.id))
+const planId = computed(() => Number(route.params.id))
 
 const loading = ref(false)
 const draft = ref<IdpMyDraft | null>(null)
@@ -566,13 +561,8 @@ const submit = async () => {
       })),
     })
     ElMessage.success('发展计划已提交')
-    if (props.planId != null) {
-      // 嵌入模式（详情页发展计划 tab）：提交后留在详情页，由父组件刷新数据
-      emit('submitted')
-    } else {
-      // 路由页：提交后回待办首页（IDP 独立菜单 /idp/todo），用户定 2026-12-23
-      router.replace('/idp/todo')
-    }
+    // 提交后回待办首页（IDP 独立菜单 /idp/todo），用户定 2026-12-23
+    router.replace('/idp/todo')
   } catch (e) {
     autosaveStopped = false
     throw e
@@ -581,6 +571,7 @@ const submit = async () => {
   }
 }
 
+const fmt = (s?: string) => (s ? s.replace('T', ' ').slice(0, 16) : '')
 const hmOf = (s?: string) => {
   if (s && s.length >= 16) return s.replace('T', ' ').slice(11, 16)
   const d = new Date()
@@ -596,6 +587,9 @@ const hmOf = (s?: string) => {
 }
 .idp-ft-head {
   margin-bottom: 14px;
+}
+.idp-ft-submitted-alert {
+  margin-bottom: 12px;
 }
 .idp-ft-title {
   font-size: 20px;

@@ -33,9 +33,18 @@
         class="m-idp-action is-primary"
         @click="router.push(`/m/idp/plan/${planId}/merge${maskSelf ? '?maskSelf=1' : ''}`)"
       >去合并</button>
-      <!-- 状态 1/2 的填写已就地落在「发展计划」tab（2027-01 用户定），不再给跳转按钮 -->
-      <!-- 执行中的复盘：2027-01 对齐 PC（2026-12-21 定）——不再给「去复盘」跳转按钮，
-           未复盘区间在「进度监控」节点里就地填报，操作过即显示结果 -->
+      <!-- 双方填写中：本人/上级各填各的草稿，直达移动填写页（已提交的合并前在进度监控里直接改） -->
+      <button
+        v-if="(isLeader || isSelf) && detail.status === 1"
+        class="m-idp-action is-primary"
+        @click="router.push(`/m/idp/plan/${planId}/fill${maskSelf ? '?maskSelf=1' : ''}`)"
+      >填写发展计划</button>
+      <!-- 执行中：本人给主按钮，不带 periodId 自动进当前复盘节点（后端日期+状态实时算） -->
+      <button
+        v-if="isSelf && detail.status === 3"
+        class="m-idp-action is-primary"
+        @click="router.push(`/m/idp/review/${planId}${maskSelf ? '?maskSelf=1' : ''}`)"
+      >去复盘</button>
 
       <!-- 三个区块：进度监控 / 发展计划 / 复盘记录（内容与 PC 详情页一致，布局重排为移动优先） -->
       <div class="m-idp-tabs" role="tablist">
@@ -60,52 +69,32 @@
           :periods="detail.periods"
           :plan="detail"
           :reviews="reviews?.periods ?? null"
-          @reviewed="load"
+          @draft-saved="onDraftSaved"
         />
       </div>
 
-      <!-- 发展计划：合并生效前（状态1/2）本人/上级 = 就地填写表单（2027-01 用户定：显示处即编辑处）；
-           其余 = 能力项分组（可折叠）→ 721 类别分节 → 明细块卡（2027-01 对齐 PC 表格字段；
-           组头带当前→目标等级对应 PC 合并单元格前三列；三类小节带占比徽标同色系深浅递进，
-           标明 70-20-10 培养法则是一套体系） -->
+      <!-- 发展计划：能力项分组 → 明细块卡（2027-01 对齐 PC 表格：字段齐全、每行一块、按能力项分大类；
+           组头带当前→目标等级对应 PC 合并单元格的前三列，PC 剩余列全进卡） -->
       <template v-if="tab === 'plan'">
-        <IdpFillMobile
-          v-if="selfOrLeaderDrafting"
-          :plan-id="planId"
-          @submitted="load"
-        />
-        <template v-else-if="finalDetails.length">
+        <template v-if="finalDetails.length">
           <div v-for="block in itemBlocks" :key="block.itemId" class="m-idp-cat-block">
-            <div class="m-idp-item-head" role="button" :aria-expanded="!collapsed.has(block.itemId)" @click="toggleItem(block.itemId)">
-              <span class="m-idp-item-arrow" :class="{ 'is-open': !collapsed.has(block.itemId) }">▸</span>
+            <div class="m-idp-item-head">
               <h3 class="m-idp-cat-title">{{ block.itemName }}</h3>
               <span class="m-idp-item-level">{{ block.currentLevelName || '暂无' }} → {{ block.targetLevelName || '—' }}</span>
             </div>
-            <template v-if="!collapsed.has(block.itemId)">
-              <div
-                v-for="sec in catSections(block.rows)"
-                :key="sec.cat"
-                :class="['m-idp-sec', `m-idp-sec-${sec.cat}`]"
-              >
-                <div class="m-idp-sec-head">
-                  <span :class="['m-idp-sec-badge', `m-idp-sec-badge-${sec.cat}`]">{{ sec.pct }}</span>
-                  <span class="m-idp-sec-name">{{ CAT_NAMES[sec.cat] }}</span>
-                  <span class="m-idp-sec-count">{{ sec.rows.length }} 项</span>
-                </div>
-                <div v-for="d in sec.rows" :key="d.id" class="m-idp-card m-idp-detail-card">
-                  <div class="m-idp-detail-top">
-                    <span :class="['m-idp-status', taskCls(d.status)]">{{ taskName(d.status) }}</span>
-                  </div>
-                  <p class="m-idp-detail-content">{{ d.content }}</p>
-                  <p class="m-idp-detail-row"><span>衡量标准</span>{{ d.measure || '—' }}</p>
-                  <p class="m-idp-detail-row"><span>责任人</span>{{ d.owners?.map(o => o.name).join('、') || '—' }}</p>
-                  <div class="m-idp-detail-meta">
-                    <span>计划 {{ d.dueDate || '—' }}</span>
-                    <span>实际 {{ d.finishDate || '—' }}</span>
-                  </div>
-                </div>
+            <div v-for="d in block.rows" :key="d.id" class="m-idp-card m-idp-detail-card">
+              <div class="m-idp-detail-top">
+                <span class="m-idp-detail-cat">{{ catName(d.category) }}</span>
+                <span :class="['m-idp-status', taskCls(d.status)]">{{ taskName(d.status) }}</span>
               </div>
-            </template>
+              <p class="m-idp-detail-content">{{ d.content }}</p>
+              <p class="m-idp-detail-row"><span>衡量标准</span>{{ d.measure || '—' }}</p>
+              <p class="m-idp-detail-row"><span>责任人</span>{{ d.owners?.map(o => o.name).join('、') || '—' }}</p>
+              <div class="m-idp-detail-meta">
+                <span>计划 {{ d.dueDate || '—' }}</span>
+                <span>实际 {{ d.finishDate || '—' }}</span>
+              </div>
+            </div>
           </div>
         </template>
         <template v-else-if="detail.goals?.length">
@@ -224,7 +213,6 @@ import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import IdpProgressMonitor from '@/components/idp/IdpProgressMonitor.vue'
-import IdpFillMobile from '@/views/idp/IdpFillMobile.vue'
 import { getIdpPlan, getIdpReviews, submitIdpResponsibleReview } from '@/api/idp'
 import type { IdpDetailRow, IdpPeriodReviews, IdpPlanDetail, IdpReviewsView } from '@/types/idp'
 import { useUserStore } from '@/stores/user'
@@ -270,13 +258,6 @@ const isSelf = computed(() =>
   !!detail.value && userStore.user?.resourceId === detail.value.resourceId,
 )
 
-/** 合并生效前就地编辑（2027-01 用户定）：状态 1/2 且我是本人或上级 → 发展计划 tab 直接渲染填写表单 */
-const selfOrLeaderDrafting = computed(() => {
-  const d = detail.value
-  if (!d) return false
-  return (d.status === 1 || d.status === 2) && (isSelf.value || isLeader.value)
-})
-
 const statusName = (s: number) =>
   ({ 0: '待上级填写', 1: '双方填写中', 2: '待合并', 3: '执行中', 4: '已结束', 5: '已作废' })[s] ?? '—'
 /** 区间状态（两态模型 sql/82）：0 未复盘 / 1 已复盘；逾期未复盘的未提交区间读侧实时算 */
@@ -308,6 +289,11 @@ const load = async () => {
   } finally {
     loading.value = false
   }
+}
+
+/** 进度监控里就地保存成功 → 静默刷新详情，不打断编辑 */
+const onDraftSaved = () => {
+  getIdpPlan(planId.value).then((d) => { detail.value = d }).catch(() => { /* 忽略，下次操作再刷新 */ })
 }
 
 onMounted(load)
@@ -362,19 +348,8 @@ const itemBlocks = computed(() => {
   return blocks
 })
 
-/** 能力项折叠态（按 itemId 记录；默认全展开） */
-const collapsed = reactive(new Set<number>())
-const toggleItem = (itemId: number) => {
-  if (collapsed.has(itemId)) collapsed.delete(itemId)
-  else collapsed.add(itemId)
-}
-
-/** 721 类别分节：70-20-10 培养法则（在岗历练为主体），只出有明细的类，按 70→20→10 排 */
-const CAT_PCT: Record<string, string> = { A: '70', B: '20', C: '10' }
-const catSections = (rows: IdpDetailRow[]) =>
-  (['A', 'B', 'C'] as const)
-    .map((cat) => ({ cat, pct: CAT_PCT[cat], rows: rows.filter((d) => catOf(Number(d.category)) === cat) }))
-    .filter((s) => s.rows.length > 0)
+/** 类别数字 → 名称（1 在岗历练 / 2 他人辅导 / 3 课堂学习） */
+const catName = (c?: number) => CAT_NAMES[catOf(c)] ?? '—'
 
 /* —— 复盘记录：展开/评价的展开态（按 periodId 记录，互不挤占查看区） —— */
 
@@ -549,29 +524,17 @@ const doEval = async (p: IdpPeriodReviews) => {
   gap: 4px;
 }
 
-/* 发展计划：能力项分组（可折叠）→ 721 类别分节 → 明细块卡。
-   三类小节同色系（蓝）深浅递进 + 占比徽标 70/20/10，标明同属 70-20-10 培养法则 */
+/* 发展计划：能力项分组 → 明细块卡（2027-01 对齐 PC 表格版式） */
 .m-idp-cat-block {
   margin-bottom: 14px;
 }
 .m-idp-item-head {
   display: flex;
   align-items: baseline;
-  gap: 6px;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
   margin: 10px 0 8px;
-  padding: 6px 0;
-  cursor: pointer;
-  user-select: none;
-}
-.m-idp-item-arrow {
-  flex-shrink: 0;
-  font-size: 13px;
-  color: var(--color-text-muted, #86909c);
-  transition: transform 0.15s ease;
-  align-self: center;
-}
-.m-idp-item-arrow.is-open {
-  transform: rotate(90deg);
 }
 .m-idp-cat-title {
   font-size: 15px;
@@ -582,56 +545,9 @@ const doEval = async (p: IdpPeriodReviews) => {
   color: var(--color-text, #1d2129);
 }
 .m-idp-item-level {
-  margin-left: auto;
   font-size: 12px;
   color: var(--color-text-secondary, #4e5969);
   white-space: nowrap;
-}
-/* 721 类别小节：同一蓝色系，深浅递进（70 最深 → 10 最浅），左边框粗细同步 */
-.m-idp-sec {
-  border-radius: 10px;
-  padding: 8px 10px 10px;
-  margin-bottom: 10px;
-}
-.m-idp-sec-A {
-  background: #e8f1fc;
-  border-left: 4px solid #1d4ed8;
-}
-.m-idp-sec-B {
-  background: #f0f6fe;
-  border-left: 3px solid #5b8ff0;
-}
-.m-idp-sec-C {
-  background: #f8fbff;
-  border-left: 2px solid #a8c6f4;
-}
-.m-idp-sec-head {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin: 2px 0 8px;
-}
-.m-idp-sec-badge {
-  min-width: 26px;
-  text-align: center;
-  font-size: 11px;
-  font-weight: 700;
-  color: #fff;
-  border-radius: 999px;
-  padding: 1px 7px;
-  font-variant-numeric: tabular-nums;
-}
-.m-idp-sec-badge-A { background: #1d4ed8; }
-.m-idp-sec-badge-B { background: #5b8ff0; }
-.m-idp-sec-badge-C { background: #a8c6f4; }
-.m-idp-sec-name {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--color-text, #1d2129);
-}
-.m-idp-sec-count {
-  font-size: 11px;
-  color: var(--color-text-muted, #86909c);
 }
 .m-idp-detail-card {
   position: relative;
@@ -640,9 +556,16 @@ const doEval = async (p: IdpPeriodReviews) => {
 .m-idp-detail-top {
   display: flex;
   align-items: center;
-  justify-content: flex-end;
+  justify-content: space-between;
   gap: 8px;
   margin-bottom: 6px;
+}
+.m-idp-detail-cat {
+  font-size: 12px;
+  color: var(--color-primary, #2563eb);
+  background: var(--color-primary-light, #eff4ff);
+  border-radius: 999px;
+  padding: 1px 8px;
 }
 .m-idp-detail-content {
   margin: 0 0 6px;

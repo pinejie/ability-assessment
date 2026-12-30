@@ -20,17 +20,10 @@
           : '您正在填写上级版本，本人版本将在合并时对比。' }}
       </p>
 
-      <!-- 已提交 + 终稿已生效：只读回执（2027-01 用户定：合并生效前不再锁表单，直接就地编辑重提） -->
-      <template v-if="draft.submitTime && draft.canWithdraw === false">
-        <div class="m-idp-card m-idp-lock">
-          <p class="m-lock-title">发展计划已提交</p>
-          <p class="m-lock-sub">终稿已生效，不可再修改</p>
-          <button class="m-idp-action is-plain"
-                  @click="router.replace(`/m/idp/plan/${planId}${maskSelf ? '?maskSelf=1' : ''}`)">
-            返回详情
-          </button>
-        </div>
-      </template>
+      <!-- 已提交：2026-12-30 起合并前内容就地可编辑，不再锁——直接显示编辑表单 -->
+      <p v-if="draft.submitTime" class="m-idp-note m-submitted-tip">
+        发展计划已提交（{{ fmt(draft.submitTime) }}）；合并前可直接修改下方内容，改完重新提交即可。
+      </p>
 
       <!-- 编辑态（2026-12-19 用户定，能力项分组版）：按能力项分组，组标题带当前等级 → 目标等级；
            每个能力项下固定三条数据（在岗历练/他人辅导/课堂学习）；每条数据字段带 label；
@@ -157,7 +150,7 @@
         </div>
 
         <button class="m-idp-action is-primary" :disabled="submitting || !rows.length" @click="submit">
-          {{ submitting ? '提交中…' : '提交发展计划' }}
+          {{ submitting ? '提交中…' : (draft?.submitTime ? '重新提交' : '提交发展计划') }}
         </button>
         <p class="m-idp-note">一行一条行动，衡量标准/责任人/计划完成时间按条各填；双方提交后自动进入合并。</p>
       </template>
@@ -204,13 +197,8 @@ interface EditRow {
 
 const route = useRoute()
 const router = useRouter()
-/** 嵌入模式（2027-01 用户定：详情页发展计划 tab 直接渲染本表单）：planId 由父组件传入；
-    提交成功 emit('submitted') 且不跳转。不传 = 路由页原用法 */
-const props = defineProps<{ planId?: number }>()
-const emit = defineEmits<{ submitted: [] }>()
-const planId = computed(() => props.planId ?? Number(route.params.id))
+const planId = computed(() => Number(route.params.id))
 /** 我的发展链路进来的脱敏口径（2026-12-15）：回详情时原样带回；菜单/推送进来则无 */
-const maskSelf = computed(() => route.query.maskSelf === '1')
 
 const loading = ref(true)
 const draft = ref<IdpMyDraft | null>(null)
@@ -598,13 +586,8 @@ const submit = async () => {
       })),
     })
     ElMessage.success('发展计划已提交')
-    if (props.planId != null) {
-      // 嵌入模式（详情页发展计划 tab）：提交后留在详情页，由父组件刷新数据
-      emit('submitted')
-    } else {
-      // 路由页：提交后统一回「我的发展」（待办所在地），用户定稿 2026-12-18
-      router.replace('/m/idp/todo')
-    }
+    // 提交后统一回「我的发展」（待办所在地），用户定稿 2026-12-18
+    router.replace('/m/idp/todo')
   } catch (e) {
     // 提交失败：页面仍可编辑，恢复自动暂存
     autosaveStopped = false
@@ -614,6 +597,7 @@ const submit = async () => {
   }
 }
 
+const fmt = (s?: string) => (s ? s.replace('T', ' ').slice(0, 16) : '')
 /** 保存时间取 HH:mm（后端回 yyyy-MM-dd HH:mm:ss；异常时用本地时间兜底） */
 const hmOf = (s?: string) => {
   if (s && s.length >= 16) return s.replace('T', ' ').slice(11, 16)
@@ -1128,24 +1112,9 @@ const hmOf = (s?: string) => {
   margin: 0;
   text-align: center;
 }
-/* 提交锁定回执 */
-.m-idp-lock {
-  text-align: center;
-  padding: 24px 14px;
-}
-.m-lock-title {
-  font-size: 16px;
-  font-weight: 600;
-  margin: 0 0 8px;
-  color: var(--color-text, #1d2129);
-}
-.m-lock-sub {
-  font-size: 13px;
-  color: var(--color-text-secondary, #4e5969);
-  margin: 0 0 4px;
-}
-.m-idp-lock .m-idp-action {
-  margin: 10px 0 0;
+/* 已提交提示（2026-12-30 起不锁定，就地可编辑） */
+.m-submitted-tip {
+  color: #1d8348;
 }
 .m-idp-empty {
   text-align: center;

@@ -33,18 +33,12 @@
         class="m-idp-action is-primary"
         @click="router.push(`/m/idp/plan/${planId}/merge${maskSelf ? '?maskSelf=1' : ''}`)"
       >去合并</button>
-      <!-- 双方填写中：本人/上级各填各的草稿，直达移动填写页 -->
+      <!-- 双方填写中：本人/上级各填各的草稿，直达移动填写页（已提交的合并前在进度监控里直接改） -->
       <button
         v-if="(isLeader || isSelf) && detail.status === 1"
         class="m-idp-action is-primary"
         @click="router.push(`/m/idp/plan/${planId}/fill${maskSelf ? '?maskSelf=1' : ''}`)"
       >填写发展计划</button>
-      <!-- 待合并（2026-12-29）：撤回额度未用者可改自己草稿 -->
-      <button
-        v-if="(isLeader || isSelf) && detail.status === 2 && canEditOwnDraft"
-        class="m-idp-action is-primary"
-        @click="goEditDraft"
-      >修改我的草稿</button>
       <!-- 执行中：本人给主按钮，不带 periodId 自动进当前复盘节点（后端日期+状态实时算） -->
       <button
         v-if="isSelf && detail.status === 3"
@@ -75,8 +69,7 @@
           :periods="detail.periods"
           :plan="detail"
           :reviews="reviews?.periods ?? null"
-          :can-edit-own-draft="canEditOwnDraft"
-          @edit-draft="goEditDraft"
+          @draft-saved="onDraftSaved"
         />
       </div>
 
@@ -218,10 +211,10 @@
  */
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessage } from 'element-plus'
 import IdpProgressMonitor from '@/components/idp/IdpProgressMonitor.vue'
-import { getIdpMyDraft, getIdpPlan, getIdpReviews, submitIdpResponsibleReview, withdrawIdpDraft } from '@/api/idp'
-import type { IdpDetailRow, IdpMyDraft, IdpPeriodReviews, IdpPlanDetail, IdpReviewsView } from '@/types/idp'
+import { getIdpPlan, getIdpReviews, submitIdpResponsibleReview } from '@/api/idp'
+import type { IdpDetailRow, IdpPeriodReviews, IdpPlanDetail, IdpReviewsView } from '@/types/idp'
 import { useUserStore } from '@/stores/user'
 
 const CAT_NAMES: Record<string, string> = {
@@ -265,32 +258,6 @@ const isSelf = computed(() =>
   !!detail.value && userStore.user?.resourceId === detail.value.resourceId,
 )
 
-/** 待合并改自己草稿（2026-12-29）：本人/上级已提交 + 撤回额度未用（接口 5 按登录人角色） */
-const myDraft = ref<IdpMyDraft | null>(null)
-const canEditOwnDraft = computed(() =>
-  !!myDraft.value && !!myDraft.value.submitTime && !myDraft.value.withdrawUsed,
-)
-
-/** 撤回并跳移动填写页（进度监控「双方填写」节点「修改」按钮回调，确认防误触） */
-const goEditDraft = async () => {
-  try {
-    await ElMessageBox.confirm(
-      '撤回后将回到编辑状态修改，改完重新提交。撤回每轮只有一次机会，确认撤回？',
-      '修改我的草稿',
-      { confirmButtonText: '撤回并修改', cancelButtonText: '取消', type: 'warning' },
-    )
-  } catch {
-    return
-  }
-  try {
-    await withdrawIdpDraft(planId.value)
-    ElMessage.success('已撤回，可重新编辑')
-    router.replace(`/m/idp/plan/${planId.value}/fill${maskSelf.value ? '?maskSelf=1' : ''}`)
-  } catch {
-    // 错误信息由 request 拦截器统一弹出
-  }
-}
-
 const statusName = (s: number) =>
   ({ 0: '待上级填写', 1: '双方填写中', 2: '待合并', 3: '执行中', 4: '已结束', 5: '已作废' })[s] ?? '—'
 /** 区间状态（两态模型 sql/82）：0 未复盘 / 1 已复盘；逾期未复盘的未提交区间读侧实时算 */
@@ -312,12 +279,6 @@ const load = async () => {
   loading.value = true
   try {
     detail.value = await getIdpPlan(planId.value)
-    // 待合并「修改」入口判定（接口 5 轻量查询，按登录人角色）
-    if (detail.value.status === 2) {
-      try {
-        myDraft.value = await getIdpMyDraft(planId.value)
-      } catch { myDraft.value = null }
-    }
     if (detail.value.status >= 3) {
       try {
         reviews.value = await getIdpReviews(planId.value, maskSelf.value)
@@ -328,6 +289,11 @@ const load = async () => {
   } finally {
     loading.value = false
   }
+}
+
+/** 进度监控里就地保存成功 → 静默刷新详情，不打断编辑 */
+const onDraftSaved = () => {
+  getIdpPlan(planId.value).then((d) => { detail.value = d }).catch(() => { /* 忽略，下次操作再刷新 */ })
 }
 
 onMounted(load)

@@ -41,19 +41,20 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
- * IDP 填写流转实现（接口 4~8 + 撤回/驳回）。
+ * IDP 填写流转实现（接口 4~8 + 驳回）。
  *
  * <p>角色口径（§5.2）：第一部分/合并/驳回仅限 {@code leader_resource_id} 本人
  * （不是 HR——T1/T3 明确「仅限上级」）；草稿按 author_role（1 本人/2 上级）各归各。
  * 全部写操作服务层校验 + 同事务写 {@code uf_idp_log}。</p>
  *
  * <p>留痕双轨（D2）：草稿快照存 {@code detail_json}（对比回放用），
- * 动作时间线存 log；撤回次数不落新列——从 log 数「撤回草稿」动作数得出，
- * 驳回（R9）后新一轮重新计时天然成立。</p>
+ * 动作时间线存 log。2026-12-30 起 R8 撤回废除——合并前（状态 1/2）双方草稿
+ * 就地可编辑（saveDraftItem 写回正式快照），「撤回」不再需要。</p>
  */
 @Slf4j
 @Service
@@ -287,7 +288,6 @@ public class IdpFillServiceImpl implements IdpFillService {
                     g.setItems(parseDraftItems(c.getDetailJson()));
                     return g;
                 }).toList());
-        vo.setWithdrawUsed(withdrawCount(planId, role) > 0);
 
         // 填写基础信息：能力项清单来自第一部分（双方共用同一份）
         vo.setPlanItems(planItemMapper.selectList(new LambdaQueryWrapper<IdpPlanItem>()
@@ -354,7 +354,12 @@ public class IdpFillServiceImpl implements IdpFillService {
         LoginUser user = requireLogin();
         IdpPlan plan = requirePlan(planId);
         int role = resolveDraftRole(plan, user);
-        requireStatus(plan, IdpPlanServiceImpl.ST_BOTH_FILLING, "发展计划草稿");
+        // 2026-12-30 放开：待合并也允许重新提交（覆盖更新）——就地改完不必撤回重走流程
+        Integer st = plan.getStatus();
+        if (st == null || (st != IdpPlanServiceImpl.ST_BOTH_FILLING && st != IdpPlanServiceImpl.ST_MERGING)) {
+            throw new BusinessException(IdpPlanServiceImpl.ERR_STATE_ILLEGAL,
+                    "只有「双方填写中」或「待合并」状态可以提交发展计划草稿");
+        }
 
         validateDraftItems(req.getItems());
         validateDueDatesInPeriod(plan, req.getItems().stream()
@@ -414,7 +419,12 @@ public class IdpFillServiceImpl implements IdpFillService {
         LoginUser user = requireLogin();
         IdpPlan plan = requirePlan(planId);
         int role = resolveDraftRole(plan, user);
-        requireStatus(plan, IdpPlanServiceImpl.ST_BOTH_FILLING, "暂存");
+        // 2026-12-30 放开：待合并下也能暂存（就地编辑共用同一暂存通道）
+        Integer st = plan.getStatus();
+        if (st == null || (st != IdpPlanServiceImpl.ST_BOTH_FILLING && st != IdpPlanServiceImpl.ST_MERGING)) {
+            throw new BusinessException(IdpPlanServiceImpl.ERR_STATE_ILLEGAL,
+                    "只有「双方填写中」或「待合并」状态可以暂存");
+        }
 
         IdpPlanItem planItem = planItemMapper.selectOne(new LambdaQueryWrapper<IdpPlanItem>()
                 .eq(IdpPlanItem::getPlanId, planId)
@@ -528,63 +538,75 @@ public class IdpFillServiceImpl implements IdpFillService {
         }
     }
 
-    // ================================================================ 撤回（R8）
+    // ================================================================ 就地保存（2026-12-30，R8 撤回废除）
 
+    /**
+     * 合并前直接改自己已提交的内容（2026-12-30 用户定「修改就是内容可编辑，不是按钮」）：
+     * 双方填写对比视图/填写页上自己一侧就地编辑，防抖后调本接口——写回正式草稿
+     * （detail_json 内按「能力项 × 类别」块覆盖）并刷新提交时间。R8「撤回限一次」同日废除：
+     * 自由编辑后撤回没有存在意义。
+     *
+     * <p>与 {@link #cacheDraftItem} 的区别：暂存写 uf_idp_draft_cache（半成品区），
+     * 本接口写 uf_idp_draft（正式快照）——合并页/详情页/终稿合并读的都是后者，
+     * 改完即对上级合并页生效。状态推进不看本接口（T2 只由正式提交触发，
+     * 已提交方就地保存不会重复触发状态机）。</p>
+     */
     @Override
     @Transactional(rollbackFor = Exception.class)
-    public void withdrawDraft(Long planId) {
+    public LocalDateTime saveDraftItem(Long planId, IdpFillDTO.DraftCacheRequest req) {
         LoginUser user = requireLogin();
         IdpPlan plan = requirePlan(planId);
         int role = resolveDraftRole(plan, user);
-        // 2026-12-29 放开：待合并（双方都已提交）也允许撤回自己的草稿改完重交——
-        // 修改入口在进度监控「双方填写」节点；每轮一次的 R8 额度不变。
         Integer st = plan.getStatus();
         if (st == null || (st != IdpPlanServiceImpl.ST_BOTH_FILLING && st != IdpPlanServiceImpl.ST_MERGING)) {
             throw new BusinessException(IdpPlanServiceImpl.ERR_STATE_ILLEGAL,
-                    "只有「双方填写中」或「待合并」状态可以撤回重新编辑");
+                    "只有「双方填写中」或「待合并」状态可以直接修改自己的内容");
         }
-
         IdpDraft draft = draftMapper.selectOne(new LambdaQueryWrapper<IdpDraft>()
                 .eq(IdpDraft::getPlanId, planId)
                 .eq(IdpDraft::getAuthorRole, role));
         if (draft == null) {
-            throw new BusinessException(IdpPlanServiceImpl.ERR_STATE_ILLEGAL, "您还没有提交过发展计划草稿");
+            throw new BusinessException(IdpPlanServiceImpl.ERR_STATE_ILLEGAL,
+                    "您还没有提交过发展计划，请先从「去填写」提交后再改");
         }
-        if (withdrawCount(planId, role) > 0) {
-            throw new BusinessException(IdpPlanServiceImpl.ERR_STATE_ILLEGAL, "撤回限一次，本轮已使用");
-        }
-        // 撤回 = 删除快照回到「未提交」；留痕靠 log（R8）。删除而非清空：UI 上「未提交」
-        // 与「提交后撤回」的填写页没有区别，保留行反而要额外维护一个空快照态。
-        draftMapper.deleteById(draft.getId());
-        writeLog(planId, "撤回草稿", user.resourceId(),
-                (role == ROLE_SELF ? "培养对象" : "直接上级") + "撤回已提交的发展计划草稿，重新编辑");
 
-        // T2 反向：若对方也已提交导致计划已到 2，撤回把状态拉回 1（仍处 1 则保持）；
-        // 2026-12-29 起状态 2 也允许撤回，拉回 1 时通知对方——他的「去合并」待办已失效
-        int pulled = jdbc.update("UPDATE uf_idp_plan SET status = 1, update_time = SYSDATETIME()"
-                + " WHERE id = ? AND status = 2", planId);
-        if (pulled > 0) {
-            notify(plan, role == ROLE_SELF ? plan.getLeaderResourceId() : plan.getResourceId(),
-                    role == ROLE_SELF ? ROLE_LEADER : ROLE_SELF,
-                    "「" + plan.getPlanName() + "」的"
-                            + (role == ROLE_SELF ? "培养对象" : "直接上级")
-                            + "已撤回草稿重新编辑，合并暂缓，待其重新提交后再合并。",
-                    "/idp/plans/" + planId, "/m/idp/plan/" + planId);
+        IdpPlanItem planItem = planItemMapper.selectOne(new LambdaQueryWrapper<IdpPlanItem>()
+                .eq(IdpPlanItem::getPlanId, planId)
+                .eq(IdpPlanItem::getItemId, req.getItemId()));
+        if (planItem == null) {
+            throw new BusinessException(400, "能力项不属于本计划，请刷新页面后重试");
         }
-    }
+        List<IdpFillDTO.DraftItem> items = req.getItems();
+        for (IdpFillDTO.DraftItem it : items) {
+            if (it == null || it.getCategory() == null || it.getCategory() < 1 || it.getCategory() > 3) {
+                throw new BusinessException(400, "培养类别非法（1 在岗历练 / 2 他人辅导 / 3 课堂学习）");
+            }
+            if (it.getOwnerIds() != null && !it.getOwnerIds().isEmpty()) {
+                try {
+                    IdpOwnerIds.format(it.getOwnerIds());
+                } catch (IdpOwnerIds.OwnerIdsFormatException e) {
+                    throw new BusinessException(400, e.getMessage());
+                }
+            }
+            it.setItemId(planItem.getItemId());
+            it.setItemName(planItem.getItemName());
+            it.setTargetLevelName(planItem.getTargetLevelName());
+        }
 
-    /** 撤回次数：从 log 数动作（R8「驳回后重新计」由此天然成立） */
-    private int withdrawCount(Long planId, int role) {
-        IdpPlan plan = planMapper.selectById(planId);
-        // draft 行撤回时已删，不能用 author_resource_id 反查——角色到人从主表推。
-        // 只数最近一次驳回之后的（R9：驳回=新一轮填写，撤回次数重新计）。
-        Long actorId = role == ROLE_SELF ? plan.getResourceId() : plan.getLeaderResourceId();
-        Integer count = jdbc.queryForObject(
-                "SELECT COUNT(*) FROM uf_idp_log WHERE plan_id = ? AND action = '撤回草稿' AND actor_id = ?"
-                        + " AND id > COALESCE((SELECT MAX(id) FROM uf_idp_log"
-                        + " WHERE plan_id = ? AND action = '驳回'), 0)",
-                Integer.class, planId, actorId, planId);
-        return count == null ? 0 : count;
+        // 该类别（按 itemId+category）整组覆盖、其余行保留：
+        // 就地编辑按「能力项 × 类别」块修改，同块旧行删掉、新行追加；别的块不动。
+        List<IdpFillDTO.DraftItem> oldAll = fromJson(draft.getDetailJson());
+        Set<Integer> touchedCats = items.stream().map(IdpFillDTO.DraftItem::getCategory)
+                .collect(java.util.stream.Collectors.toSet());
+        List<IdpFillDTO.DraftItem> kept = oldAll.stream()
+                .filter(it -> !(Objects.equals(it.getItemId(), req.getItemId())
+                        && touchedCats.contains(it.getCategory())))
+                .collect(Collectors.toList());
+        kept.addAll(items);
+        draft.setDetailJson(toJson(kept));
+        draft.setSubmitTime(LocalDateTime.now());
+        draftMapper.updateById(draft);
+        return draft.getSubmitTime();
     }
 
     // ================================================================ 驳回（R9）

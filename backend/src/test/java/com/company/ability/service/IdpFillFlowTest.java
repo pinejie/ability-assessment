@@ -28,10 +28,11 @@ import java.util.Set;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * IDP 第二批测试：填写流转（接口 4~8 + 撤回 R8 / 驳回 R9）。
+ * IDP 第二批测试：填写流转（接口 4~8 + 就地保存 / 驳回 R9）。
  *
  * <p>与发起测试同一套断言哲学：「闸门顺序与闸门内容」——每个拒绝断言错误码、
- * 且不留半个快照行；正向用例断言状态机推进 + 留痕（log）+ 推送。</p>
+ * 且不留半个快照行；正向用例断言状态机推进 + 留痕（log）+ 推送。
+ * R8 撤回 2026-12-30 废除（合并前就地可编辑），原撤回用例同步下线。</p>
  */
 @SpringBootTest
 @ActiveProfiles("test")
@@ -553,50 +554,139 @@ class IdpFillFlowTest {
                 Long.class);
     }
 
-    // ================================================================ 撤回（R8）
+    // ================================================================ 就地保存（2026-12-30，R8 撤回废除）
 
     @Test
-    @DisplayName("撤回：删自己的快照回未提交态，留痕；限一次")
-    void withdrawOnce() {
+    @DisplayName("就地保存：双方填写中已提交的一方，可改自己某能力项的行——写回正式快照并刷新提交时间")
+    void saveDraftItemOverwritesItemRows() {
         advanceToBothFilling();
         PaTestData.loginAs(SELF, "zhangbc");
         fillService.submitDraft(planId, selfDraftReq());
-        fillService.withdrawDraft(planId);
 
-        assertEquals(0, count("SELECT COUNT(*) FROM uf_idp_draft WHERE plan_id = " + planId
-                + " AND author_role = 1"));
-        assertEquals(1, count("SELECT COUNT(*) FROM uf_idp_log WHERE plan_id = " + planId
-                + " AND action = '撤回草稿' AND actor_id = " + SELF));
-        // 第二次撤回被拒（没提交过）
-        BusinessException e = assertThrows(BusinessException.class, () -> fillService.withdrawDraft(planId));
-        assertEquals(40902, e.getCode());
+        IdpFillVO.MyDraft before = fillService.myDraft(planId);
+        assertEquals(1, before.getItems().size());
+
+        // 同能力项整组换成 2 行
+        IdpFillDTO.DraftCacheRequest save = new IdpFillDTO.DraftCacheRequest();
+        save.setItemId(before.getItems().get(0).getItemId());
+        IdpFillDTO.DraftItem row = new IdpFillDTO.DraftItem();
+        row.setItemId(save.getItemId());
+        row.setItemName(before.getItems().get(0).getItemName());
+        row.setCategory(1);
+        row.setContent("就地改过的内容");
+        row.setMeasure("改过的衡量标准");
+        row.setDueDate(LocalDate.of(2026, 6, 30));
+        row.setOwnerIds(List.of(OWNER_A));
+        save.setItems(List.of(row));
+        LocalDateTime saved = fillService.saveDraftItem(planId, save);
+        assertNotNull(saved);
+
+        IdpFillVO.MyDraft after = fillService.myDraft(planId);
+        assertEquals(1, after.getItems().size(), "同能力项整组覆盖，不是追加");
+        assertEquals("就地改过的内容", after.getItems().get(0).getContent());
+        // H2/H2 兼容模式下 TIMESTAMP 截断纳秒，比较到毫秒
+        assertEquals(saved.truncatedTo(java.time.temporal.ChronoUnit.MILLIS),
+                after.getSubmitTime().truncatedTo(java.time.temporal.ChronoUnit.MILLIS),
+                "提交时间刷新为最后保存时间");
+        // 状态不动、无留痕（就地保存不是流程动作）
+        assertEquals(1, statusOf(planId));
+        assertEquals(0, count("SELECT COUNT(*) FROM uf_idp_log WHERE plan_id = " + planId
+                + " AND action = '撤回草稿'"));
     }
 
     @Test
-    @DisplayName("撤回：已提交后再提交再撤回 → 限一次闸门（R8）")
-    void withdrawLimitedOncePerRound() {
+    @DisplayName("就地保存：只动指定能力项，其他能力项的行不丢")
+    void saveDraftItemKeepsOtherItems() {
         advanceToBothFilling();
         PaTestData.loginAs(SELF, "zhangbc");
-        fillService.submitDraft(planId, selfDraftReq());
-        fillService.withdrawDraft(planId);
-        fillService.submitDraft(planId, selfDraftReq());
-        // 本轮第二次撤回：提交过但次数已用 → 40902
-        BusinessException e = assertThrows(BusinessException.class, () -> fillService.withdrawDraft(planId));
-        assertEquals(40902, e.getCode());
-        assertEquals("撤回限一次，本轮已使用", e.getMessage());
+        // 两行不同类别（同能力项）：改成只覆盖其中一类，另一类行保留
+        IdpFillDTO.DraftRequest twoCats = selfDraftReq();
+        IdpFillDTO.DraftItem extra = new IdpFillDTO.DraftItem();
+        IdpFillDTO.DraftItem base = twoCats.getItems().get(0);
+        extra.setItemId(base.getItemId());
+        extra.setItemName(base.getItemName());
+        extra.setTargetLevelName(base.getTargetLevelName());
+        extra.setCategory(2);
+        extra.setContent("他人辅导的行动");
+        extra.setMeasure("衡量");
+        extra.setDueDate(LocalDate.of(2026, 6, 30));
+        extra.setOwnerIds(List.of(OWNER_A));
+        twoCats.setItems(List.of(base, extra));
+        fillService.submitDraft(planId, twoCats);
+
+        IdpFillVO.MyDraft before = fillService.myDraft(planId);
+        assertEquals(2, before.getItems().size());
+
+        // 只覆盖类别 2 的行
+        IdpFillDTO.DraftCacheRequest save = new IdpFillDTO.DraftCacheRequest();
+        save.setItemId(base.getItemId());
+        IdpFillDTO.DraftItem row = new IdpFillDTO.DraftItem();
+        row.setItemId(base.getItemId());
+        row.setItemName(base.getItemName());
+        row.setCategory(2);
+        row.setContent("他人辅导改后");
+        row.setMeasure("衡量");
+        row.setDueDate(LocalDate.of(2026, 6, 30));
+        row.setOwnerIds(List.of(OWNER_A));
+        save.setItems(List.of(row));
+        fillService.saveDraftItem(planId, save);
+
+        IdpFillVO.MyDraft after = fillService.myDraft(planId);
+        assertEquals(2, after.getItems().size(), "类别 1 的行保留");
+        assertEquals("他人辅导改后", after.getItems().stream()
+                .filter(i -> i.getCategory() == 2).findFirst().orElseThrow().getContent());
     }
 
     @Test
-    @DisplayName("撤回：待合并也可撤回自己的草稿（2026-12-29 放开）→ 状态回 1，额度用尽后不可再撤")
-    void withdrawBlockedInMerging() {
+    @DisplayName("就地保存：待合并也可改；改完上级合并页看到的是最新内容")
+    void saveDraftItemVisibleInMerging() {
         advanceToMerging();
         PaTestData.loginAs(SELF, "zhangbc");
-        // 待合并撤回：成功，状态回 1
-        fillService.withdrawDraft(planId);
-        assertEquals(1, statusOf(planId));
-        // R8 每轮一次：额度已用 → 再撤 40902
-        BusinessException e = assertThrows(BusinessException.class, () -> fillService.withdrawDraft(planId));
-        assertEquals(40902, e.getCode());
+        IdpFillVO.MyDraft mine = fillService.myDraft(planId);
+        IdpFillDTO.DraftCacheRequest save = new IdpFillDTO.DraftCacheRequest();
+        save.setItemId(mine.getItems().get(0).getItemId());
+        IdpFillDTO.DraftItem row = new IdpFillDTO.DraftItem();
+        row.setItemId(save.getItemId());
+        row.setItemName(mine.getItems().get(0).getItemName());
+        row.setCategory(1);
+        row.setContent("待合并下就地改");
+        row.setMeasure("衡量");
+        row.setDueDate(LocalDate.of(2026, 6, 30));
+        row.setOwnerIds(List.of(OWNER_A));
+        save.setItems(List.of(row));
+        fillService.saveDraftItem(planId, save);
+
+        // 状态仍是 2，不退回 1
+        assertEquals(2, statusOf(planId));
+        // 上级合并页读到最新内容
+        PaTestData.loginAs(LEADER, "u" + LEADER);
+        IdpFillVO.MergeView view = fillService.mergeView(planId);
+        assertTrue(view.getSelfItems().stream().anyMatch(i -> "待合并下就地改".equals(i.getContent())));
+    }
+
+    @Test
+    @DisplayName("就地保存：没提交过的人先去填写（40902）；状态 3 执行中不可改")
+    void saveDraftItemGated() {
+        // ① 没提交过
+        advanceToBothFilling();
+        PaTestData.loginAs(SELF, "zhangbc");
+        IdpFillDTO.DraftCacheRequest save = new IdpFillDTO.DraftCacheRequest();
+        save.setItemId(paItemId);
+        save.setItems(List.of());
+        BusinessException e1 = assertThrows(BusinessException.class,
+                () -> fillService.saveDraftItem(planId, save));
+        assertEquals(40902, e1.getCode());
+
+        // ② 合并生效（状态 3）后不可改
+        PaTestData.loginAs(SELF, "zhangbc");
+        fillService.submitDraft(planId, selfDraftReq());
+        PaTestData.loginAs(LEADER, "u" + LEADER);
+        fillService.submitDraft(planId, leaderDraftReq());
+        fillService.merge(planId, mergeReq());
+        PaTestData.loginAs(SELF, "zhangbc");
+        BusinessException e2 = assertThrows(BusinessException.class,
+                () -> fillService.saveDraftItem(planId, save));
+        assertEquals(40902, e2.getCode());
     }
 
     // ================================================================ 驳回（R9）
@@ -629,22 +719,23 @@ class IdpFillFlowTest {
     }
 
     @Test
-    @DisplayName("驳回后新一轮：撤回次数重新计（R8/R9 联动）")
-    void withdrawCountResetsAfterReject() {
+    @DisplayName("驳回回双方填写中：原快照保留，本人重新提交照常覆盖（R9 流转不受就地保存影响）")
+    void rejectRoundFlowStillWorks() {
         advanceToBothFilling();
         PaTestData.loginAs(SELF, "zhangbc");
-        fillService.submitDraft(planId, selfDraftReq());
-        fillService.withdrawDraft(planId);
         fillService.submitDraft(planId, selfDraftReq());
         PaTestData.loginAs(LEADER, "u" + LEADER);
         fillService.submitDraft(planId, leaderDraftReq());
         // 驳回 → 新一轮
         fillService.reject(planId, rejectReq("重写"));
+        assertEquals(1, statusOf(planId));
         PaTestData.loginAs(SELF, "zhangbc");
-        // 新一轮：本轮撤回次数已重新计 → 撤回可用
-        fillService.withdrawDraft(planId);
-        assertEquals(0, count("SELECT COUNT(*) FROM uf_idp_draft WHERE plan_id = " + planId
+        // 原快照保留供重填（R9 口径不变）
+        assertEquals(1, count("SELECT COUNT(*) FROM uf_idp_draft WHERE plan_id = " + planId
                 + " AND author_role = 1"));
+        fillService.submitDraft(planId, selfDraftReq());
+        assertEquals(1, count("SELECT COUNT(*) FROM uf_idp_draft WHERE plan_id = " + planId
+                + " AND author_role = 1"), "重复提交覆盖更新，不新增行");
     }
 
     // ================================================================ 接口 7：合并页

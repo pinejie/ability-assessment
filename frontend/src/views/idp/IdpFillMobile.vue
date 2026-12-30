@@ -20,22 +20,10 @@
           : '您正在填写上级版本，本人版本将在合并时对比。' }}
       </p>
 
-      <!-- 已提交（未撤回）：锁定回执 -->
-      <template v-if="draft.submitTime && !editing">
-        <div class="m-idp-card m-idp-lock">
-          <p class="m-lock-title">发展计划已提交</p>
-          <p class="m-lock-sub">提交于 {{ fmt(draft.submitTime) }}</p>
-          <p class="m-lock-sub">
-            {{ draft.withdrawUsed ? '撤回已用过，不可再撤回' : '在合并前可撤回一次重新编辑' }}
-          </p>
-          <button v-if="!draft.withdrawUsed" class="m-idp-action is-plain" :disabled="acting"
-                  @click="withdraw">撤回重新编辑</button>
-          <button class="m-idp-action is-plain"
-                  @click="router.replace(`/m/idp/plan/${planId}${maskSelf ? '?maskSelf=1' : ''}`)">
-            返回详情
-          </button>
-        </div>
-      </template>
+      <!-- 已提交：2026-12-30 起合并前内容就地可编辑，不再锁——直接显示编辑表单 -->
+      <p v-if="draft.submitTime" class="m-idp-note m-submitted-tip">
+        发展计划已提交（{{ fmt(draft.submitTime) }}）；合并前可直接修改下方内容，改完重新提交即可。
+      </p>
 
       <!-- 编辑态（2026-12-19 用户定，能力项分组版）：按能力项分组，组标题带当前等级 → 目标等级；
            每个能力项下固定三条数据（在岗历练/他人辅导/课堂学习）；每条数据字段带 label；
@@ -162,7 +150,7 @@
         </div>
 
         <button class="m-idp-action is-primary" :disabled="submitting || !rows.length" @click="submit">
-          {{ submitting ? '提交中…' : '提交发展计划' }}
+          {{ submitting ? '提交中…' : (draft?.submitTime ? '重新提交' : '提交发展计划') }}
         </button>
         <p class="m-idp-note">一行一条行动，衡量标准/责任人/计划完成时间按条各填；双方提交后自动进入合并。</p>
       </template>
@@ -184,7 +172,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import request from '@/utils/request'
-import { cacheIdpDraftItem, getIdpMyDraft, submitIdpDraft, withdrawIdpDraft } from '@/api/idp'
+import { cacheIdpDraftItem, getIdpMyDraft, submitIdpDraft } from '@/api/idp'
 import { vAutosize } from '@/utils/autosizeTextarea'
 import type { IdpDraftCacheItemRequest, IdpMyDraft } from '@/types/idp'
 
@@ -211,14 +199,11 @@ const route = useRoute()
 const router = useRouter()
 const planId = computed(() => Number(route.params.id))
 /** 我的发展链路进来的脱敏口径（2026-12-15）：回详情时原样带回；菜单/推送进来则无 */
-const maskSelf = computed(() => route.query.maskSelf === '1')
 
 const loading = ref(true)
 const draft = ref<IdpMyDraft | null>(null)
 const rows = ref<EditRow[]>([])
-const editing = ref(false)
 const submitting = ref(false)
-const acting = ref(false)
 /** 校验未过的明细行（key 集合）：行内缺格输入框标红 */
 const missingFields = ref<Set<number>>(new Set())
 /** 折叠起来的能力项（itemId 集合）：手风琴——同一时间最多展开一个，默认展开第一个未填完的 */
@@ -467,7 +452,6 @@ const load = async () => {
   loading.value = true
   try {
     const d = await getIdpMyDraft(planId.value)
-    editing.value = false
     hydrate(d)
     draft.value = d
   } finally {
@@ -549,19 +533,6 @@ onBeforeUnmount(() => {
 })
 
 onMounted(load)
-
-const withdraw = async () => {
-  acting.value = true
-  try {
-    await withdrawIdpDraft(planId.value)
-    ElMessage.success('已撤回，可重新编辑')
-    editing.value = true
-    autosaveStopped = false
-    for (const id of new Set(rows.value.map(r => r.itemId))) lastSavedSig.set(id, sigOf(id))
-  } finally {
-    acting.value = false
-  }
-}
 
 const submit = async () => {
   if (!rows.value.length) {
@@ -1141,24 +1112,9 @@ const hmOf = (s?: string) => {
   margin: 0;
   text-align: center;
 }
-/* 提交锁定回执 */
-.m-idp-lock {
-  text-align: center;
-  padding: 24px 14px;
-}
-.m-lock-title {
-  font-size: 16px;
-  font-weight: 600;
-  margin: 0 0 8px;
-  color: var(--color-text, #1d2129);
-}
-.m-lock-sub {
-  font-size: 13px;
-  color: var(--color-text-secondary, #4e5969);
-  margin: 0 0 4px;
-}
-.m-idp-lock .m-idp-action {
-  margin: 10px 0 0;
+/* 已提交提示（2026-12-30 起不锁定，就地可编辑） */
+.m-submitted-tip {
+  color: #1d8348;
 }
 .m-idp-empty {
   text-align: center;

@@ -18,22 +18,18 @@
         </p>
       </div>
 
-      <!-- 已提交（未撤回）：锁定回执 -->
-      <el-result
-        v-if="draft.submitTime && !editing"
-        icon="success"
-        title="发展计划已提交"
-        :sub-title="`提交于 ${fmt(draft.submitTime)}；${draft.withdrawUsed ? '撤回已用过，不可再撤回' : '在合并前可撤回一次重新编辑'}`"
-      >
-        <template #extra>
-          <el-button v-if="!draft.withdrawUsed" :loading="acting" @click="withdraw">
-            撤回重新编辑
-          </el-button>
-          <el-button @click="router.replace(`/idp/plans/${planId}`)">返回详情</el-button>
-        </template>
-      </el-result>
+      <!-- 已提交：2026-12-30 起合并前内容就地可编辑，不再有「锁定回执+撤回」——直接进编辑表格，
+           按钮变「重新提交」（重复提交覆盖更新，双方齐仍自动进合并） -->
+      <el-alert
+        v-if="draft.submitTime"
+        type="success"
+        :closable="false"
+        show-icon
+        class="idp-ft-submitted-alert"
+        :title="`发展计划已提交（${fmt(draft.submitTime)}）；合并前可直接修改下方内容，改完重新提交即可`"
+      />
 
-      <!-- 编辑态（2026-12-25 一对一版）：
+      <!-- 编辑态（2026-12-25 一对一版；2026-12-30 起已提交不再锁——合并前直接可改可重交）：
            一行 = 一条具体行动/学习内容，每行各带 衡量标准/责任人/计划完成时间（复盘与状态也按行独立）；
            能力项 × 721类别 下可加多条行动行（+ 添加行动行）。 -->
       <template v-else>
@@ -145,7 +141,7 @@
 
         <div class="idp-ft-actions">
           <el-button type="primary" :loading="submitting" :disabled="!rows.length" @click="submit">
-            提交发展计划
+            {{ draft?.submitTime ? '重新提交' : '提交发展计划' }}
           </el-button>
           <span class="idp-ft-save-state" :class="{ 'is-failed': saveFailedCount > 0 }">
             {{ saveStateText }}
@@ -169,7 +165,8 @@
  * 「具体行动/学习内容」是子明细（每条一个 1~4 行自动长高文本框，可增删，至少 1 条）；
  * 衡量标准、责任人、计划完成时间必填。
  *
- * 数据、暂存、提交与旧页完全同口径（同一批接口：接口 5 读取 / 接口 6 提交 + 暂存 / R8 撤回）。
+ * 数据、暂存、提交与旧页完全同口径（同一批接口：接口 5 读取 / 接口 6 提交 + 暂存；
+ * 2026-12-30 起 R8 撤回废除——已提交的合并前直接改 + 重新提交）。
  */
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -177,7 +174,7 @@ import { ElMessage } from 'element-plus'
 import { Plus } from '@element-plus/icons-vue'
 import PaBackLink from '@/components/PaBackLink.vue'
 import IdpOwnerSearch, { type IdpOwnerPicked } from '@/components/idp/IdpOwnerSearch.vue'
-import { cacheIdpDraftItem, getIdpMyDraft, submitIdpDraft, withdrawIdpDraft } from '@/api/idp'
+import { cacheIdpDraftItem, getIdpMyDraft, submitIdpDraft } from '@/api/idp'
 import type { IdpDraftCacheItemRequest, IdpMyDraft } from '@/types/idp'
 
 const CAT_NAMES: Record<number, string> = { 1: '在岗历练 (A)', 2: '他人辅导 (B)', 3: '课堂学习 (C)' }
@@ -204,9 +201,7 @@ const planId = computed(() => Number(route.params.id))
 const loading = ref(false)
 const draft = ref<IdpMyDraft | null>(null)
 const rows = ref<EditRow[]>([])
-const editing = ref(false)
 const submitting = ref(false)
-const acting = ref(false)
 /** 校验未过的明细行（key 集合）：行内缺格输入框标红 */
 const missingFields = ref<Set<number>>(new Set())
 /** 能力项级暂存：最近保存时间（itemId → HH:mm），从 myDraft.caches 回显 */
@@ -435,7 +430,6 @@ const load = async () => {
   loading.value = true
   try {
     const d = await getIdpMyDraft(planId.value)
-    editing.value = false
     hydrate(d)
     draft.value = d
   } finally {
@@ -525,19 +519,6 @@ onBeforeUnmount(() => {
 
 onMounted(load)
 
-const withdraw = async () => {
-  acting.value = true
-  try {
-    await withdrawIdpDraft(planId.value)
-    ElMessage.success('已撤回，可重新编辑')
-    editing.value = true
-    autosaveStopped = false
-    for (const id of new Set(rows.value.map(r => r.itemId))) lastSavedSig.set(id, sigOf(id))
-  } finally {
-    acting.value = false
-  }
-}
-
 const submit = async () => {
   if (!rows.value.length) {
     ElMessage.warning('尚未选择能力项，无法提交发展计划')
@@ -606,6 +587,9 @@ const hmOf = (s?: string) => {
 }
 .idp-ft-head {
   margin-bottom: 14px;
+}
+.idp-ft-submitted-alert {
+  margin-bottom: 12px;
 }
 .idp-ft-title {
   font-size: 20px;

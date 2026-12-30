@@ -20,10 +20,8 @@ public final class IdpFillVO {
         private Long planId;
         /** 1 本人 / 2 上级 */
         private Integer authorRole;
-        /** null = 还没提交过（可编辑新填）；非 null = 已提交（撤回后同样可再编辑） */
+        /** null = 还没提交过（可编辑新填）；非 null = 已提交（合并前仍可直接改，2026-12-30 起） */
         private LocalDateTime submitTime;
-        /** 撤回是否还可用（R8：每人限一次，驳回后重新计） */
-        private Boolean withdrawUsed;
         /** 本方草稿明细（未提交过为空列表） */
         private List<DraftItemRow> items;
         /** 能力项级暂存（接口 6 附加，2026-12-19）：每个能力项一条，前端回填优先于草稿 */

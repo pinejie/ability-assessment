@@ -42,7 +42,7 @@ public class IdpFillController {
         return Result.success(fillService.myDraft(id));
     }
 
-    @Operation(summary = "提交发展计划草稿（本人/上级，双方齐自动进入合并）")
+    @Operation(summary = "提交发展计划草稿（本人/上级，双方齐自动进入合并；待合并下重新提交=覆盖）")
     @PostMapping("/{id}/draft")
     public Result<Void> submitDraft(@PathVariable Long id, @Valid @RequestBody IdpFillDTO.DraftRequest req) {
         fillService.submitDraft(id, req);
@@ -56,11 +56,11 @@ public class IdpFillController {
         return Result.success("已保存本项", fillService.cacheDraftItem(id, req));
     }
 
-    @Operation(summary = "撤回草稿（R8：每人限一次，仅双方填写中）")
-    @PostMapping("/{id}/draft/withdraw")
-    public Result<Void> withdrawDraft(@PathVariable Long id) {
-        fillService.withdrawDraft(id);
-        return Result.success("已撤回，可重新编辑", null);
+    @Operation(summary = "就地保存已提交草稿的某能力项（合并前双方可直接改自己的内容，自动保存）")
+    @PostMapping("/{id}/draft/save-item")
+    public Result<java.time.LocalDateTime> saveDraftItem(@PathVariable Long id,
+                                                        @Valid @RequestBody IdpFillDTO.DraftCacheRequest req) {
+        return Result.success("已保存", fillService.saveDraftItem(id, req));
     }
 
     @Operation(summary = "驳回（上级，待合并 → 双方填写中）")

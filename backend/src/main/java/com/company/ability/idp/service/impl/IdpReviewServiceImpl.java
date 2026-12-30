@@ -952,22 +952,25 @@ public class IdpReviewServiceImpl implements IdpReviewService {
             }
         }
 
-        // ③ 总进度 +1/N（进度推进唯一触发点就是复盘提交，与单条任务完成与否无关）
-        int total = plan.getTotalPeriodCount() == null ? 0 : plan.getTotalPeriodCount();
-        int done = plan.getDonePeriodCount() == null ? 0 : plan.getDonePeriodCount();
-        int newDone = done + 1;
-        BigDecimal progress = total > 0
-                ? BigDecimal.valueOf(newDone * 100L).divide(BigDecimal.valueOf(total), 2, RoundingMode.HALF_UP)
-                : BigDecimal.ZERO;
-        jdbc.update("UPDATE uf_idp_plan SET done_period_count = ?, total_progress = ?,"
-                        + " update_time = SYSDATETIME() WHERE id = ?", newDone, progress, planId);
-
-        // ④ 区间行：置已复盘 + 落逾期判定（提交时间 vs 截止，固化）
+        // ③④ 顺序说明：先把本区间置已复盘，再按「已复盘区间数」现算总进度——
+        //    旧 done+1 累加在重复提交/回滚窗口下会虚增（2026-12-29 修：王国栋计划被同一区间
+        //    连提 6 次，进度累到 9/12 而真实复盘只有 3 期）。现算含本区间，天然幂等。
         jdbc.update("UPDATE uf_idp_review_period SET status = ?, overdue = ? WHERE id = ? AND status = ?",
                 P_REVIEWED,
                 period.getReviewDeadline() != null
                         && now.toLocalDate().isAfter(period.getReviewDeadline()) ? 1 : 0,
                 period.getId(), P_NOT_REVIEWED);
+
+        int total = plan.getTotalPeriodCount() == null ? 0 : plan.getTotalPeriodCount();
+        Integer reviewed = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM uf_idp_review_period WHERE plan_id = ? AND status = ?",
+                Integer.class, planId, P_REVIEWED);
+        int newDone = reviewed == null ? 0 : reviewed;
+        BigDecimal progress = total > 0
+                ? BigDecimal.valueOf(newDone * 100L).divide(BigDecimal.valueOf(total), 2, RoundingMode.HALF_UP)
+                : BigDecimal.ZERO;
+        jdbc.update("UPDATE uf_idp_plan SET done_period_count = ?, total_progress = ?,"
+                        + " update_time = SYSDATETIME() WHERE id = ?", newDone, progress, planId);
 
         // ⑤ 结束判定：末区间复盘 = 周期到（end_type=1）；
         //    全部批次任务完成 = 提前完成（end_type=2）

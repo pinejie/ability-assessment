@@ -178,8 +178,8 @@
         双方已填内容保留在系统里但计划不再流转；撤回原因将以通知发送给培养对象与直接上级。
       </el-alert>
       <p class="idp-urge-plan">{{ voidPlan?.planName }}</p>
-      <el-input v-model="voidReason" type="textarea" :rows="3" maxlength="200"
-                placeholder="请填写撤回原因（必填，5-200 字，将通知本人与上级）" />
+      <el-input v-model="voidReason" type="textarea" :rows="3"
+                placeholder="请填写撤回原因（必填，不限字数，将通知本人与上级）" />
       <template #footer>
         <el-button @click="voidVisible = false">取消</el-button>
         <el-button type="danger" :loading="voiding" :disabled="!canVoid" @click="doVoid">
@@ -275,10 +275,7 @@ const voidVisible = ref(false)
 const voidPlan = ref<IdpPlanRow | null>(null)
 const voidReason = ref('')
 const voiding = ref(false)
-const canVoid = computed(() => {
-  const r = voidReason.value.trim()
-  return r.length >= 5 && r.length <= 200
-})
+const canVoid = computed(() => voidReason.value.trim().length > 0)
 
 const load = async () => {
   loading.value = true

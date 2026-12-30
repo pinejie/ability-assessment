@@ -97,8 +97,8 @@
         <h3>撤回计划</h3>
         <p class="m-idp-sheet-warn">撤回后计划作废，不可恢复。双方已填内容保留在系统里但计划不再流转；撤回原因将以通知发送给培养对象与直接上级。</p>
         <p class="m-idp-sheet-plan">{{ voidPlan?.planName }}</p>
-        <textarea v-model="voidReason" class="m-idp-sheet-input" rows="3" maxlength="200"
-                  placeholder="请填写撤回原因（必填，5-200 字）" />
+        <textarea v-model="voidReason" class="m-idp-sheet-input" rows="3"
+                  placeholder="请填写撤回原因（必填，不限字数）" />
         <div class="m-idp-sheet-foot">
           <button class="m-idp-sheet-btn" @click="voidVisible = false">取消</button>
           <button class="m-idp-sheet-btn is-danger" :disabled="!canVoid || voiding" @click="doVoid">
@@ -208,12 +208,12 @@ const mReload = () => {
 
 const goPlan = (p: IdpPlanRow) => router.push(`/m/idp/plan/${p.id}`)
 
-// ---------------- 撤回（=作废+通知，原因必填 5-200 字） ----------------
+// ---------------- 撤回（=作废+通知，原因必填不限字数） ----------------
 const voidVisible = ref(false)
 const voidPlan = ref<IdpPlanRow | null>(null)
 const voidReason = ref('')
 const voiding = ref(false)
-const canVoid = computed(() => voidReason.value.trim().length >= 5)
+const canVoid = computed(() => voidReason.value.trim().length > 0)
 
 const openVoid = (p: IdpPlanRow) => {
   voidPlan.value = p

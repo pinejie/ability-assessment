@@ -24,6 +24,16 @@ systemctl --user status ability-backend     # 已 enable：开机/登录自启�
 # 内部类就会 NoClassDefFoundError（2026-11-22 导入失败的真实现场）。
 # deploy.sh 打包后 cp 到 app.jar.new 再 mv 原子替换，运行中的进程继续持有旧 inode，不受影响。
 # 改 unit 的 ExecStart 前先看这条，别改回 target/ 下那个路径。
+#
+# 发布规矩（2026-12-30 事故后立，deploy.sh 里有机器强制）：
+# 1. 部署只走主工作区 /home/wgd/ws/ability-assessment 的主分支 feat/rater-comment-menu-groups。
+#    worktree 一律禁止部署——它是独立代码副本，产物缺主分支新提交，部署即静默回滚
+#    （2026-12-30 IDP worktree 部署把 SSO 防串号修复从线上抹掉，用户复测「修复无效」实为被覆盖）。
+# 2. 部署前先把当前 worktree 的内容提交并合并进主分支。
+# 3. deploy.sh 的 deploy_guard 三道检查：worktree 拦 / 非主分支拦 / 落后远端拦。
+#    worktree 里的 deploy.sh 已换成转发守卫（提示去主工作区），不要恢复它。
+# 4. 部署后核一眼线上 bundle 含预期标记（如 grep ability-just-authed-v1 frontend/dist/assets/index-*.js），
+#    防「构建了但没部署上」/「部署了旧产物」。
 
 # 打包
 ~/apache-maven-3.9.16/bin/mvn package

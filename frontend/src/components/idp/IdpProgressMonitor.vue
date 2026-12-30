@@ -101,7 +101,12 @@
     <!-- 点节点看详情：tab1 阶段记录 / tab2 具体内容（默认阶段记录） -->
     <div class="idp-node-detail">
       <div class="idp-nd-tabs">
-        <button type="button" class="idp-nd-tab is-content" :class="{ 'is-active': ndTab === 'content' }" @click="ndTab = 'content'">具体内容</button>
+        <!-- 双方填写节点：具体内容拆成 本人稿/上级稿 两 tab（2026-12-30 用户定，版式对齐终稿） -->
+        <template v-if="stageKey === 'fill'">
+          <button type="button" class="idp-nd-tab is-content" :class="{ 'is-active': ndTab === 'self-draft' }" @click="ndTab = 'self-draft'">本人稿</button>
+          <button type="button" class="idp-nd-tab is-content" :class="{ 'is-active': ndTab === 'leader-draft' }" @click="ndTab = 'leader-draft'">上级稿</button>
+        </template>
+        <button v-else type="button" class="idp-nd-tab is-content" :class="{ 'is-active': ndTab === 'content' }" @click="ndTab = 'content'">具体内容</button>
         <button v-if="stageKey === 'merge'" type="button" class="idp-nd-tab is-final" :class="{ 'is-active': ndTab === 'final' }" @click="ndTab = 'final'">终稿</button>
         <button type="button" class="idp-nd-tab is-log" :class="{ 'is-active': ndTab === 'logs' }" @click="ndTab = 'logs'">阶段记录</button>
       </div>
@@ -162,307 +167,135 @@
         </template>
       </template>
       <!-- tab2：该阶段的具体内容 -->
-      <template v-else>
-      <!-- 双方填写：固定本人/上级两列（没提交的一方给占位卡，布局不随提交人数变化） -->
-      <template v-if="stageKey === 'fill'">
-        <!-- 紧凑模式（移动端）：按 大类 → 能力项 分卡，卡内本人/上级两段对照；
-             2026-12-30 起自己一侧就地可编辑（内容/衡量 textarea + 责任人选择 + 日期） -->
+      <template v-else-if="ndTab === 'self-draft' || ndTab === 'leader-draft'">
+        <!-- 双方填写节点两 tab 版式（2026-12-30 用户定）：对齐终稿——PC 用 IdpPlanDetailTable，
+             自己那一侧通过插槽就地编辑（自动保存）；对方侧只读。compact 卡片式对齐终稿卡片 -->
         <template v-if="compact">
-          <p v-if="myRole && editSaveHint" class="idp-nd-save-hint" :class="{ 'is-failed': !!failedCells.size }">{{ editSaveHint }}</p>
-          <div v-for="block in fillCompactBlocks" :key="block.cat" class="idp-nd-cat">
-            <h6 class="idp-nd-cat-title">{{ CAT_NAMES[block.cat] }} ({{ block.cat }})</h6>
-            <div v-for="item in block.items" :key="item.itemName" class="idp-nd-merge-item">
-              <p class="idp-nd-group-title">{{ item.itemName }}</p>
-              <div class="idp-nd-merge-side is-my">
-                <p class="idp-nd-merge-side-label">
-                  本人填写（{{ mergeSlot(1)?.authorName ?? '本人' }}<template v-if="mergeSlot(1)"> · 提交于 {{ fmtTime(mergeSlot(1)!.submitTime) }}</template>）
-                  <em v-if="canEditOwn(1)" class="idp-nd-edit-hint">可直接修改</em>
-                </p>
-                <template v-if="item.myRows.length">
-                  <div v-for="(row, ri) in item.myRows" :key="ri" class="idp-nd-rowcard">
-                    <el-input
-                      v-if="editCellOf(item.itemName, catNoOf(block.cat), ri, 'self', row)"
-                      v-model="editCellOf(item.itemName, catNoOf(block.cat), ri, 'self', row)!.content"
-                      type="textarea"
-                      :autosize="{ minRows: 1, maxRows: 4 }"
-                      maxlength="500"
-                      class="idp-nd-inline-input"
-                      @change="onCellChange(item.itemName, catNoOf(block.cat), ri, 'self')"
-                    />
-                    <p v-else class="idp-nd-rowcard-content">{{ row.content }}</p>
-                    <div class="idp-nd-rowcard-meta">
-                      <template v-if="editCellOf(item.itemName, catNoOf(block.cat), ri, 'self', row)">
-                        <el-input
-                          v-model="editCellOf(item.itemName, catNoOf(block.cat), ri, 'self', row)!.measure"
-                          type="textarea"
-                          :autosize="{ minRows: 1, maxRows: 3 }"
-                          maxlength="200"
-                          class="idp-nd-inline-input"
-                          @change="onCellChange(item.itemName, catNoOf(block.cat), ri, 'self')"
-                        />
-                        <el-date-picker
-                          v-model="editCellOf(item.itemName, catNoOf(block.cat), ri, 'self', row)!.dueDate"
-                          type="date"
-                          value-format="YYYY-MM-DD"
-                          placeholder="完成时间"
-                          style="width: 100%"
-                          @change="onCellChange(item.itemName, catNoOf(block.cat), ri, 'self')"
-                        />
-                        <IdpOwnerSearch
-                          v-model="editCellOf(item.itemName, catNoOf(block.cat), ri, 'self', row)!.owners"
-                          placeholder="责任人（姓名/拼音搜索）"
-                          class="idp-nd-inline-owners"
-                          @update:model-value="onCellChange(item.itemName, catNoOf(block.cat), ri, 'self')"
-                        />
-                      </template>
-                      <template v-else>
-                        <span>衡量标准：{{ row.measure || '—' }}</span>
-                        <span v-if="row.dueDate">完成时间：{{ row.dueDate }}</span>
-                      </template>
+          <p v-if="fillTabCanEdit && editSaveHint" class="idp-nd-save-hint" :class="{ 'is-failed': !!failedCells.size }">{{ editSaveHint }}</p>
+          <template v-if="fillTabBlocks.length">
+            <div v-for="block in fillTabBlocks" :key="block.cat" class="idp-nd-cat">
+              <h6 class="idp-nd-cat-title">{{ CAT_NAMES[block.cat] }} ({{ block.cat }})</h6>
+              <div v-for="item in block.items" :key="item.itemName" class="idp-nd-merge-item">
+                <p class="idp-nd-group-title">{{ item.itemName }}</p>
+                <div class="idp-nd-merge-side idp-nd-merge-side-final">
+                  <template v-if="item.rows.length">
+                    <div v-for="(row, ri) in item.rows" :key="ri" class="idp-nd-rowcard">
+                      <el-input
+                        v-if="fillTabEditCell(item.itemName, catNoOf(block.cat), ri, row)"
+                        v-model="fillTabEditCell(item.itemName, catNoOf(block.cat), ri, row)!.content"
+                        type="textarea"
+                        :autosize="{ minRows: 1, maxRows: 4 }"
+                        maxlength="500"
+                        class="idp-nd-inline-input"
+                        @change="onCellChange(item.itemName, catNoOf(block.cat), ri, fillTabSide)"
+                      />
+                      <p v-else class="idp-nd-rowcard-content">{{ row.content }}</p>
+                      <div class="idp-nd-rowcard-meta">
+                        <template v-if="fillTabEditCell(item.itemName, catNoOf(block.cat), ri, row)">
+                          <el-input
+                            v-model="fillTabEditCell(item.itemName, catNoOf(block.cat), ri, row)!.measure"
+                            type="textarea"
+                            :autosize="{ minRows: 1, maxRows: 3 }"
+                            maxlength="200"
+                            class="idp-nd-inline-input"
+                            @change="onCellChange(item.itemName, catNoOf(block.cat), ri, fillTabSide)"
+                          />
+                          <el-date-picker
+                            v-model="fillTabEditCell(item.itemName, catNoOf(block.cat), ri, row)!.dueDate"
+                            type="date"
+                            value-format="YYYY-MM-DD"
+                            placeholder="完成时间"
+                            style="width: 100%"
+                            @change="onCellChange(item.itemName, catNoOf(block.cat), ri, fillTabSide)"
+                          />
+                          <IdpOwnerSearch
+                            v-model="fillTabEditCell(item.itemName, catNoOf(block.cat), ri, row)!.owners"
+                            placeholder="责任人（姓名/拼音搜索）"
+                            class="idp-nd-inline-owners"
+                            @update:model-value="onCellChange(item.itemName, catNoOf(block.cat), ri, fillTabSide)"
+                          />
+                        </template>
+                        <template v-else>
+                          <span>衡量标准：{{ row.measure || '—' }}</span>
+                          <span v-if="row.dueDate">完成时间：{{ row.dueDate }}</span>
+                        </template>
+                      </div>
+                      <p v-if="!fillTabEditCell(item.itemName, catNoOf(block.cat), ri, row)" class="idp-nd-rowcard-owners">责任人：{{ ownersStr(row) }}</p>
                     </div>
-                    <p v-if="!editCellOf(item.itemName, catNoOf(block.cat), ri, 'self', row)" class="idp-nd-rowcard-owners">责任人：{{ ownersStr(row) }}</p>
-                  </div>
-                </template>
-                <p v-else class="idp-nd-empty">未填写</p>
-              </div>
-              <div class="idp-nd-merge-side is-leader">
-                <p class="idp-nd-merge-side-label">
-                  上级填写（{{ mergeSlot(2)?.authorName ?? '上级' }}<template v-if="mergeSlot(2)"> · 提交于 {{ fmtTime(mergeSlot(2)!.submitTime) }}</template>）
-                  <em v-if="canEditOwn(2)" class="idp-nd-edit-hint">可直接修改</em>
-                </p>
-                <template v-if="item.leaderRows.length">
-                  <div v-for="(row, ri) in item.leaderRows" :key="ri" class="idp-nd-rowcard">
-                    <el-input
-                      v-if="editCellOf(item.itemName, catNoOf(block.cat), ri, 'leader', row)"
-                      v-model="editCellOf(item.itemName, catNoOf(block.cat), ri, 'leader', row)!.content"
-                      type="textarea"
-                      :autosize="{ minRows: 1, maxRows: 4 }"
-                      maxlength="500"
-                      class="idp-nd-inline-input"
-                      @change="onCellChange(item.itemName, catNoOf(block.cat), ri, 'leader')"
-                    />
-                    <p v-else class="idp-nd-rowcard-content">{{ row.content }}</p>
-                    <div class="idp-nd-rowcard-meta">
-                      <template v-if="editCellOf(item.itemName, catNoOf(block.cat), ri, 'leader', row)">
-                        <el-input
-                          v-model="editCellOf(item.itemName, catNoOf(block.cat), ri, 'leader', row)!.measure"
-                          type="textarea"
-                          :autosize="{ minRows: 1, maxRows: 3 }"
-                          maxlength="200"
-                          class="idp-nd-inline-input"
-                          @change="onCellChange(item.itemName, catNoOf(block.cat), ri, 'leader')"
-                        />
-                        <el-date-picker
-                          v-model="editCellOf(item.itemName, catNoOf(block.cat), ri, 'leader', row)!.dueDate"
-                          type="date"
-                          value-format="YYYY-MM-DD"
-                          placeholder="完成时间"
-                          style="width: 100%"
-                          @change="onCellChange(item.itemName, catNoOf(block.cat), ri, 'leader')"
-                        />
-                        <IdpOwnerSearch
-                          v-model="editCellOf(item.itemName, catNoOf(block.cat), ri, 'leader', row)!.owners"
-                          placeholder="责任人（姓名/拼音搜索）"
-                          class="idp-nd-inline-owners"
-                          @update:model-value="onCellChange(item.itemName, catNoOf(block.cat), ri, 'leader')"
-                        />
-                      </template>
-                      <template v-else>
-                        <span>衡量标准：{{ row.measure || '—' }}</span>
-                        <span v-if="row.dueDate">完成时间：{{ row.dueDate }}</span>
-                      </template>
-                    </div>
-                    <p v-if="!editCellOf(item.itemName, catNoOf(block.cat), ri, 'leader', row)" class="idp-nd-rowcard-owners">责任人：{{ ownersStr(row) }}</p>
-                  </div>
-                </template>
-                <p v-else class="idp-nd-empty">未填写</p>
+                  </template>
+                  <p v-else class="idp-nd-empty">{{ fillTabSlot ? '未填写' : '没选择' }}</p>
+                </div>
               </div>
             </div>
-          </div>
+          </template>
+          <p v-else class="idp-nd-empty">{{ fillTabEmptyText }}</p>
         </template>
         <div v-else class="idp-nd-fill-cmp">
-          <!-- 顶部说明：本人/上级提交信息（没提交也占位）；
-               2026-12-30 起合并前自己一侧的内容就地可编辑（下方表格内直接改，防抖自动保存） -->
+          <!-- 顶部提交信息：谁提交的、时间；自己侧带编辑提示 -->
           <p class="idp-nd-fill-cmp-meta">
-            <span class="is-my">
-              <template v-if="mergeSlot(1)">本人「{{ mergeSlot(1)!.authorName }}」 · 提交于 {{ fmtTime(mergeSlot(1)!.submitTime) }}</template>
-              <template v-else>本人（尚未提交）</template>
-              <em v-if="canEditOwn(1)" class="idp-nd-edit-hint">可直接修改，自动保存</em>
-            </span>
-            <span class="is-leader">
-              <template v-if="mergeSlot(2)">上级「{{ mergeSlot(2)!.authorName }}」 · 提交于 {{ fmtTime(mergeSlot(2)!.submitTime) }}</template>
-              <template v-else>上级（尚未提交）</template>
-              <em v-if="canEditOwn(2)" class="idp-nd-edit-hint">可直接修改，自动保存</em>
+            <span :class="fillTabSide === 'self' ? 'is-my' : 'is-leader'">
+              <template v-if="fillTabSlot">{{ fillTabRoleName }}「{{ fillTabSlot.authorName }}」 · 提交于 {{ fmtTime(fillTabSlot.submitTime) }}</template>
+              <template v-else>{{ fillTabRoleName }}（尚未提交）</template>
+              <em v-if="fillTabCanEdit" class="idp-nd-edit-hint">可直接修改，自动保存</em>
             </span>
             <span v-if="editSaveHint" class="idp-nd-save-hint" :class="{ 'is-failed': !!failedCells.size }">{{ editSaveHint }}</span>
           </p>
-          <!-- 版式对齐对比合并页（2026-12-21 用户定）：能力项块 → 721类别（同类合并）→ 字段分行；
-               本人稿/上级稿同字段同行对齐，纯只读（无终稿列/无采用按钮） -->
-          <template v-if="fillCompareBlocks.length">
-            <div v-for="block in fillCompareBlocks" :key="block.itemName" class="idp-nd-cmp-block">
-              <h3 class="idp-nd-cmp-title">{{ block.itemName }}</h3>
-              <table class="idp-nd-cmp-table">
-                <colgroup>
-                  <col class="col-cat" />
-                  <col class="col-field" />
-                  <col class="col-self" />
-                  <col class="col-leader" />
-                </colgroup>
-                <thead>
-                  <tr>
-                    <th>721类别</th>
-                    <th>字段</th>
-                    <th>本人稿</th>
-                    <th>上级稿</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <template v-for="group in block.groups" :key="group.category">
-                    <template v-for="(row, rIdx) in group.rows" :key="rIdx">
-                      <!-- 字段 1：具体行动/学习内容（自己一侧可就地编辑，2026-12-30） -->
-                      <tr class="idp-nd-cmp-row is-content">
-                        <td v-if="rIdx === 0" :rowspan="group.rows.length * 4" class="col-cat">
-                          <span class="idp-nd-cmp-cat-tag" :class="`is-cat-${group.category}`">
-                            {{ CAT_NAMES[CAT_CHAR[group.category]] }} ({{ CAT_CHAR[group.category] }})
-                          </span>
-                        </td>
-                        <td class="col-field">具体行动/学习内容</td>
-                        <td class="col-cell">
-                          <template v-if="row.self">
-                            <el-input
-                              v-if="editCellOf(block.itemName, group.category, rIdx, 'self', row.self)"
-                              v-model="editCellOf(block.itemName, group.category, rIdx, 'self', row.self)!.content"
-                              type="textarea"
-                              :autosize="{ minRows: 1, maxRows: 4 }"
-                              maxlength="500"
-                              class="idp-nd-inline-input"
-                              @change="onCellChange(block.itemName, group.category, rIdx, 'self')"
-                            />
-                            <span v-else class="idp-nd-cmp-content-text">{{ row.self.content || '—' }}</span>
-                          </template>
-                          <span v-else class="idp-nd-cmp-empty">{{ group.hasSelf ? '（未填）' : '没选择' }}</span>
-                        </td>
-                        <td class="col-cell">
-                          <template v-if="row.leader">
-                            <el-input
-                              v-if="editCellOf(block.itemName, group.category, rIdx, 'leader', row.leader)"
-                              v-model="editCellOf(block.itemName, group.category, rIdx, 'leader', row.leader)!.content"
-                              type="textarea"
-                              :autosize="{ minRows: 1, maxRows: 4 }"
-                              maxlength="500"
-                              class="idp-nd-inline-input"
-                              @change="onCellChange(block.itemName, group.category, rIdx, 'leader')"
-                            />
-                            <span v-else class="idp-nd-cmp-content-text">{{ row.leader.content || '—' }}</span>
-                          </template>
-                          <span v-else class="idp-nd-cmp-empty">{{ group.hasLeader ? '（未填）' : '没选择' }}</span>
-                        </td>
-                      </tr>
-                      <!-- 字段 2：衡量标准 -->
-                      <tr class="idp-nd-cmp-row">
-                        <td class="col-field">衡量标准</td>
-                        <td class="col-cell">
-                          <template v-if="row.self">
-                            <el-input
-                              v-if="editCellOf(block.itemName, group.category, rIdx, 'self', row.self)"
-                              v-model="editCellOf(block.itemName, group.category, rIdx, 'self', row.self)!.measure"
-                              type="textarea"
-                              :autosize="{ minRows: 1, maxRows: 3 }"
-                              maxlength="200"
-                              class="idp-nd-inline-input"
-                              @change="onCellChange(block.itemName, group.category, rIdx, 'self')"
-                            />
-                            <div v-else class="idp-nd-cmp-view-measure">{{ row.self.measure || '—' }}</div>
-                          </template>
-                          <span v-else class="idp-nd-cmp-empty">{{ group.hasSelf ? '（未填）' : '没选择' }}</span>
-                        </td>
-                        <td class="col-cell">
-                          <template v-if="row.leader">
-                            <el-input
-                              v-if="editCellOf(block.itemName, group.category, rIdx, 'leader', row.leader)"
-                              v-model="editCellOf(block.itemName, group.category, rIdx, 'leader', row.leader)!.measure"
-                              type="textarea"
-                              :autosize="{ minRows: 1, maxRows: 3 }"
-                              maxlength="200"
-                              class="idp-nd-inline-input"
-                              @change="onCellChange(block.itemName, group.category, rIdx, 'leader')"
-                            />
-                            <div v-else class="idp-nd-cmp-view-measure">{{ row.leader.measure || '—' }}</div>
-                          </template>
-                          <span v-else class="idp-nd-cmp-empty">{{ group.hasLeader ? '（未填）' : '没选择' }}</span>
-                        </td>
-                      </tr>
-                      <!-- 字段 3：责任人 -->
-                      <tr class="idp-nd-cmp-row">
-                        <td class="col-field">责任人</td>
-                        <td class="col-cell">
-                          <template v-if="row.self">
-                            <IdpOwnerSearch
-                              v-if="editCellOf(block.itemName, group.category, rIdx, 'self', row.self)"
-                              v-model="editCellOf(block.itemName, group.category, rIdx, 'self', row.self)!.owners"
-                              placeholder="姓名/拼音搜索"
-                              class="idp-nd-inline-owners"
-                              @update:model-value="onCellChange(block.itemName, group.category, rIdx, 'self')"
-                            />
-                            <div v-else class="idp-nd-cmp-view-owners">{{ ownersStr(row.self) }}</div>
-                          </template>
-                          <span v-else class="idp-nd-cmp-empty">{{ group.hasSelf ? '（未填）' : '没选择' }}</span>
-                        </td>
-                        <td class="col-cell">
-                          <template v-if="row.leader">
-                            <IdpOwnerSearch
-                              v-if="editCellOf(block.itemName, group.category, rIdx, 'leader', row.leader)"
-                              v-model="editCellOf(block.itemName, group.category, rIdx, 'leader', row.leader)!.owners"
-                              placeholder="姓名/拼音搜索"
-                              class="idp-nd-inline-owners"
-                              @update:model-value="onCellChange(block.itemName, group.category, rIdx, 'leader')"
-                            />
-                            <div v-else class="idp-nd-cmp-view-owners">{{ ownersStr(row.leader) }}</div>
-                          </template>
-                          <span v-else class="idp-nd-cmp-empty">{{ group.hasLeader ? '（未填）' : '没选择' }}</span>
-                        </td>
-                      </tr>
-                      <!-- 字段 4：计划完成时间 -->
-                      <tr class="idp-nd-cmp-row">
-                        <td class="col-field">计划完成时间</td>
-                        <td class="col-cell">
-                          <template v-if="row.self">
-                            <el-date-picker
-                              v-if="editCellOf(block.itemName, group.category, rIdx, 'self', row.self)"
-                              v-model="editCellOf(block.itemName, group.category, rIdx, 'self', row.self)!.dueDate"
-                              type="date"
-                              value-format="YYYY-MM-DD"
-                              placeholder="选择日期"
-                              style="width: 100%"
-                              @change="onCellChange(block.itemName, group.category, rIdx, 'self')"
-                            />
-                            <div v-else class="idp-nd-cmp-view-date">{{ row.self.dueDate || '—' }}</div>
-                          </template>
-                          <span v-else class="idp-nd-cmp-empty">{{ group.hasSelf ? '（未填）' : '没选择' }}</span>
-                        </td>
-                        <td class="col-cell">
-                          <template v-if="row.leader">
-                            <el-date-picker
-                              v-if="editCellOf(block.itemName, group.category, rIdx, 'leader', row.leader)"
-                              v-model="editCellOf(block.itemName, group.category, rIdx, 'leader', row.leader)!.dueDate"
-                              type="date"
-                              value-format="YYYY-MM-DD"
-                              placeholder="选择日期"
-                              style="width: 100%"
-                              @change="onCellChange(block.itemName, group.category, rIdx, 'leader')"
-                            />
-                            <div v-else class="idp-nd-cmp-view-date">{{ row.leader.dueDate || '—' }}</div>
-                          </template>
-                          <span v-else class="idp-nd-cmp-empty">{{ group.hasLeader ? '（未填）' : '没选择' }}</span>
-                        </td>
-                      </tr>
-                    </template>
-                  </template>
-                </tbody>
-              </table>
-            </div>
-          </template>
-          <p v-else class="idp-nd-empty">双方都还没提交草稿</p>
+          <!-- 版式与终稿 tab 完全一致（同一张表同一排序合并逻辑）；自己侧插编辑控件 -->
+          <IdpPlanDetailTable
+            v-if="fillTabRows.length"
+            :details="fillTabRows"
+            :plan-items="plan?.planItems"
+            :show-status="false"
+            :show-finish-date="false"
+          >
+            <template v-if="fillTabCanEdit" #content="{ row }">
+              <el-input
+                v-if="fillTabEditCell(String(row.itemName), Number(row.category), row.__idx, row)"
+                v-model="fillTabEditCell(String(row.itemName), Number(row.category), row.__idx, row)!.content"
+                type="textarea"
+                :autosize="{ minRows: 1, maxRows: 4 }"
+                maxlength="500"
+                class="idp-nd-inline-input"
+                @change="onCellChange(String(row.itemName), Number(row.category), row.__idx, fillTabSide)"
+              />
+              <div v-else class="idp-plan-wrap">{{ row.content || '—' }}</div>
+            </template>
+            <template v-if="fillTabCanEdit" #measure="{ row }">
+              <el-input
+                v-if="fillTabEditCell(String(row.itemName), Number(row.category), row.__idx, row)"
+                v-model="fillTabEditCell(String(row.itemName), Number(row.category), row.__idx, row)!.measure"
+                type="textarea"
+                :autosize="{ minRows: 1, maxRows: 3 }"
+                maxlength="200"
+                class="idp-nd-inline-input"
+                @change="onCellChange(String(row.itemName), Number(row.category), row.__idx, fillTabSide)"
+              />
+              <div v-else class="idp-plan-wrap">{{ row.measure || '—' }}</div>
+            </template>
+            <template v-if="fillTabCanEdit" #owners="{ row }">
+              <IdpOwnerSearch
+                v-if="fillTabEditCell(String(row.itemName), Number(row.category), row.__idx, row)"
+                v-model="fillTabEditCell(String(row.itemName), Number(row.category), row.__idx, row)!.owners"
+                placeholder="姓名/拼音搜索"
+                class="idp-nd-inline-owners"
+                @update:model-value="onCellChange(String(row.itemName), Number(row.category), row.__idx, fillTabSide)"
+              />
+              <div v-else class="idp-plan-wrap">{{ ownersStr(row) }}</div>
+            </template>
+            <template v-if="fillTabCanEdit" #dueDate="{ row }">
+              <el-date-picker
+                v-if="fillTabEditCell(String(row.itemName), Number(row.category), row.__idx, row)"
+                v-model="fillTabEditCell(String(row.itemName), Number(row.category), row.__idx, row)!.dueDate"
+                type="date"
+                value-format="YYYY-MM-DD"
+                placeholder="选择日期"
+                style="width: 100%"
+                @change="onCellChange(String(row.itemName), Number(row.category), row.__idx, fillTabSide)"
+              />
+              <div v-else class="idp-plan-wrap">{{ row.dueDate || '—' }}</div>
+            </template>
+          </IdpPlanDetailTable>
+          <p v-else class="idp-nd-empty">{{ fillTabEmptyText }}</p>
         </div>
       </template>
 
@@ -958,7 +791,6 @@
           </div>
         </template>
       </template>
-      </template>
     </div>
   </div>
 </template>
@@ -1082,15 +914,15 @@ const clickable = (node: Node) =>
 
 /** 默认选中当前节点；切换计划后重置 */
 const selectedKey = ref('')
-/** 详情区 tab：content 具体内容（默认）/ final 终稿（仅合并生效显示，且该节点默认停在终稿）/ logs 阶段记录 */
-const ndTab = ref<'logs' | 'content' | 'final'>('content')
-/** 节点选中后详情区默认停的 tab：合并生效默认看终稿，其余节点默认具体内容 */
-const defaultTabFor = (key: string) => (key === '合并生效' ? 'final' : 'content') as 'content' | 'final'
+/** 详情区 tab：content 具体内容（默认）/ self-draft 本人稿 + leader-draft 上级稿（双方填写节点）/ final 终稿（仅合并生效显示，且该节点默认停在终稿）/ logs 阶段记录 */
+const ndTab = ref<'logs' | 'content' | 'self-draft' | 'leader-draft' | 'final'>('content')
+/** 节点选中后详情区默认停的 tab：合并生效默认看终稿，双方填写默认看本人稿，其余默认具体内容 */
+const defaultTabFor = (key: string) => (key === '合并生效' ? 'final' : key === '双方填写' ? 'self-draft' : 'content') as 'content' | 'final' | 'self-draft'
 watch(
   () => props.logs,
   () => {
     selectedKey.value = ''
-    ndTab.value = 'content'
+    ndTab.value = 'self-draft'
   },
 )
 const selected = computed(
@@ -1101,7 +933,7 @@ const selectNode = (node: Node) => {
   selectedKey.value = node.key
   ndTab.value = defaultTabFor(node.key)
 }
-/** 未点节点、默认落在当前节点时，同样按节点给默认 tab（合并生效→终稿） */
+/** 未点节点、默认落在当前节点时，同样按节点给默认 tab（合并生效→终稿，双方填写→本人稿） */
 watch(
   () => selected.value?.key,
   (key) => {
@@ -1288,6 +1120,35 @@ const draftCards = computed(() =>
 /** 合并生效节点按角色取草稿槽位：列位固定为 本人=1、上级=2，不随提交顺序变化 */
 const mergeSlot = (role: 1 | 2) => draftCards.value.find((d) => d.authorRole === role)
 
+/* —— 双方填写节点 · 本人稿/上级稿两 tab（2026-12-30 用户定，版式对齐终稿） —— */
+
+/** 当前 tab 对应的草稿侧：self-draft = 本人(1)，leader-draft = 上级(2) */
+const fillTabSide = computed<'self' | 'leader'>(() => (ndTab.value === 'leader-draft' ? 'leader' : 'self'))
+const fillTabRole = computed<1 | 2>(() => (fillTabSide.value === 'self' ? 1 : 2))
+/** 当前 tab 的草稿槽位（没提交为 undefined） */
+const fillTabSlot = computed(() => mergeSlot(fillTabRole.value))
+const fillTabRoleName = computed(() => (fillTabRole.value === 1 ? '本人' : '上级'))
+/** 自己那一侧的 tab 才可就地编辑（规则不变：本人改本人稿、上级改上级稿，合并前） */
+const fillTabCanEdit = computed(() => canEditOwn(fillTabRole.value))
+/** 当前 tab 该侧草稿的明细行（只读展示 + 编辑副本落点都是它），带原下标 __idx 供编辑 cellKey 定位 */
+const fillTabRows = computed<(IdpDetailRow & { __idx: number })[]>(() => {
+  const d = plan.value?.drafts?.find(x => x.authorRole === fillTabRole.value)
+  return (d?.items ?? []).map((r, i) => ({ ...r, __idx: i }))
+})
+const fillTabEmptyText = computed(() => (fillTabSlot.value ? '该侧没有填写内容' : '尚未提交'))
+
+/** compact 卡片块（对齐终稿 compact：大类 → 能力项 → 行卡），只取当前 tab 该侧 */
+const fillTabBlocks = computed(() => (fillTabSlot.value?.blocks ?? []))
+
+/**
+ * 就地编辑副本（复用既有 draftEdits 体系）：当前 tab 该侧的取格函数。
+ * PC 表格与 compact 卡片共用；不可编辑时返回 null 走只读分支。
+ */
+const fillTabEditCell = (itemName: string, category: number, idx: number, row: IdpDetailRow | null): EditCell | null => {
+  if (!fillTabCanEdit.value) return null
+  return editCellOf(itemName, category, idx, fillTabSide.value, row)
+}
+
 /** 明细行按培养类别 → 能力项分组（与 detailBlocks 同构） */
 const groupByCat = (rows: IdpDetailRow[]) => {
   const CAT_OF: Record<number, string> = { 1: 'A', 2: 'B', 3: 'C' }
@@ -1355,99 +1216,10 @@ const mergeAlignedBlocks = computed(() => {
  */
 const mergeCompactBlocks = mergeAlignedBlocks
 
-/**
- * 紧凑模式（移动端）双方填写节点：按 大类 → 能力项 把本人/上级两方对齐成一张卡。
- * 对齐键用 itemName；没提交或该能力项没填的一侧显示「未填写」。
- */
-const fillCompactBlocks = computed(() => {
-  const myBlocks = mergeSlot(1)?.blocks ?? []
-  const leaderBlocks = mergeSlot(2)?.blocks ?? []
-  const cats = new Set<string>([...myBlocks.map((b) => b.cat), ...leaderBlocks.map((b) => b.cat)])
-  const catList = ['A', 'B', 'C'].filter((c) => cats.has(c))
-  return catList.map((cat) => {
-    const my = myBlocks.find((b) => b.cat === cat)
-    const leader = leaderBlocks.find((b) => b.cat === cat)
-    const names = new Set<string>([...(my?.items ?? []).map((i) => i.itemName), ...(leader?.items ?? []).map((i) => i.itemName)])
-    const items = [...names].map((itemName) => ({
-      itemName,
-      myRows: my?.items.find((i) => i.itemName === itemName)?.rows ?? [],
-      leaderRows: leader?.items.find((i) => i.itemName === itemName)?.rows ?? [],
-    }))
-    return { cat, items }
-  })
-})
-
-/* —— 双方填写节点 · PC 对比合并版式（2026-12-21 用户定） —— */
+/* —— 合并生效节点 · PC 对比合并版式（2026-12-21 用户定） —— */
 
 /** 类别数字 → A/B/C 字母（与 CAT_NAMES 配套） */
 const CAT_CHAR: Record<number, string> = { 1: 'A', 2: 'B', 3: 'C' }
-
-/** 同能力项同类别内本人/上级按序配对（一端多出来的行另一侧为 null） */
-interface FillPairRow {
-  self: IdpDetailRow | null
-  leader: IdpDetailRow | null
-}
-interface FillCatGroup {
-  category: number
-  rows: FillPairRow[]
-  /** 这一侧在该能力项下是否填了这一类别（区分「没选择」和「（未填）」） */
-  hasSelf: boolean
-  hasLeader: boolean
-}
-interface FillCompareBlock {
-  itemName: string
-  groups: FillCatGroup[]
-}
-
-/**
- * 双方填写节点对比版式数据（对齐对比合并页的 能力项 → 721类别 → 字段行 层级）：
- * 只取草稿快照（drafts），不做终稿列；
- * 同一（能力项, 类别）内本人/上级按序配对，剩余单侧行继续排在后面（一侧内容为 null）。
- * 能力项顺序跟随第一部分选定序；块内类别 在岗历练 → 他人辅导 → 课堂学习。
- */
-const fillCompareBlocks = computed<FillCompareBlock[]>(() => {
-  const draftOf = (role: 1 | 2) => plan.value?.drafts?.find(d => d.authorRole === role)
-  const byKey = new Map<string, { itemName: string; category: number; self: IdpDetailRow[]; leader: IdpDetailRow[] }>()
-  const push = (side: 'self' | 'leader', d: IdpDetailRow) => {
-    const k = `${d.itemName}|${d.category}`
-    const cell = byKey.get(k) ?? { itemName: d.itemName || '未命名', category: Number(d.category) || 1, self: [], leader: [] }
-    cell[side].push(d)
-    byKey.set(k, cell)
-  }
-  for (const d of draftOf(1)?.items ?? []) push('self', d)
-  for (const d of draftOf(2)?.items ?? []) push('leader', d)
-
-  const orderOf = new Map<string, number>()
-  ;(plan.value?.planItems ?? []).forEach((p, i) => orderOf.set(p.itemName, i))
-
-  const byItem = new Map<string, FillCatGroup[]>()
-  for (const cell of byKey.values()) {
-    const max = Math.max(cell.self.length, cell.leader.length)
-    const rows: FillPairRow[] = []
-    for (let i = 0; i < max; i++) {
-      rows.push({ self: cell.self[i] ?? null, leader: cell.leader[i] ?? null })
-    }
-    const group: FillCatGroup = {
-      category: cell.category,
-      rows,
-      hasSelf: cell.self.length > 0,
-      hasLeader: cell.leader.length > 0,
-    }
-    const list = byItem.get(cell.itemName) ?? []
-    list.push(group)
-    byItem.set(cell.itemName, list)
-  }
-  return [...byItem.entries()]
-    .map(([itemName, groups]) => ({
-      itemName,
-      orderId: orderOf.get(itemName) ?? 1e9,
-      groups: groups.sort((a, b) => a.category - b.category),
-    }))
-    .sort((a, b) => (a.orderId - b.orderId) || a.itemName.localeCompare(b.itemName, 'zh-Hans-CN'))
-    .map(({ itemName, groups }) => ({ itemName, groups }))
-})
-
-/* —— 合并生效节点 · PC 对比合并版式（2026-12-21 用户定） —— */
 
 /** 合并生效对比行：本人稿/上级稿/终稿三端配对（同能力项同类别按序配对，多出的一端为 null） */
 interface MergePairRow {

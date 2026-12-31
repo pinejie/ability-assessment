@@ -1015,7 +1015,7 @@ class PaTaskOpServiceTest {
         List<PaTaskVO.PendingUrgeItem> items = opService.pendingUrge(new PaTaskOpDTO.PendingUrgeQuery());
         assertEquals(3, items.size());
 
-        // 都只欠同一人 → 数相同回落姓名序（按码点）：张被测 / 李上级 / 王甲
+        // 都只欠同一人、同公司（测试分部）→ 公司分组内按姓名码点：张被测 / 李上级 / 王甲
         assertEquals("张被测", items.get(0).getRaterName());
         assertEquals("李上级", items.get(1).getRaterName());
         assertEquals("王甲", items.get(2).getRaterName());
@@ -1047,8 +1047,8 @@ class PaTaskOpServiceTest {
         long otherTaskId = createTaskFor(PaTestData.RATER_B, PaTestData.RATER_A);
 
         List<PaTaskVO.PendingUrgeItem> items = opService.pendingUrge(new PaTaskOpDTO.PendingUrgeQuery());
-        // 李上级是两条任务共同的直接上级、王甲是两条任务的 360 —— 两人都欠 2 人，并列最前
-        // （数相同回落姓名码点序：李 < 王）；张被测/赵乙各自只欠自己 1 人
+        // 全员同公司（测试分部）→ 公司分组内欠 2 人的并列最前（姓名码点序：李 < 王）；
+        // 张被测/赵乙各自只欠自己 1 人
         assertEquals(4, items.size());
         assertEquals("李上级", items.get(0).getRaterName());
         assertEquals("王甲", items.get(1).getRaterName());
@@ -1058,6 +1058,34 @@ class PaTaskOpServiceTest {
         assertTrue(items.get(1).getPendingTargets().contains("赵乙"));
         assertEquals(1, items.get(2).getPendingCount());
         assertEquals(1, items.get(3).getPendingCount());
+        assertEquals(otherTaskId > 0, true);
+    }
+
+    /**
+     * 公司分组排序（2027-01-02 用户定）：同公司的欠账人聚在一起，公司名字典序在前面的组先出。
+     * 组内仍是欠得多在前 —— 「别的公司欠 2 人」排不进「本公司欠 1 人」的前面。
+     */
+    @Test
+    @DisplayName("待办催办：按公司分组排序，组内欠得多在前")
+    void pendingUrgeSortsByCompanyThenCount() {
+        // 王甲挪到「A公司」（字典序在「测试分部」前）且欠 2 人；
+        // 张被测/李上级留在「测试分部」各欠 1 人 —— 公司分组优先于欠账数
+        jdbc.update("INSERT INTO HrmSubCompany (id, subcompanyname, supsubcomid, canceled) VALUES (802, 'A公司', 0, '0')");
+        jdbc.update("INSERT INTO HrmDepartment (id, departmentname, supdepid, subcompanyid1, canceled) VALUES (901, 'A公司部', NULL, 802, '0')");
+        jdbc.update("UPDATE HrmResource SET departmentid = 901 WHERE id = ?", PaTestData.RATER_A);
+        jdbc.update("UPDATE HrmDepartment SET subcompanyid1 = ? WHERE id = ?", PaTestData.SUBCOMPANY, PaTestData.DEPT);
+        long otherTaskId = createTaskFor(PaTestData.RATER_B, PaTestData.RATER_A);
+
+        List<PaTaskVO.PendingUrgeItem> items = opService.pendingUrge(new PaTaskOpDTO.PendingUrgeQuery());
+        assertEquals(4, items.size());
+        // A公司组先出：王甲（欠 2 人）
+        assertEquals("A公司", items.get(0).getSubcompanyName());
+        assertEquals("王甲", items.get(0).getRaterName());
+        assertEquals(2, items.get(0).getPendingCount());
+        // 测试分部组随后：组内欠数相同，按姓名码点 李 < 张
+        assertEquals("测试分部", items.get(1).getSubcompanyName());
+        assertEquals("李上级", items.get(1).getRaterName());
+        assertEquals("张被测", items.get(2).getRaterName());
         assertEquals(otherTaskId > 0, true);
     }
 

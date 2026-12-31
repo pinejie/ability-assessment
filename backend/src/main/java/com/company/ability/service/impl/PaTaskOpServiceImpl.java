@@ -1276,7 +1276,7 @@ public class PaTaskOpServiceImpl implements PaTaskOpService {
      *
      * <p>部门/公司过滤：部门节点精确匹配评价人的 departmentid；公司节点把
      * HrmSubCompany 子树先在内存里展开（全库分部几十行），再连 HrmDepartment 圈出部门集合。
-     * 排序：欠得多的在前（最该催的浮上面），同数按姓名。</p>
+     * 排序（2027-01-02 用户定）：公司分组优先，组内欠得多在前、同数按姓名。</p>
      */
     @Override
     public List<PaTaskVO.PendingUrgeItem> pendingUrge(PaTaskOpDTO.PendingUrgeQuery query) {
@@ -1344,9 +1344,13 @@ public class PaTaskOpServiceImpl implements PaTaskOpService {
         }
 
         List<PaTaskVO.PendingUrgeItem> out = new ArrayList<>(byRater.values());
-        // 欠得多的在前（最该催的浮上面），同数按姓名序，前端直接照此渲染不再排
+        // 排序（2027-01-02 用户定）：公司分组优先 —— 同公司的欠账人聚在一起，
+        // 管理员按公司逐个催；组内仍是欠得多在前（最该催的浮上面），同数按姓名。
+        // 公司名 null（部门没挂分部）排最后，不挤在开头。
         out.sort(java.util.Comparator
-                .comparingInt((PaTaskVO.PendingUrgeItem it) -> -it.getPendingTargets().size())
+                .comparing((PaTaskVO.PendingUrgeItem it) ->
+                        it.getSubcompanyName() == null ? "￿" : it.getSubcompanyName())
+                .thenComparing(it -> -it.getPendingTargets().size())
                 .thenComparing(it -> it.getRaterName() == null ? "" : it.getRaterName()));
         out.forEach(it -> it.setPendingCount(it.getPendingTargets().size()));
         return out;

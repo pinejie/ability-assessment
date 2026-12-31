@@ -22,6 +22,7 @@ import { useRoute } from 'vue-router'
 import { fetchSsoCallbackParam, ssoLoginCallback } from '@/api/auth'
 import { useUserStore } from '@/stores/user'
 import {
+  clearSsoRedirectTs,
   clearStaleIdentityContext,
   markJustAuthed,
   prevResourceId,
@@ -89,6 +90,9 @@ onMounted(async () => {
     // 登录成功即视为「本标签页已用泛微当前会话核对过身份」：window.location.replace
     // 是整页导航，冷启动守卫消费这个一次性标记放行，否则登录回来又核对一遍成环
     markJustAuthed()
+    // 成功核对后清循环保护时间戳：本次 SSO 往返已闭环，10 秒窗口到此为止。
+    // 否则窗口内第二次整页加载（连切维度/快速 F5）核对跳不出去，误报登录状态异常
+    clearSsoRedirectTs()
     // 整页跳转（而非 router.replace）：让布局按新登录态完整初始化
     const redirect = result.redirect && result.redirect.startsWith('/') ? result.redirect : '/'
     window.location.replace(redirect)

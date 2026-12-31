@@ -44,6 +44,9 @@
         </div>
 
         <el-table v-loading="loading" :data="paged" border empty-text="没有待办 —— 进行中的测评都已交齐">
+          <el-table-column prop="subcompanyName" label="公司" width="140" show-overflow-tooltip>
+            <template #default="{ row }">{{ row.subcompanyName || '—' }}</template>
+          </el-table-column>
           <el-table-column prop="deptName" label="部门" width="140" show-overflow-tooltip>
             <template #default="{ row }">{{ row.deptName || '—' }}</template>
           </el-table-column>

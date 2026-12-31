@@ -1304,7 +1304,7 @@ public class PaTaskOpServiceImpl implements PaTaskOpService {
         // rater_status=0 即未提交；SELF 也在内 —— 自评没交同样是管理员要催的欠账。
         List<Map<String, Object>> rows = jdbc.queryForList(
                 "SELECT tr.rater_resource_id, rh.lastname AS rater_name, rh.departmentid AS rater_dept_id," +
-                "       rdept.departmentname AS rater_dept_name," +
+                "       rdept.departmentname AS rater_dept_name, rsub.subcompanyname AS rater_subcompany," +
                 "       th.lastname AS target_name" +
                 " FROM uf_assess_task_rater tr" +
                 " JOIN uf_assess_task t ON t.id = tr.task_id" +
@@ -1312,6 +1312,7 @@ public class PaTaskOpServiceImpl implements PaTaskOpService {
                 " JOIN HrmResource rh ON rh.id = tr.rater_resource_id" +
                 " JOIN HrmResource th ON th.id = t.resource_id" +
                 " LEFT JOIN HrmDepartment rdept ON rdept.id = rh.departmentid" +
+                " LEFT JOIN HrmSubCompany rsub ON rsub.id = rdept.subcompanyid1" +
                 " WHERE t.dimension_id = ?" +
                 "   AND t.status = 0" +
                 "   AND p.status = 0" +
@@ -1331,6 +1332,7 @@ public class PaTaskOpServiceImpl implements PaTaskOpService {
                 Object deptId = r.get("rater_dept_id");
                 it.setDepartmentId(deptId == null ? null : num(deptId));
                 it.setDeptName(str(r.get("rater_dept_name")));
+                it.setSubcompanyName(str(r.get("rater_subcompany")));
                 it.setPendingTargets(new ArrayList<>());
                 return it;
             });

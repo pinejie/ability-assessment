@@ -101,12 +101,13 @@
     <!-- 点节点看详情：tab1 阶段记录 / tab2 具体内容（默认阶段记录） -->
     <div class="idp-node-detail">
       <div class="idp-nd-tabs">
-        <!-- 双方填写节点：具体内容拆成 本人稿/上级稿 两 tab（2026-12-30 用户定，版式对齐终稿） -->
+        <!-- 双方填写节点：具体内容拆成 本人稿/上级稿 两 tab（2026-12-30 用户定，版式对齐终稿）；
+             合并生效节点：删「具体内容」tab（2026-12-31 用户定）——功能并入终稿 tab（上级可编辑合并） -->
         <template v-if="stageKey === 'fill'">
           <button type="button" class="idp-nd-tab is-content" :class="{ 'is-active': ndTab === 'self-draft' }" @click="ndTab = 'self-draft'">本人稿</button>
           <button type="button" class="idp-nd-tab is-content" :class="{ 'is-active': ndTab === 'leader-draft' }" @click="ndTab = 'leader-draft'">上级稿</button>
         </template>
-        <button v-else type="button" class="idp-nd-tab is-content" :class="{ 'is-active': ndTab === 'content' }" @click="ndTab = 'content'">具体内容</button>
+        <button v-else-if="stageKey !== 'merge'" type="button" class="idp-nd-tab is-content" :class="{ 'is-active': ndTab === 'content' }" @click="ndTab = 'content'">具体内容</button>
         <button v-if="stageKey === 'merge'" type="button" class="idp-nd-tab is-final" :class="{ 'is-active': ndTab === 'final' }" @click="ndTab = 'final'">终稿</button>
         <button type="button" class="idp-nd-tab is-log" :class="{ 'is-active': ndTab === 'logs' }" @click="ndTab = 'logs'">阶段记录</button>
       </div>
@@ -504,139 +505,8 @@
         </div>
       </template>
 
-      <!-- 合并生效：固定三列（本人草稿 / 上级草稿 / 合并后计划），没草稿显示占位，布局不随人数变化 -->
-      <template v-if="stageKey === 'merge'">
-        <!-- 紧凑模式（移动端）：按 大类 → 能力项 分卡，卡内本人/上级/合并后三段对照，合并后用底色区分 -->
-        <template v-if="compact">
-          <div v-for="block in mergeCompactBlocks" :key="block.cat" class="idp-nd-cat">
-            <h6 class="idp-nd-cat-title">{{ CAT_NAMES[block.cat] }} ({{ block.cat }})</h6>
-            <div v-for="item in block.items" :key="item.itemName" class="idp-nd-merge-item">
-              <p class="idp-nd-group-title">{{ item.itemName }}</p>
-              <div class="idp-nd-merge-side">
-                <p class="idp-nd-merge-side-label">本人填写（{{ mergeSlot(1)?.authorName ?? '本人' }}）</p>
-                <template v-if="item.myRows.length">
-                  <div v-for="(row, ri) in item.myRows" :key="ri" class="idp-nd-rowcard">
-                    <p class="idp-nd-rowcard-content">{{ row.content }}</p>
-                    <div class="idp-nd-rowcard-meta">
-                      <span>衡量标准：{{ row.measure || '—' }}</span>
-                      <span v-if="row.dueDate">完成时间：{{ row.dueDate }}</span>
-                    </div>
-                    <p class="idp-nd-rowcard-owners">责任人：{{ ownersStr(row) }}</p>
-                  </div>
-                </template>
-                <p v-else class="idp-nd-empty">未填写</p>
-              </div>
-              <div class="idp-nd-merge-side">
-                <p class="idp-nd-merge-side-label">上级填写（{{ mergeSlot(2)?.authorName ?? '上级' }}）</p>
-                <template v-if="item.leaderRows.length">
-                  <div v-for="(row, ri) in item.leaderRows" :key="ri" class="idp-nd-rowcard">
-                    <p class="idp-nd-rowcard-content">{{ row.content }}</p>
-                    <div class="idp-nd-rowcard-meta">
-                      <span>衡量标准：{{ row.measure || '—' }}</span>
-                      <span v-if="row.dueDate">完成时间：{{ row.dueDate }}</span>
-                    </div>
-                    <p class="idp-nd-rowcard-owners">责任人：{{ ownersStr(row) }}</p>
-                  </div>
-                </template>
-                <p v-else class="idp-nd-empty">未填写</p>
-              </div>
-              <div class="idp-nd-merge-side idp-nd-merge-side-final">
-                <p class="idp-nd-merge-side-label">合并后</p>
-                <template v-if="item.mergedRows.length">
-                  <div v-for="(row, ri) in item.mergedRows" :key="ri" class="idp-nd-rowcard" :class="{ 'is-dropped': row.adopted === 0 }">
-                    <template v-if="row.adopted !== 0">
-                      <p class="idp-nd-rowcard-content">{{ row.content }}</p>
-                      <div class="idp-nd-rowcard-meta">
-                        <span>衡量标准：{{ row.measure || '—' }}</span>
-                        <span v-if="row.dueDate">完成时间：{{ row.dueDate }}</span>
-                      </div>
-                      <p class="idp-nd-rowcard-owners">
-                        责任人：{{ ownersStr(row) }}
-                        <span class="idp-nd-rowcard-status" :class="TASK_STATUS[row.status ?? 0]?.cls">{{ TASK_STATUS[row.status ?? 0]?.name }}</span>
-                      </p>
-                    </template>
-                    <p v-else class="idp-nd-rowcard-dropped">不采用</p>
-                  </div>
-                </template>
-                <p v-else class="idp-nd-empty">未合并</p>
-              </div>
-            </div>
-          </div>
-        </template>
-        <div v-else class="idp-nd-fill-cmp">
-          <!-- 顶部说明：本人/上级提交信息 + 合并时间（2026-12-21 用户定，版式对齐对比合并页） -->
-          <p class="idp-nd-fill-cmp-meta">
-            <span class="is-my">
-              <template v-if="mergeSlot(1)">本人「{{ mergeSlot(1)!.authorName }}」 · 提交于 {{ fmtTime(mergeSlot(1)!.submitTime) }}</template>
-              <template v-else>本人（尚未提交）</template>
-            </span>
-            <span class="is-leader">
-              <template v-if="mergeSlot(2)">上级「{{ mergeSlot(2)!.authorName }}」 · 提交于 {{ fmtTime(mergeSlot(2)!.submitTime) }}</template>
-              <template v-else>上级（尚未提交）</template>
-            </span>
-            <span v-if="plan?.mergedTime">合并于 {{ fmtTime(plan.mergedTime) }}</span>
-          </p>
-          <!-- 版式改版（2026-12-30 用户定）：填写页同款一行一条行动；只显示终稿，
-               721类型与内容之间加「稿件」列标该行合并时来自本人稿/上级稿（四字段与草稿快照比对推断）；
-               同能力项三列合并、721类型同类别合并、稿件同来源合并 -->
-          <el-table
-            v-if="mergeFinalRows.length"
-            :data="mergeFinalRows"
-            border
-            stripe
-            class="idp-nd-ft-table"
-            :span-method="mergeFinalSpanMethod"
-            :cell-class-name="mergeFinalCellClass"
-          >
-            <el-table-column label="能力项" width="110" class-name="col-mid">
-              <template #default="{ row }">
-                <span class="idp-nd-item-name">{{ row.itemName }}</span>
-              </template>
-            </el-table-column>
-            <el-table-column label="当前等级" width="100" class-name="col-mid">
-              <template #default="{ row }">
-                <span class="idp-nd-level">{{ plan?.planItems?.find(p => p.itemId === row.itemId)?.currentLevelName || '暂无' }}</span>
-              </template>
-            </el-table-column>
-            <el-table-column label="目标等级" width="100" class-name="col-mid">
-              <template #default="{ row }">
-                <span class="idp-nd-level is-target">{{ plan?.planItems?.find(p => p.itemId === row.itemId)?.targetLevelName || '—' }}</span>
-              </template>
-            </el-table-column>
-            <el-table-column label="721类型" width="130" class-name="col-mid">
-              <template #default="{ row }">
-                <span class="idp-nd-cat" :class="`is-cat-${row.category}`">{{ CAT_NAMES[CAT_CHAR[row.category]] }}</span>
-              </template>
-            </el-table-column>
-            <el-table-column label="稿件" width="90" class-name="col-mid">
-              <template #default="{ row }">
-                <span class="idp-nd-src" :class="`is-src-${row.__source}`">{{ sourceName(row.__source) }}</span>
-              </template>
-            </el-table-column>
-            <el-table-column label="具体行动/学习内容" min-width="280">
-              <template #default="{ row }">
-                <div class="idp-plan-wrap">{{ row.content || '—' }}</div>
-              </template>
-            </el-table-column>
-            <el-table-column label="衡量标准" min-width="180">
-              <template #default="{ row }">
-                <div class="idp-plan-wrap">{{ row.measure || '—' }}</div>
-              </template>
-            </el-table-column>
-            <el-table-column label="责任人" width="180" class-name="col-mid">
-              <template #default="{ row }">
-                <div class="idp-plan-wrap">{{ ownersStr(row) }}</div>
-              </template>
-            </el-table-column>
-            <el-table-column label="计划完成时间" width="160" class-name="col-mid">
-              <template #default="{ row }">
-                <div class="idp-plan-wrap">{{ row.dueDate || '—' }}</div>
-              </template>
-            </el-table-column>
-          </el-table>
-          <p v-else class="idp-nd-empty">双方均未提交草稿，且尚未合并</p>
-        </div>
-      </template>
+      <!-- 合并生效节点：「具体内容」tab 已删（2026-12-31 用户定）——功能并入终稿 tab；
+           内容渲染见上方 ndTab === 'final' 分支 -->
 
       <!-- 执行跟踪（2026-12-21 用户定，PC 改列表版式对齐复盘页）：
            能力项（同能力项合并）| 类别（彩色）| 具体行动/学习内容（带序号多行）| 完成情况 | 状态；
@@ -1486,198 +1356,8 @@ const detailBlocks = computed(() => groupByCat(plan.value?.details ?? []))
 /** 大类字母 → 数字（就地编辑 cellKey/接口入参用） */
 const catNoOf = (cat: string) => ({ A: 1, B: 2, C: 3 })[cat] ?? 1
 
-/**
- * 合并生效节点三方全集对齐（PC 三列 / 移动单卡共用）：大类（A/B/C 固定全列）×
- * 能力项（第一部分选定序全集，草稿/终稿独有的历史手填项追加在末尾防丢行）。
- * 各方没填就是空数组——模板显「没选择」/「未合并」，不采用行由 adopted=0 标「不采用」。
- * 排序与填写页/合并页一致（planItems 选定序）。
- */
-const mergeAlignedBlocks = computed(() => {
-  const myBlocks = mergeSlot(1)?.blocks ?? []
-  const leaderBlocks = mergeSlot(2)?.blocks ?? []
-  const mergedBlocks = detailBlocks.value
-  // 能力项全集：先第一部分选定序，草稿/终稿独有的（历史手填）追加防丢
-  const orderOf = new Map<string, number>()
-  ;(plan.value?.planItems ?? []).forEach((p, i) => orderOf.set(p.itemName, i))
-  const names = [...new Set<string>([
-    ...(plan.value?.planItems ?? []).map((p) => p.itemName),
-    ...myBlocks.flatMap((b) => b.items.map((i) => i.itemName)),
-    ...leaderBlocks.flatMap((b) => b.items.map((i) => i.itemName)),
-    ...mergedBlocks.flatMap((b) => b.items.map((i) => i.itemName)),
-  ])].sort((a, b) => (orderOf.get(a) ?? 1e9) - (orderOf.get(b) ?? 1e9))
-  if (!names.length) return []
-  // A/B/C 三块固定全列：某人某大类没填任何行，块内格子显「没选择」
-  return (['A', 'B', 'C'] as const).map((cat) => {
-    const my = myBlocks.find((b) => b.cat === cat)
-    const leader = leaderBlocks.find((b) => b.cat === cat)
-    const merged = mergedBlocks.find((b) => b.cat === cat)
-    const items = names.map((itemName) => ({
-      itemName,
-      myRows: my?.items.find((i) => i.itemName === itemName)?.rows ?? [],
-      leaderRows: leader?.items.find((i) => i.itemName === itemName)?.rows ?? [],
-      mergedRows: merged?.items.find((i) => i.itemName === itemName)?.rows ?? [],
-    }))
-    return { cat, items }
-  })
-})
-
-/**
- * 紧凑模式（移动端）合并生效节点：同 PC 全集口径（mergeAlignedBlocks），单卡堆叠渲染。
- */
-const mergeCompactBlocks = mergeAlignedBlocks
-
-/* —— 合并生效节点 · 具体内容改版（2026-12-30 用户定）：终稿行 + 稿件来源列 —— */
-
 /** 类别数字 → A/B/C 字母（与 CAT_NAMES 配套） */
 const CAT_CHAR: Record<number, string> = { 1: 'A', 2: 'B', 3: 'C' }
-
-/** 稿件来源：1 本人稿 / 2 上级稿 / 0 双方一致或推断不出 */
-type RowSource = 0 | 1 | 2
-
-/** 终稿行 + 推断的稿件来源（同一份 IdpDetailRow 原字段全保留，供表格插槽直取） */
-interface MergeFinalRow extends IdpDetailRow {
-  __source: RowSource
-}
-
-/** 四字段完全一致比对（内容/衡量/时间/责任人——终稿就是从草稿原样复制的，比对可精确判定来源） */
-const sameRow = (a: IdpDetailRow, b: IdpDetailRow) =>
-  (a.content ?? '').trim() === (b.content ?? '').trim()
-  && (a.measure ?? '').trim() === (b.measure ?? '').trim()
-  && (a.dueDate ?? '') === (b.dueDate ?? '')
-  && ownersStr(a) === ownersStr(b)
-
-/** 未消费标记：同 key 草稿行被一条终稿行匹配后不再参与后续匹配（防多行同内容重复计数） */
-const consumeMatch = (
-  pool: IdpDetailRow[],
-  used: boolean[],
-  row: IdpDetailRow,
-): number => {
-  for (let i = 0; i < pool.length; i++) {
-    if (!used[i] && sameRow(pool[i], row)) {
-      used[i] = true
-      return i
-    }
-  }
-  return -1
-}
-
-/**
- * 合并生效「具体内容」数据源（2026-12-30 用户定 A 方案）：
- * - 已合并（有终稿明细）：只展示终稿（adopted!=0），「稿件」列 = 该行合并时来自谁——
- *   与两份草稿快照按四字段原样比对推断：仅命中本人稿 → 本人稿；仅命中上级稿 → 上级稿；
- *   两边都命中（同一行双方填得一致）或都未命中（合并时手工改过）→ 双方。
- * - 待合并（终稿未生成）：展示两份草稿并排（本人稿在前、上级稿在后），
- *   稿件列直接按草稿归属标「本人稿/上级稿」——该阶段天然有值。
- * 纯前端推断，不改表结构，对已合并存量计划同样生效。
- */
-const mergeFinalRows = computed<MergeFinalRow[]>(() => {
-  const selfItems = plan.value?.drafts?.find(d => d.authorRole === 1)?.items ?? []
-  const leaderItems = plan.value?.drafts?.find(d => d.authorRole === 2)?.items ?? []
-  const details = (plan.value?.details ?? []).filter(d => d.adopted !== 0)
-  // 已合并：终稿行 + 来源推断
-  if (details.length) {
-    const selfPool = selfItems
-    const leaderPool = leaderItems
-    const selfUsed = new Array(selfPool.length).fill(false)
-    const leaderUsed = new Array(leaderPool.length).fill(false)
-    return details.map(d => {
-      const si = consumeMatch(selfPool, selfUsed, d)
-      const li = consumeMatch(leaderPool, leaderUsed, d)
-      const source: RowSource = si >= 0 && li < 0 ? 1 : li >= 0 && si < 0 ? 2 : 0
-      return { ...d, __source: source }
-    })
-  }
-  // 待合并：两份草稿并排（同能力项同类别相邻聚簇，能力项序已由填写页保证，这里稳定排序即可）
-  const asRow = (d: IdpDetailRow, source: RowSource): MergeFinalRow => ({ ...d, __source: source })
-  const orderOf = new Map<string, number>()
-  ;(plan.value?.planItems ?? []).forEach((p, i) => orderOf.set(p.itemName, i))
-  const catOf = (r: IdpDetailRow) => Number(r.category) || 1
-  const rows = [
-    ...selfItems.map(d => asRow(d, 1 as RowSource)),
-    ...leaderItems.map(d => asRow(d, 2 as RowSource)),
-  ]
-  return rows.sort((a, b) =>
-    (orderOf.get(a.itemName ?? '') ?? 1e9) - (orderOf.get(b.itemName ?? '') ?? 1e9)
-    || (a.itemId - b.itemId)
-    || catOf(a) - catOf(b)
-    || (a.__source - b.__source)
-    || (a.sort ?? 0) - (b.sort ?? 0))
-})
-
-/** 同能力项连续段（能力项/当前等级/目标等级三列合并）：itemId → [起始下标, 跨度] */
-const mergeFinalItemSpans = computed(() => {
-  const spans = new Map<number, [number, number]>()
-  const list = mergeFinalRows.value
-  let i = 0
-  while (i < list.length) {
-    const itemId = list[i].itemId
-    let j = i + 1
-    while (j < list.length && list[j].itemId === itemId) j++
-    spans.set(itemId, [i, j - i])
-    i = j
-  }
-  return spans
-})
-
-/** 同能力项同类别连续段（721类型列合并）：`${itemId}|${category}` → [起始下标, 跨度] */
-const mergeFinalCatSpans = computed(() => {
-  const spans = new Map<string, [number, number]>()
-  const list = mergeFinalRows.value
-  let i = 0
-  while (i < list.length) {
-    const key = `${list[i].itemId}|${list[i].category}`
-    let j = i + 1
-    while (j < list.length && `${list[j].itemId}|${list[j].category}` === key) j++
-    spans.set(key, [i, j - i])
-    i = j
-  }
-  return spans
-})
-
-/** 同能力项同类别同来源连续段（稿件列合并）：`${itemId}|${category}|${source}` → [起始下标, 跨度] */
-const mergeFinalSrcSpans = computed(() => {
-  const spans = new Map<string, [number, number]>()
-  const list = mergeFinalRows.value
-  let i = 0
-  while (i < list.length) {
-    const key = `${list[i].itemId}|${list[i].category}|${list[i].__source}`
-    let j = i + 1
-    while (j < list.length && `${list[j].itemId}|${list[j].category}|${list[j].__source}` === key) j++
-    spans.set(key, [i, j - i])
-    i = j
-  }
-  return spans
-})
-
-/** 合并生效表格合并单元格：前三列按能力项、721类型按能力项+类别、稿件列按能力项+类别+来源 */
-const mergeFinalSpanMethod = ({ rowIndex, columnIndex }: { rowIndex: number; columnIndex: number }) => {  const row = mergeFinalRows.value[rowIndex]
-  if (!row) return [1, 1]
-  if (columnIndex === 4) {
-    const span = mergeFinalSrcSpans.value.get(`${row.itemId}|${row.category}|${row.__source}`)
-    if (!span) return [1, 1]
-    const [start, count] = span
-    return rowIndex === start ? [count, 1] : [0, 0]
-  }
-  if (columnIndex === 3) {
-    const span = mergeFinalCatSpans.value.get(`${row.itemId}|${row.category}`)
-    if (!span) return [1, 1]
-    const [start, count] = span
-    return rowIndex === start ? [count, 1] : [0, 0]
-  }
-  if (columnIndex !== 0 && columnIndex !== 1 && columnIndex !== 2) return [1, 1]
-  const span = mergeFinalItemSpans.value
-  const s = span.get(row.itemId)
-  if (!s) return [1, 1]
-  const [start, count] = s
-  return rowIndex === start ? [count, 1] : [0, 0]
-}
-
-/** 稿件来源显示名 */
-const sourceName = (s: RowSource) => (s === 1 ? '本人稿' : s === 2 ? '上级稿' : '双方')
-
-/** 合并生效表格：前四列（能力项/当前等级/目标等级/721类型）不参与隔行底色 */
-const mergeFinalCellClass = ({ columnIndex }: { columnIndex: number }) =>
-  columnIndex < 4 ? 'col-plain' : ''
 
 /* —— 复盘区间链（执行跟踪节点展开） —— */
 
@@ -3422,17 +3102,6 @@ const periodSummary = (p: PeriodDot) => {
 .idp-nd-cmp-cat-tag.is-cat-1 { color: #1d4ed8; background: #e8f1ff; }
 .idp-nd-cmp-cat-tag.is-cat-2 { color: #008c1e; background: #e8ffea; }
 .idp-nd-cmp-cat-tag.is-cat-3 { color: #d25f00; background: #fff7e8; }
-/* 合并生效「稿件」列来源 tag（2026-12-30 用户定）：本人稿蓝 / 上级稿绿 / 双方灰 */
-.idp-nd-src {
-  display: inline-block;
-  font-size: 12px;
-  padding: 2px 8px;
-  border-radius: 4px;
-  white-space: nowrap;
-}
-.idp-nd-src.is-src-1 { color: #1d4ed8; background: #e8f1ff; }
-.idp-nd-src.is-src-2 { color: #008c1e; background: #e8ffea; }
-.idp-nd-src.is-src-0 { color: #4e5969; background: #f2f3f5; }
 .idp-nd-cmp-content-text {
   white-space: pre-wrap;
   word-break: break-word;

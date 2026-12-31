@@ -720,7 +720,15 @@ public class PaReportServiceImpl implements PaReportService {
                 "       (SELECT MAX(r.level_name) FROM uf_pa_rating r WHERE r.sheet_id = i.sheet_id" +
                 "          AND r.item_id = i.item_id AND r.rater_type = 'LEADER') AS leader_level_name," +
                 "       (SELECT MAX(r.level_name) FROM uf_pa_rating r WHERE r.sheet_id = i.sheet_id" +
-                "          AND r.item_id = i.item_id AND r.rater_type = 'SELF') AS self_level_name" +
+                "          AND r.item_id = i.item_id AND r.rater_type = 'SELF') AS self_level_name," +
+                // 部分提交态（口径 #5）：算分快照（uf_pa_sheet_item.*_score）要等全员交齐才落，
+                // 但评级行已实时在库。分数与上面的等级名同源实时读一行，否则同一格里
+                // 「等级名有、分数是 NULL」，前端 ScoreWithBand 渲染成一条横线 ——
+                // 上级明明评了，报告上却像没评（360 列实时读所以没这问题）。
+                "       (SELECT MAX(r.score) FROM uf_pa_rating r WHERE r.sheet_id = i.sheet_id" +
+                "          AND r.item_id = i.item_id AND r.rater_type = 'LEADER') AS leader_score_rt," +
+                "       (SELECT MAX(r.score) FROM uf_pa_rating r WHERE r.sheet_id = i.sheet_id" +
+                "          AND r.item_id = i.item_id AND r.rater_type = 'SELF') AS self_score_rt" +
                 " FROM uf_pa_sheet_item i" +
                 " WHERE i.sheet_id = ? ORDER BY i.sort_no, i.id",
                 sheetId);
@@ -758,11 +766,15 @@ public class PaReportServiceImpl implements PaReportService {
             row.setDefinition(str(it.get("definition")));
             row.setWeight(dec(it.get("weight")));
             row.setLeaderLevelName(str(it.get("leader_level_name")));
-            row.setLeaderScore(dec(it.get("leader_score")));
+            // 分数：实时评级行优先，算分快照兜底。部分提交时快照还没落，只有实时值；
+            // 已算分/已封存的页面两者一致（封存读 sealed_json，不走这里）。
+            BigDecimal leaderScoreRt = dec(it.get("leader_score_rt"));
+            row.setLeaderScore(leaderScoreRt != null ? leaderScoreRt : dec(it.get("leader_score")));
             row.setRater360Score(dec(it.get("rater360_score")));
             row.setRater360Count(intOf(it.get("rater360_count")));
             row.setSelfLevelName(str(it.get("self_level_name")));
-            row.setSelfScore(dec(it.get("self_score")));
+            BigDecimal selfScoreRt = dec(it.get("self_score_rt"));
+            row.setSelfScore(selfScoreRt != null ? selfScoreRt : dec(it.get("self_score")));
             row.setItemScore(dec(it.get("item_score")));
             row.setItemLevelName(itemLevelName(it, itemLevels));
             row.setItemBandName(PaBandScale.resolve(bands, row.getItemScore()));

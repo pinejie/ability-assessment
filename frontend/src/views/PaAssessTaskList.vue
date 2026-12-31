@@ -192,27 +192,51 @@
                       class="rater-item-checks"
                       @change="onPersonItemsChange(row)"
                     >
-                      <el-checkbox
+                      <!--
+                        悬浮显示类别 + 评价主体（2026-12-30 业务方要求）：按项视图里这两样
+                        是独立列，按人视图只有项名，悬浮提示补回——「类别｜评价主体」一行看全
+                        （岗位模型原文，如「内部客户360」），缺的标「未填写」。
+                      -->
+                      <el-tooltip
                         v-for="item in rater360Rows"
                         :key="item.itemId"
-                        :value="item.itemId"
-                        class="rater-item-check"
-                      >{{ item.itemName }}</el-checkbox>
+                        :content="itemRaterTip(item)"
+                        placement="top"
+                      >
+                        <el-checkbox
+                          :value="item.itemId"
+                          class="rater-item-check"
+                        >{{ item.itemName }}</el-checkbox>
+                      </el-tooltip>
                     </el-checkbox-group>
                   </template>
                 </el-table-column>
-                <el-table-column label="操作" width="130" align="center">
+                <el-table-column label="操作" width="110" align="center">
                   <template #default="{ row }">
-                    <!--
-                      全选复选框（2026-12-30 业务方定稿）：勾上=全选，取消=全不选，
-                      部分勾选显示半选态。状态从 itemIds 反推，点击走 toggleAllItems。
-                    -->
-                    <el-checkbox
-                      :model-value="row.itemIds.length === rater360Rows.length"
-                      :indeterminate="row.itemIds.length > 0 && row.itemIds.length < rater360Rows.length"
-                      @change="toggleAllItems(row)"
-                    >全选</el-checkbox>
-                    <el-button link type="danger" size="small" @click="removePersonRow(row)">移除</el-button>
+                    <div class="rater-row-actions">
+                      <!--
+                        全选复选框（2026-12-30 业务方定稿）：勾上=全选，取消=全不选，
+                        部分勾选显示半选态。状态从 itemIds 反推，点击走 toggleAllItems。
+                        字号与「移除」统一为 12px（样式在 .rater-row-actions 上）。
+                      -->
+                      <el-checkbox
+                        class="rater-row-select-all"
+                        :model-value="row.itemIds.length === rater360Rows.length"
+                        :indeterminate="row.itemIds.length > 0 && row.itemIds.length < rater360Rows.length"
+                        @change="toggleAllItems(row)"
+                      >全选</el-checkbox>
+                      <!--
+                        移除（2026-12-30 业务方定稿）：只对弹窗手动添加的人显示（row.manual），
+                        系统带出的分管领导/下属这行根本没有移除按钮。点击带确认弹窗。
+                      -->
+                      <el-button
+                        v-if="row.manual"
+                        link
+                        type="danger"
+                        size="small"
+                        @click="removePersonRow(row)"
+                      >移除</el-button>
+                    </div>
                   </template>
                 </el-table-column>
               </el-table>
@@ -301,38 +325,20 @@
                   </span>
                 </template>
                 <template v-else>
-                  <!-- 添加测评人（2026-12-30）：按人视图的名单全靠搜人添加，没有入口就选不了 -->
+                  <!--
+                    添加测评人（2026-12-30）：按人视图的入口改为弹窗（业务方要求与任务详情页
+                    的「添加 360 测评人」同款）——搜人 + 勾能力项 + 确认，一步到位。
+                  -->
                   <div class="rater-add-bar">
-                    <el-select
-                      v-model="raterAddPick"
-                      multiple
-                      filterable
-                      remote
-                      :reserve-keyword="false"
-                      :remote-method="searchRaters"
-                      :loading="raterLoading"
-                      :disabled="!form.year"
-                      placeholder="搜索姓名或拼音，添加 360 测评人"
-                      :no-data-text="raterEmptyText"
-                      @change="onRaterAddPick"
-                      style="width: 420px"
-                    >
-                      <el-option
-                        v-for="r in optionsForAdd()"
-                        :key="r.id"
-                        :label="formatPerson(r)"
-                        :value="r.id"
-                      />
-                      <template #empty>
-                        <div class="select-empty-hint">{{ raterEmptyText }}</div>
-                      </template>
-                    </el-select>
+                    <el-button type="primary" plain size="small" :disabled="!form.year" @click="openRaterAddDialog">
+                      ＋ 添加测评人
+                    </el-button>
                     <span class="form-hint">
                       共 {{ raterPersonRows.length }} 位测评人，涉及 {{ distinctRaterCount }} 个能力项
                     </span>
                   </div>
                   <span v-if="!raterPersonRows.length" class="form-hint form-hint-warn">
-                    还没有添加测评人：搜索姓名添加，或切回「按能力项选人」逐项挑选
+                    还没有测评人：点「添加测评人」新增，或切回「按能力项选人」逐项挑选
                   </span>
                 </template>
                 <!--
@@ -472,6 +478,74 @@
         <el-button @click="startAnother">再发起一个</el-button>
       </div>
     </el-card>
+
+    <!--
+      添加测评人弹窗（2026-12-30，按人视图）：与任务详情页「添加 360 测评人」同款交互 ——
+      搜人（ResourceAutocomplete）+ 勾能力项（带全选）+ 确认。确认即写回底层
+      rater360Rows（项 → 人），表格与提交数据同步更新；不与任何后端接口交互，
+      纯前端把「这个人评哪些项」一次填齐。
+    -->
+    <el-dialog
+      v-model="raterAddDialog.visible"
+      title="添加 360 测评人"
+      width="560px"
+      :close-on-click-modal="false"
+      class="rater-op-dialog"
+    >
+      <el-form label-position="top" @submit.prevent>
+        <el-form-item label="评价人" required>
+          <ResourceAutocomplete
+            v-model="raterAddDialog.resourceId"
+            placeholder="搜索姓名选择 360 测评人"
+            reset-on-select
+            style="width: 100%"
+            @change="(_id, res) => { raterAddDialog.resourceName = res?.lastname ?? '' }"
+          />
+        </el-form-item>
+        <el-form-item label="指派能力项（至少选 1 项）" required>
+          <div v-if="!rater360Rows.length" class="add-rater-hint">该岗位没有需要 360 评价的能力项</div>
+          <template v-else>
+            <!-- 全选复选框：勾上=全部指派，取消=清空，与详情页补加弹窗同款 -->
+            <el-checkbox
+              class="add-rater-check-all"
+              :model-value="raterAddDialog.itemIds.length === rater360Rows.length"
+              :indeterminate="raterAddDialog.itemIds.length > 0 && raterAddDialog.itemIds.length < rater360Rows.length"
+              @change="toggleAllRaterAddDialogItems"
+            >全选</el-checkbox>
+            <el-checkbox-group v-model="raterAddDialog.itemIds">
+              <div class="add-rater-items">
+                <el-checkbox
+                  v-for="it in rater360Rows"
+                  :key="it.itemId"
+                  :value="it.itemId"
+                  class="add-rater-item"
+                >
+                  {{ it.categoryName ? `【${it.categoryName}】` : '' }}{{ it.itemName }}
+                  <span v-if="it.raterText" class="add-rater-ratertext">（{{ it.raterText }}）</span>
+                </el-checkbox>
+              </div>
+            </el-checkbox-group>
+          </template>
+        </el-form-item>
+      </el-form>
+      <el-alert type="info" :closable="false" show-icon class="void-alert">
+        <template #title>添加后会发生什么</template>
+        <div class="alert-body">
+          <ul>
+            <li>确认后该人员进入下方测评人名单，勾了几项就评几项</li>
+            <li>发起后他将收到邀请消息（含专属评价链接），任务进度分母加一人</li>
+          </ul>
+        </div>
+      </el-alert>
+      <template #footer>
+        <el-button @click="raterAddDialog.visible = false">取消</el-button>
+        <el-button
+          type="primary"
+          :disabled="!raterAddDialog.resourceId || raterAddDialog.itemIds.length === 0"
+          @click="confirmRaterAddDialog"
+        >确认添加</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -493,6 +567,7 @@ import {
 import { listPeriods } from '@/api/assessPeriod'
 import { listPaPosts } from '@/api/paPost'
 import { getCurrentDimensionScope } from '@/api/assessDimension'
+import ResourceAutocomplete from '@/components/ResourceAutocomplete.vue'
 import request from '@/utils/request'
 import { getToken } from '@/utils/auth'
 import { DIMENSION_STORAGE_KEY } from '@/utils/dimensionKey'
@@ -566,6 +641,16 @@ const raterSourceLabel = (source: number): string => {
 }
 
 /**
+ * 按人视图能力项的悬浮提示（2026-12-30）：「类别：X｜评价主体：Y」单行格式（业务方定稿），
+ * 缺的标「未填写」。类别与评价主体在按项视图是独立列，按人视图只有项名，靠这里补回上下文。
+ */
+const itemRaterTip = (item: Rater360Row): string => {
+  const category = item.categoryName || '未填写'
+  const raterText = item.raterText || '未填写'
+  return `类别：${category}｜评价主体：${raterText}`
+}
+
+/**
  * 选人视图（2026-12-30）：byItem=按项选人（一行一项），byRater=按人选项（一行一人）。
  * 固定默认按项：行为可预期，老用户不用重新适应。只影响展示与录入方式，
  * 底层数据始终是 rater360Rows（项 → 人），提交/草稿/校验与视图无关。
@@ -583,6 +668,8 @@ interface RaterPersonRow {
   resourceId: number
   /** 系统推荐来源（分管领导/下属）：有值显示徽标 */
   autoSource: number
+  /** 是否通过「添加测评人」弹窗手动加入：只有 manual 行才显示移除按钮 */
+  manual: boolean
   itemIds: number[]
 }
 
@@ -594,6 +681,15 @@ interface RaterPersonRow {
  * 系统推荐人（分管领导/下属）由 syncAddedRaters 一并收进来，取消全部勾选后行也不丢。</p>
  */
 const addedRaterIds = ref<number[]>([])
+
+/**
+ * 通过「添加测评人」弹窗手动加入的人（2026-12-30）。
+ *
+ * <p>与 addedRaterIds 分开记：addedRaterIds 是「所有出现在按人视图的人」
+ * （含系统推荐），manualRaterIds 是「HR 自己加的」。移除按钮只认后者 ——
+ * 系统带出的分管领导/下属不允许移除（业务方 2026-12-30 要求）。</p>
+ */
+const manualRaterIds = ref<number[]>([])
 
 /** 把数据里出现（但不在显式名单里）的人收进名单，保持已有顺序 */
 const syncAddedRaters = () => {
@@ -627,6 +723,7 @@ const raterPersonRows = computed<RaterPersonRow[]>(() => {
   return ordered.map(resourceId => ({
     resourceId,
     autoSource: sourceOf.get(resourceId) ?? 0,
+    manual: manualRaterIds.value.includes(resourceId),
     itemIds: rater360Rows.value.filter(r => r.resourceIds.includes(resourceId)).map(r => r.itemId),
   }))
 })
@@ -665,12 +762,30 @@ const toggleAllItems = (row: RaterPersonRow) => {
 }
 
 /**
- * 移除测评人（2026-12-30）：从名单和数据里一起删。与按项视图标签上的 × 同语义 ——
- * 只是删「这次发起的名单」，不动任何任务数据。
+ * 移除测评人（2026-12-30）：先弹确认框（业务方要求），确认后从名单和数据里一起删。
+ * 与按项视图标签上的 × 同语义 —— 只是删「这次发起的名单」，不动任何任务数据。
+ * 只允许移除手动添加的人（manual 行）；系统带出的按钮根本不渲染，这里再兜一道。
  */
-const removePersonRow = (row: RaterPersonRow) => {
+const removePersonRow = async (row: RaterPersonRow) => {
+  if (!row.manual) {
+    ElMessage.warning('系统按组织关系带出的人员，不能移除')
+    return
+  }
+  const name = personLabel(row.resourceId)
+  const itemCount = row.itemIds.length
+  try {
+    await ElMessageBox.confirm(
+      `确定移除测评人 ${name} 吗？${itemCount > 0 ? `他将从已勾的 ${itemCount} 个能力项中撤出，` : ''}不再参与本次 360 评价。`,
+      '移除测评人',
+      { confirmButtonText: '移除', cancelButtonText: '取消', type: 'warning' },
+    )
+  } catch {
+    return // 点了取消 / 关闭
+  }
   const idx = addedRaterIds.value.indexOf(row.resourceId)
   if (idx >= 0) addedRaterIds.value.splice(idx, 1)
+  const midx = manualRaterIds.value.indexOf(row.resourceId)
+  if (midx >= 0) manualRaterIds.value.splice(midx, 1)
   for (const r of rater360Rows.value) {
     const at = r.resourceIds.indexOf(row.resourceId)
     if (at >= 0) r.resourceIds.splice(at, 1)
@@ -678,28 +793,59 @@ const removePersonRow = (row: RaterPersonRow) => {
 }
 
 /**
- * 按人视图的添加框：选人即加入名单（不自动勾项，评哪些项在表格里勾）。
- * 候选过滤掉已在名单里的人（与按项视图「选中即从候选消失」同一手感）。
- * 分管领导/下属不走这里：岗位带出时已按推荐人预填并收进名单，行上带来源徽标。
+ * 按人视图的添加弹窗（2026-12-30，与任务详情页「添加 360 测评人」同款）：
+ * 搜人 + 勾能力项 + 确认，一步把「这个人评哪些项」填齐。确认即写回底层
+ * rater360Rows，表格与提交数据同步更新。纯前端操作，不碰任何后端接口。
  */
-const raterAddPick = ref<number[]>([])
-const optionsForAdd = (): ResourceOption[] =>
-  raterOptions.value.filter(r => !raterPersonRowIds.value.has(r.id))
+const raterAddDialog = reactive({
+  visible: false,
+  /** ResourceAutocomplete 的 v-model 语义是 undefined（未选） */
+  resourceId: undefined as number | undefined,
+  resourceName: '',
+  itemIds: [] as number[],
+})
 
-/** 按人视图当前已有的人（set 版，添加框过滤用） */
-const raterPersonRowIds = computed(() => new Set(addedRaterIds.value))
+const openRaterAddDialog = () => {
+  raterAddDialog.resourceId = undefined
+  raterAddDialog.resourceName = ''
+  raterAddDialog.itemIds = []
+  raterAddDialog.visible = true
+}
+
+/** 弹窗的全选复选框：勾上=全部指派，取消=清空（@change 直接带目标态） */
+const toggleAllRaterAddDialogItems = (checked: boolean | string | number) => {
+  raterAddDialog.itemIds = checked ? rater360Rows.value.map(r => r.itemId) : []
+}
 
 /**
- * 添加框选中后立即清空：这个框不是「当前选择」，是「添加动作」——
- * 留着已添加的人，框里会一直挂着标签，看起来像还有未确认的选择。
+ * 确认添加：两条拦截（2026-12-30 业务方要求）+ 写名单 + 写底层数据。
+ * ① 直接上级不允许加：上级有专属评价链接（评全部项），混进 360 名单会被合并逻辑处理，容易糊涂；
+ * ② 已在名单的人不允许重复添加。
+ * 都拦在确认这一步且弹窗不关，让人重新选；通过后记入 manualRaterIds（可移除的凭据）。
  */
-const onRaterAddPick = (ids: number[]) => {
-  ids.forEach(id => {
-    if (!addedRaterIds.value.includes(id)) {
-      addedRaterIds.value.push(id)
+const confirmRaterAddDialog = () => {
+  const resourceId = raterAddDialog.resourceId
+  if (!resourceId) {
+    return
+  }
+  if (leader.value?.leaderResourceId && resourceId === leader.value.leaderResourceId) {
+    ElMessage.warning('直接上级不需要加入 360 测评人：系统会生成上级专属评价链接（评全部能力项）')
+    return
+  }
+  if (addedRaterIds.value.includes(resourceId)) {
+    ElMessage.warning('该人员已在测评人名单中，如需调整请直接在表格里勾改能力项')
+    return
+  }
+  addedRaterIds.value.push(resourceId)
+  manualRaterIds.value.push(resourceId)
+  const checked = new Set(raterAddDialog.itemIds)
+  for (const r of rater360Rows.value) {
+    if (checked.has(r.itemId) && !r.resourceIds.includes(resourceId)) {
+      r.resourceIds.push(resourceId)
     }
-  })
-  raterAddPick.value = []
+  }
+  ElMessage.success(`已添加测评人，指派 ${raterAddDialog.itemIds.length} 个能力项`)
+  raterAddDialog.visible = false
 }
 
 const form = reactive({
@@ -916,6 +1062,7 @@ const clearLeader = () => {
 const resetRater360 = () => {
   rater360Rows.value = []
   addedRaterIds.value = []
+  manualRaterIds.value = []
 }
 
 const onYearChange = () => {
@@ -1003,9 +1150,6 @@ const onPostChange = async (postId: number | null) => {
     raterSource: item.raterSource ?? 0,
     resourceIds: [...(item.suggestedResourceIds ?? [])],
   }))
-  // 岗位带出的推荐人（分管领导/下属）已随 suggestedResourceIds 预填进各项，
-  // 收进按人视图的显式名单：切到「先选人」时他们的行直接摆好、项已勾上（2026-12-30）
-  syncAddedRaters()
 }
 
 /**
@@ -1241,6 +1385,19 @@ const onDraftChange = () => scheduleDraftSave()
 
 watch(() => [form.year, form.resourceId, form.postId], onDraftChange)
 watch(() => rater360Rows.value.map(r => r.resourceIds.join(',')), onDraftChange)
+
+/**
+ * 按人视图名单自动同步（2026-12-30）：底层「项 → 人」数据任何时候变化，
+ * 都把出现的人收进 addedRaterIds。覆盖全部来源 —— 选岗位预填推荐人（分管领导/下属）、
+ * 草稿恢复、重新发起预填、按项模式里改选，切到「先选人」时名单都已是最新。
+ *
+ * <p>之前只在 onPostChange 里手动调一次 syncAddedRaters，草稿恢复/预填路径
+ * 会漏（用户实测切过去名单是空的）。挂 watch 后删掉手动调用，一条路径管全部。</p>
+ */
+watch(
+  () => rater360Rows.value.map(r => r.resourceIds.join(',')),
+  () => syncAddedRaters()
+)
 
 /** 草稿状态条文案：与 IDP 填写页同款三态 */
 const draftStateText = computed(() => {
@@ -1954,19 +2111,73 @@ onBeforeUnmount(() => {
   font-weight: 500;
 }
 
-/* 勾项用小号复选框排开：能力项通常 5~15 个，流式排布比竖排省高度 */
+/*
+  勾项区（2026-12-30 打磨）：能力项做成小圆角「标签式」复选框——选中即蓝底，
+  未选淡灰描边。固定三列网格（业务方要求，表格感）：列宽均分、行距一致。
+*/
 .rater-item-checks {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 16px;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px 10px;
 }
 
-.rater-item-check {
+.rater-item-checks .rater-item-check {
+  margin-right: 0;
   height: auto;
+}
+
+/* 标签式复选框：把 Element Plus 的勾选框缩成胶囊，文字即按钮 */
+.rater-item-checks .rater-item-check.el-checkbox {
+  padding: 0;
   margin-right: 0;
 }
 
-/* 添加测评人栏：搜索框 + 计数说明同一行 */
+.rater-item-checks .rater-item-check :deep(.el-checkbox__input) {
+  display: none;
+}
+
+.rater-item-checks .rater-item-check :deep(.el-checkbox__label) {
+  font-size: 12px;
+  line-height: 1;
+  padding: 5px 10px;
+  border: 1px solid var(--el-border-color, #dcdfe6);
+  border-radius: 4px;
+  color: #4e5969;
+  background: #fff;
+  transition: all 0.15s;
+  user-select: none;
+}
+
+.rater-item-checks .rater-item-check:hover :deep(.el-checkbox__label) {
+  border-color: var(--el-color-primary, #409eff);
+  color: var(--el-color-primary, #409eff);
+}
+
+.rater-item-checks .rater-item-check.is-checked :deep(.el-checkbox__label) {
+  background: var(--el-color-primary-light-9, #ecf5ff);
+  border-color: var(--el-color-primary, #409eff);
+  color: var(--el-color-primary, #409eff);
+  font-weight: 500;
+}
+
+/* 操作列：全选与移除纵向排列；字号统一 12px（业务方要求两者一致） */
+.rater-row-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+}
+
+.rater-row-actions :deep(.el-checkbox__label) {
+  font-size: 12px;
+}
+
+.rater-row-actions :deep(.el-button) {
+  font-size: 12px;
+}
+
+/* 添加测评人栏：按钮 + 计数说明同一行 */
 .rater-add-bar {
   display: flex;
   align-items: center;
@@ -2020,5 +2231,13 @@ onBeforeUnmount(() => {
   padding-left: 18px;
   font-size: 13px;
   line-height: 1.7;
+}
+</style>
+
+<!-- 非 scoped：添加测评人弹窗 teleport 到 body，scoped 样式够不着它（详情页同款做法） -->
+<style>
+.rater-op-dialog .el-dialog__body {
+  height: 420px;
+  overflow-y: auto;
 }
 </style>

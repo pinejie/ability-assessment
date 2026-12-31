@@ -538,7 +538,7 @@
               </template>
             </el-table-column>
           </el-table>
-          <p v-else class="idp-nd-empty">尚未合并</p>
+          <p v-else class="idp-nd-empty">双方均未提交草稿，且尚未合并</p>
         </div>
       </template>
 
@@ -1466,24 +1466,46 @@ const consumeMatch = (
 }
 
 /**
- * 合并生效「具体内容」数据源（2026-12-30 用户定）：只展示终稿明细（adopted!=0），
- * 「稿件」列 = 该行合并时来自本人稿还是上级稿——与两份草稿快照按四字段原样比对推断：
- * 仅命中本人稿 → 本人稿；仅命中上级稿 → 上级稿；两边都命中（同一行双方填得一致）或都未命中
- * （合并时手工改过）→ 双方。纯前端推断，不改表结构，对已合并存量计划同样生效。
+ * 合并生效「具体内容」数据源（2026-12-30 用户定 A 方案）：
+ * - 已合并（有终稿明细）：只展示终稿（adopted!=0），「稿件」列 = 该行合并时来自谁——
+ *   与两份草稿快照按四字段原样比对推断：仅命中本人稿 → 本人稿；仅命中上级稿 → 上级稿；
+ *   两边都命中（同一行双方填得一致）或都未命中（合并时手工改过）→ 双方。
+ * - 待合并（终稿未生成）：展示两份草稿并排（本人稿在前、上级稿在后），
+ *   稿件列直接按草稿归属标「本人稿/上级稿」——该阶段天然有值。
+ * 纯前端推断，不改表结构，对已合并存量计划同样生效。
  */
 const mergeFinalRows = computed<MergeFinalRow[]>(() => {
+  const selfItems = plan.value?.drafts?.find(d => d.authorRole === 1)?.items ?? []
+  const leaderItems = plan.value?.drafts?.find(d => d.authorRole === 2)?.items ?? []
   const details = (plan.value?.details ?? []).filter(d => d.adopted !== 0)
-  if (!details.length) return []
-  const selfPool = plan.value?.drafts?.find(d => d.authorRole === 1)?.items ?? []
-  const leaderPool = plan.value?.drafts?.find(d => d.authorRole === 2)?.items ?? []
-  const selfUsed = new Array(selfPool.length).fill(false)
-  const leaderUsed = new Array(leaderPool.length).fill(false)
-  return details.map(d => {
-    const si = consumeMatch(selfPool, selfUsed, d)
-    const li = consumeMatch(leaderPool, leaderUsed, d)
-    const source: RowSource = si >= 0 && li < 0 ? 1 : li >= 0 && si < 0 ? 2 : 0
-    return { ...d, __source: source }
-  })
+  // 已合并：终稿行 + 来源推断
+  if (details.length) {
+    const selfPool = selfItems
+    const leaderPool = leaderItems
+    const selfUsed = new Array(selfPool.length).fill(false)
+    const leaderUsed = new Array(leaderPool.length).fill(false)
+    return details.map(d => {
+      const si = consumeMatch(selfPool, selfUsed, d)
+      const li = consumeMatch(leaderPool, leaderUsed, d)
+      const source: RowSource = si >= 0 && li < 0 ? 1 : li >= 0 && si < 0 ? 2 : 0
+      return { ...d, __source: source }
+    })
+  }
+  // 待合并：两份草稿并排（同能力项同类别相邻聚簇，能力项序已由填写页保证，这里稳定排序即可）
+  const asRow = (d: IdpDetailRow, source: RowSource): MergeFinalRow => ({ ...d, __source: source })
+  const orderOf = new Map<string, number>()
+  ;(plan.value?.planItems ?? []).forEach((p, i) => orderOf.set(p.itemName, i))
+  const catOf = (r: IdpDetailRow) => Number(r.category) || 1
+  const rows = [
+    ...selfItems.map(d => asRow(d, 1 as RowSource)),
+    ...leaderItems.map(d => asRow(d, 2 as RowSource)),
+  ]
+  return rows.sort((a, b) =>
+    (orderOf.get(a.itemName ?? '') ?? 1e9) - (orderOf.get(b.itemName ?? '') ?? 1e9)
+    || (a.itemId - b.itemId)
+    || catOf(a) - catOf(b)
+    || (a.__source - b.__source)
+    || (a.sort ?? 0) - (b.sort ?? 0))
 })
 
 /** 同能力项连续段（能力项/当前等级/目标等级三列合并）：itemId → [起始下标, 跨度] */

@@ -1098,6 +1098,39 @@ class PaTaskOpServiceTest {
                 "赵乙不是评价人，不该出现在列表里");
     }
 
+    /**
+     * 授权子树语义（2026-10-22 起）：授权分部**含全部下级子分部**，排除分部（auth_type=3）
+     * 同样含下级、从授权范围里挖掉。上一版反查只做 auth_id 精确匹配，
+     * 挂在被授权分部下级的人全查成 null（页面大量显示「—」），本用例锁住正确语义。
+     */
+    @Test
+    @DisplayName("待办催办：维度反查含授权分部的下级子分部，排除分部挖掉")
+    void pendingUrgeDimensionCoversSubtreeAndExclusion() {
+        // 组织：800 测试分部（授权给本维度）
+        //   └─ 802 中达科技 —— 授权子树应含它 → 王甲（部门挂在 802）维度 = 默认维度
+        //       └─ 803 中达软件 —— 被本维度**排除**（auth_type=3）→ 李上级（部门挂 803）维度 = null
+        //   └─ 804 独立子公司 —— 无任何授权 → 赵乙（不是评价人，不进列表；仅验证数据不串）
+        jdbc.update("INSERT INTO HrmSubCompany (id, subcompanyname, supsubcomid, canceled) VALUES (802, '中达科技', 800, '0')");
+        jdbc.update("INSERT INTO HrmSubCompany (id, subcompanyname, supsubcomid, canceled) VALUES (803, '中达软件', 802, '0')");
+        jdbc.update("INSERT INTO HrmSubCompany (id, subcompanyname, supsubcomid, canceled) VALUES (804, '独立子公司', 0, '0')");
+        jdbc.update("INSERT INTO HrmDepartment (id, departmentname, supdepid, subcompanyid1, canceled) VALUES (901, '科技部', NULL, 802, '0')");
+        jdbc.update("INSERT INTO HrmDepartment (id, departmentname, supdepid, subcompanyid1, canceled) VALUES (902, '软件部', NULL, 803, '0')");
+        jdbc.update("INSERT INTO uf_assess_dimension_auth (dimension_id, auth_type, auth_id) VALUES (?, 3, 803)",
+                PaTestData.DIM);
+        jdbc.update("UPDATE HrmDepartment SET subcompanyid1 = ? WHERE id = ?", PaTestData.SUBCOMPANY, PaTestData.DEPT);
+        jdbc.update("UPDATE HrmResource SET departmentid = 901 WHERE id = ?", PaTestData.RATER_A);
+        jdbc.update("UPDATE HrmResource SET departmentid = 902 WHERE id = ?", PaTestData.LEADER);
+
+        List<PaTaskVO.PendingUrgeItem> items = opService.pendingUrge(new PaTaskOpDTO.PendingUrgeQuery());
+        // 三位评价人：张被测（分部 800 直挂）、王甲（802 子分部）、李上级（803 被排除）
+        assertEquals(3, items.size());
+        java.util.Map<String, String> dimByName = new java.util.HashMap<>();
+        items.forEach(it -> dimByName.put(it.getRaterName(), it.getDimensionName()));
+        assertEquals("默认维度", dimByName.get("张被测"), "直挂授权分部");
+        assertEquals("默认维度", dimByName.get("王甲"), "授权分部的下级子分部（802）同样归本维度");
+        assertNull(dimByName.get("李上级"), "被排除的分部（803，含下级语义）不属于本维度");
+    }
+
     /** 任务撤回后不在催办范围（tr.status=3、t.status=4 都滤掉） */
     @Test
     @DisplayName("待办催办：已撤回任务的评价不进列表")

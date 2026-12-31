@@ -500,3 +500,15 @@ export interface PaTaskDraftItem {
   /** [resourceId, 姓名] 对：直接平铺，恢复时既塞 resourceIds 又喂 knownPeople */
   raters: Array<[number, string]>
 }
+
+/** 待办催办行（2027-01）：一行 = 一位还没评完的评价人 */
+export interface PaPendingUrgeItem {
+  raterResourceId: number
+  raterName: string
+  /** 评价人部门 id：前端左树过滤用 */
+  departmentId: number | null
+  deptName: string | null
+  /** 还没评完的被测人姓名（去重） */
+  pendingTargets: string[]
+  pendingCount: number
+}

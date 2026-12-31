@@ -157,6 +157,13 @@ const routes: RouteRecordRaw[] = [
     component: () => import('@/views/PaAssessTaskManage.vue'),
     meta: { title: '测评任务发起' },
   },
+  // 测评待办催办（2027-01，只读）：按评价人聚合的未完成评价，左树右表盯欠账
+  {
+    path: '/pa/pending-urge',
+    name: 'PaPendingUrge',
+    component: () => import('@/views/PaPendingUrge.vue'),
+    meta: { title: '测评待办催办' },
+  },
   // 我的测评（2026-11-23 由「我的评价」改名并扩内容）：上半是自己要评的，
   // 下半是自己的测评报告。路径保持不变 —— OA 门户与消息里挂的是这个地址。
   {

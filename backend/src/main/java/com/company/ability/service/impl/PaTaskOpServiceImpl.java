@@ -1266,6 +1266,121 @@ public class PaTaskOpServiceImpl implements PaTaskOpService {
         return raterStatus == RATER_SUBMITTED ? "已提交 · 等待其他评价人" : "待评价";
     }
 
+    /**
+     * 待办催办（2027-01，只读）：一行 = 一位还没评完的评价人，待办项 = 他没评完的被测人。
+     *
+     * <p>口径与「我的测评」真待办一致（myTasks 同款过滤）：
+     * 任务进行中（t.status=0）+ 年度未关闭（p.status=0）+ 评价人未提交（tr.status=0）。
+     * 已提交等待别人的不算欠账；已作废（tr.status=3）、已撤回（t.status=4）、
+     * 年度已关闭（p.status=1）都不在催办范围。维度隔离与任务列表同款：显式 WHERE t.dimension_id。</p>
+     *
+     * <p>部门/公司过滤：部门节点精确匹配评价人的 departmentid；公司节点把
+     * HrmSubCompany 子树先在内存里展开（全库分部几十行），再连 HrmDepartment 圈出部门集合。
+     * 排序：欠得多的在前（最该催的浮上面），同数按姓名。</p>
+     */
+    @Override
+    public List<PaTaskVO.PendingUrgeItem> pendingUrge(PaTaskOpDTO.PendingUrgeQuery query) {
+        long dimensionId = DimensionContext.getOrDefault();
+
+        // 公司节点 → 部门集合：先拿分部子树（含自身），再圈出挂在这些分部下的部门
+        String deptFilter = "";
+        List<Object> args = new ArrayList<>();
+        args.add(dimensionId);
+        if (query != null && query.getDepartmentId() != null) {
+            deptFilter = "   AND rh.departmentid = ?";
+            args.add(query.getDepartmentId());
+        } else if (query != null && query.getSubcompanyId() != null) {
+            List<Long> subIds = subcompanySubtree(query.getSubcompanyId());
+            if (subIds.isEmpty()) {
+                return List.of(); // 不存在的分部：没有可比对的子树，直接空列表
+            }
+            String placeholders = String.join(",", java.util.Collections.nCopies(subIds.size(), "?"));
+            deptFilter = "   AND rh.departmentid IN (SELECT id FROM HrmDepartment WHERE subcompanyid1 IN (" +
+                    placeholders + "))";
+            args.addAll(subIds);
+        }
+
+        // 待办明细行：评价人 × 被测人。一条行 = 一笔没交的评价。
+        // rater_status=0 即未提交；SELF 也在内 —— 自评没交同样是管理员要催的欠账。
+        List<Map<String, Object>> rows = jdbc.queryForList(
+                "SELECT tr.rater_resource_id, rh.lastname AS rater_name, rh.departmentid AS rater_dept_id," +
+                "       rdept.departmentname AS rater_dept_name," +
+                "       th.lastname AS target_name" +
+                " FROM uf_assess_task_rater tr" +
+                " JOIN uf_assess_task t ON t.id = tr.task_id" +
+                " JOIN uf_assess_period p ON p.id = t.period_id" +
+                " JOIN HrmResource rh ON rh.id = tr.rater_resource_id" +
+                " JOIN HrmResource th ON th.id = t.resource_id" +
+                " LEFT JOIN HrmDepartment rdept ON rdept.id = rh.departmentid" +
+                " WHERE t.dimension_id = ?" +
+                "   AND t.status = 0" +
+                "   AND p.status = 0" +
+                "   AND tr.status = 0" +
+                deptFilter +
+                " ORDER BY tr.rater_resource_id, t.resource_id",
+                args.toArray());
+
+        // 按评价人聚合：LinkedHashMap 保持「欠得多在前」排序前先按人归组
+        Map<Long, PaTaskVO.PendingUrgeItem> byRater = new LinkedHashMap<>();
+        for (Map<String, Object> r : rows) {
+            long raterId = num(r.get("rater_resource_id"));
+            PaTaskVO.PendingUrgeItem item = byRater.computeIfAbsent(raterId, k -> {
+                PaTaskVO.PendingUrgeItem it = new PaTaskVO.PendingUrgeItem();
+                it.setRaterResourceId(raterId);
+                it.setRaterName(str(r.get("rater_name")));
+                Object deptId = r.get("rater_dept_id");
+                it.setDepartmentId(deptId == null ? null : num(deptId));
+                it.setDeptName(str(r.get("rater_dept_name")));
+                it.setPendingTargets(new ArrayList<>());
+                return it;
+            });
+            String target = str(r.get("target_name"));
+            // 同一评价人对同一被测人可能被撤回重发多次 → 按姓名去重，列表展示不重复
+            if (target != null && !item.getPendingTargets().contains(target)) {
+                item.getPendingTargets().add(target);
+            }
+        }
+
+        List<PaTaskVO.PendingUrgeItem> out = new ArrayList<>(byRater.values());
+        // 欠得多的在前（最该催的浮上面），同数按姓名序，前端直接照此渲染不再排
+        out.sort(java.util.Comparator
+                .comparingInt((PaTaskVO.PendingUrgeItem it) -> -it.getPendingTargets().size())
+                .thenComparing(it -> it.getRaterName() == null ? "" : it.getRaterName()));
+        out.forEach(it -> it.setPendingCount(it.getPendingTargets().size()));
+        return out;
+    }
+
+    /**
+     * 分部子树（含自身）：HrmSubCompany 全量几十行，一次拉回内存沿上级链归并，
+     * 不做递归 SQL。与 EcologyDataController#listSubCompanyTree 同样的「整表进内存」思路。
+     */
+    private List<Long> subcompanySubtree(long rootId) {
+        List<Map<String, Object>> all = jdbc.queryForList(
+                "SELECT id, supsubcomid FROM HrmSubCompany WHERE ISNULL(canceled, 0)=0");
+        Map<Long, Long> parentOf = new HashMap<>();
+        for (Map<String, Object> r : all) {
+            Object sup = r.get("supsubcomid");
+            parentOf.put(num(r.get("id")), sup == null ? 0L : num(sup));
+        }
+        // 自身 + 所有上级指向 rootId 的后代；用反向遍历（每个节点的父链逐个爬）防环
+        List<Long> out = new ArrayList<>();
+        out.add(rootId);
+        for (Long id : parentOf.keySet()) {
+            Long cur = id;
+            int guard = 0;
+            while (cur != null && cur != 0L && guard++ < 64) {
+                if (cur == rootId) {
+                    if (id != rootId) {
+                        out.add(id);
+                    }
+                    break;
+                }
+                cur = parentOf.get(cur);
+            }
+        }
+        return out;
+    }
+
     // ================================================================ 私有
 
     private Map<String, Object> taskRow(Long taskId) {

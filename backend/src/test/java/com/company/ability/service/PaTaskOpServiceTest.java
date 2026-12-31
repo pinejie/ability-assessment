@@ -1002,6 +1002,151 @@ class PaTaskOpServiceTest {
         assertEquals(40207, e.getCode());
     }
 
+    // ================================================================ 待办催办（2027-01）
+
+    /**
+     * 基础聚合：一条进行中任务，RATER_A（360）没提交 → 一行王甲，
+     * 待办项里是被测人张被测。自评/上级同场欠着也应各自成行。
+     */
+    @Test
+    @DisplayName("待办催办：按评价人聚合未提交的被测人，欠得多的在前")
+    void pendingUrgeGroupsByRater() {
+        // setUp 已建任务：TARGET 自评 / LEADER 上级 / RATER_A 360 都没交 → 三人各一行
+        List<PaTaskVO.PendingUrgeItem> items = opService.pendingUrge(new PaTaskOpDTO.PendingUrgeQuery());
+        assertEquals(3, items.size());
+
+        // 都只欠同一人 → 数相同回落姓名序（按码点）：张被测 / 李上级 / 王甲
+        assertEquals("张被测", items.get(0).getRaterName());
+        assertEquals("李上级", items.get(1).getRaterName());
+        assertEquals("王甲", items.get(2).getRaterName());
+        items.forEach(it -> {
+            assertEquals(1, it.getPendingCount());
+            assertEquals(List.of("张被测"), it.getPendingTargets());
+        });
+    }
+
+    /** 提交后从列表消失：RATER_A 交了就只剩自评 + 上级两行 */
+    @Test
+    @DisplayName("待办催办：评价人提交后不再出现")
+    void pendingUrgeDropsSubmitted() {
+        PaTestData.login(PaTestData.RATER_A);
+        fillService.submit(raterToken, submitOne(item360Too, "优秀", "360 意见"));
+
+        List<PaTaskVO.PendingUrgeItem> items = opService.pendingUrge(new PaTaskOpDTO.PendingUrgeQuery());
+        assertEquals(2, items.size());
+        assertTrue(items.stream().noneMatch(it -> "王甲".equals(it.getRaterName())),
+                "已提交的评价人不该出现在催办列表");
+    }
+
+    /** 欠两个被测人的评价人排最前：一人一行，待办项合并去重 */
+    @Test
+    @DisplayName("待办催办：欠多个被测人时合并展示，欠得多的排最前")
+    void pendingUrgeMergesAndSortsByCount() {
+        // 再发第二条任务：被测人是 RATER_B（赵乙），RATER_A 又是他的 360 ——
+        // 被测人不能选 LEADER（直接上级不能是本人），挑一位没人欠过的当被测人
+        long otherTaskId = createTaskFor(PaTestData.RATER_B, PaTestData.RATER_A);
+
+        List<PaTaskVO.PendingUrgeItem> items = opService.pendingUrge(new PaTaskOpDTO.PendingUrgeQuery());
+        // 李上级是两条任务共同的直接上级、王甲是两条任务的 360 —— 两人都欠 2 人，并列最前
+        // （数相同回落姓名码点序：李 < 王）；张被测/赵乙各自只欠自己 1 人
+        assertEquals(4, items.size());
+        assertEquals("李上级", items.get(0).getRaterName());
+        assertEquals("王甲", items.get(1).getRaterName());
+        assertEquals(2, items.get(1).getPendingCount());
+        // 王甲的待办项里两个被测人都在（跨任务合并去重）
+        assertTrue(items.get(1).getPendingTargets().contains("张被测"));
+        assertTrue(items.get(1).getPendingTargets().contains("赵乙"));
+        assertEquals(1, items.get(2).getPendingCount());
+        assertEquals(1, items.get(3).getPendingCount());
+        assertEquals(otherTaskId > 0, true);
+    }
+
+    /** 任务撤回后不在催办范围（tr.status=3、t.status=4 都滤掉） */
+    @Test
+    @DisplayName("待办催办：已撤回任务的评价不进列表")
+    void pendingUrgeExcludesVoidedTasks() {
+        PaTaskOpDTO.VoidRequest req = new PaTaskOpDTO.VoidRequest();
+        req.setReason("测试撤回：数据建错了重发");
+        req.setForce(false);
+        opService.voidTask(taskId, req);
+
+        assertTrue(opService.pendingUrge(new PaTaskOpDTO.PendingUrgeQuery()).isEmpty(),
+                "全撤回后没有进行中任务，催办列表应为空");
+    }
+
+    /** 年度关闭后不再催（口径与「我的测评」一致：关闭 = 定稿） */
+    @Test
+    @DisplayName("待办催办：年度已关闭不进列表")
+    void pendingUrgeExcludesClosedPeriod() {
+        jdbc.update("UPDATE uf_assess_period SET status = 1 WHERE id = ?", periodId);
+        assertTrue(opService.pendingUrge(new PaTaskOpDTO.PendingUrgeQuery()).isEmpty());
+    }
+
+    /** 维度隔离：别的维度的欠账不出现在本维度列表里 */
+    @Test
+    @DisplayName("待办催办：按当前维度隔离")
+    void pendingUrgeIsDimensionScoped() {
+        long otherDimTaskId = createTaskInOtherDimension();
+        assertTrue(otherDimTaskId > 0);
+        List<PaTaskVO.PendingUrgeItem> items = opService.pendingUrge(new PaTaskOpDTO.PendingUrgeQuery());
+        assertTrue(items.stream().allMatch(it -> List.of("张被测", "李上级", "王甲").contains(it.getRaterName())),
+                "只应有本维度种子人员出现");
+    }
+
+    /** 部门过滤：精确匹配评价人 departmentid */
+    @Test
+    @DisplayName("待办催办：按部门节点过滤")
+    void pendingUrgeFiltersByDepartment() {
+        // 种子人员都在 DEPT=801；把王甲挪到另一个部门后按原部门查就不该有他
+        jdbc.update("INSERT INTO HrmDepartment (id, departmentname, supdepid, subcompanyid1) VALUES (900, '其他部', NULL, 800)");
+        jdbc.update("UPDATE HrmResource SET departmentid = 900 WHERE id = ?", PaTestData.RATER_A);
+
+        PaTaskOpDTO.PendingUrgeQuery q = new PaTaskOpDTO.PendingUrgeQuery();
+        q.setDepartmentId(PaTestData.DEPT);
+        List<PaTaskVO.PendingUrgeItem> items = opService.pendingUrge(q);
+        assertTrue(items.stream().noneMatch(it -> "王甲".equals(it.getRaterName())),
+                "换了部门的人不该出现在原部门过滤结果里");
+        assertEquals(2, items.size());
+
+        q.setDepartmentId(900L);
+        items = opService.pendingUrge(q);
+        assertEquals(1, items.size());
+        assertEquals("王甲", items.get(0).getRaterName());
+    }
+
+    /** 公司过滤：按分部子树展开圈部门 */
+    @Test
+    @DisplayName("待办催办：按公司节点过滤（分部子树展开）")
+    void pendingUrgeFiltersBySubcompany() {
+        // 种子部门 801 建表时没挂分部（subcompanyid1 为 NULL），补上：分部 800 → 部门 801
+        jdbc.update("UPDATE HrmDepartment SET subcompanyid1 = ? WHERE id = ?", PaTestData.SUBCOMPANY, PaTestData.DEPT);
+        // 另建一个平级分部+部门，把王甲挪过去
+        jdbc.update("INSERT INTO HrmSubCompany (id, subcompanyname, supsubcomid) VALUES (801, '别的公司', NULL)");
+        jdbc.update("INSERT INTO HrmDepartment (id, departmentname, supdepid, subcompanyid1) VALUES (900, '别家公司部', NULL, 801)");
+        jdbc.update("UPDATE HrmResource SET departmentid = 900 WHERE id = ?", PaTestData.RATER_A);
+
+        PaTaskOpDTO.PendingUrgeQuery q = new PaTaskOpDTO.PendingUrgeQuery();
+        q.setSubcompanyId(PaTestData.SUBCOMPANY);
+        List<PaTaskVO.PendingUrgeItem> items = opService.pendingUrge(q);
+        assertEquals(2, items.size());
+        assertTrue(items.stream().noneMatch(it -> "王甲".equals(it.getRaterName())));
+
+        q.setSubcompanyId(801L);
+        items = opService.pendingUrge(q);
+        assertEquals(1, items.size());
+        assertEquals("王甲", items.get(0).getRaterName());
+    }
+
+    /**
+     * 跨维度辅助：把现有任务改挂到另一维度再查（比完整走 create 简单 ——
+     * 催办查询只看 t.dimension_id，其余列不影响口径）。
+     */
+    private long createTaskInOtherDimension() {
+        jdbc.update("INSERT INTO uf_assess_dimension (id, dimension_name) VALUES (99, '测试维度B')");
+        jdbc.update("UPDATE uf_assess_task SET dimension_id = 99 WHERE id = ?", taskId);
+        return taskId;
+    }
+
     @Test
     @DisplayName("任务不存在：按不存在处理，不泄漏跨维度任务")
     void unknownTask() {

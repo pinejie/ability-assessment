@@ -248,7 +248,6 @@
                 :loading="mergeActing"
                 @click="doMergeFromTab"
               >合并生效</el-button>
-              <span class="idp-nd-merge-tip">调整后点「合并生效」落成终稿；未点之前改动不保存</span>
             </div>
           </template>
           <!-- 已合并：只读终稿（所有人一致） -->

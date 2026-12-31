@@ -17,6 +17,7 @@
           :props="treeProps"
           node-key="key"
           :filter-node-method="filterNode"
+          :default-expanded-keys="defaultExpanded"
           :default-expand-all="false"
           highlight-current
           empty-text="暂无组织数据"
@@ -109,6 +110,9 @@ const withKey = (nodes: DeptTreeNode[]): TreeKeyNode[] =>
   }))
 
 const treeWithKey = computed<TreeKeyNode[]>(() => withKey(treeData.value))
+
+/** 默认展开 1 级（2027-01-02）：根分部（一级公司）直接可见，下级点开再看 */
+const defaultExpanded = computed(() => treeWithKey.value.map((n) => n.key))
 
 // 与 useDepartmentTree.deptTreeProps 的差别：公司节点不禁用 —— 本页点公司也是有效过滤
 const treeProps = { label: 'name', children: 'children' }

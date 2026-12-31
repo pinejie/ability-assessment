@@ -191,6 +191,13 @@
                   </span>
                 </template>
               </el-table-column>
+              <!-- 稿件列（2026-12-31 用户定）：标该行种子来自本人稿/上级稿，+ 加的行标「新增」；
+                   仅待合并的上级编辑表有此列，合并后的只读终稿不显示 -->
+              <el-table-column label="稿件" width="90" class-name="col-mid">
+                <template #default="{ row }">
+                  <span class="idp-nd-src" :class="`is-src-${row.source}`">{{ mergeSourceName(row.source) }}</span>
+                </template>
+              </el-table-column>
               <el-table-column label="具体行动/学习内容" min-width="280">
                 <template #default="{ row }">
                   <el-input
@@ -1818,7 +1825,8 @@ const splitDraftLines = (items: IdpDetailRow[]): IdpDetailRow[] => {
   return out
 }
 
-/** 合并编辑行（内存副本，不自动保存——点「合并生效」才落库） */
+/** 合并编辑行（内存副本，不自动保存——点「合并生效」才落库）。
+ *  source：0 上级新增 / 1 来自本人稿 / 2 来自上级稿（2026-12-31 用户定：编辑表带稿件列） */
 interface MergeEditRow {
   key: number
   itemId: number
@@ -1830,6 +1838,7 @@ interface MergeEditRow {
   measure: string
   dueDate?: string
   owners: IdpOwnerRef[]
+  source: 0 | 1 | 2
 }
 let mergeKeySeq = 1
 const mergeEditRows = ref<MergeEditRow[]>([])
@@ -1844,7 +1853,7 @@ const rebuildMergeRows = () => {
   const leaderItems = splitDraftLines(plan.value?.drafts?.find(d => d.authorRole === 2)?.items ?? [])
   const orderOf = new Map<string, number>()
   ;(plan.value?.planItems ?? []).forEach((p, i) => orderOf.set(p.itemName, i))
-  const asRow = (d: IdpDetailRow): MergeEditRow => ({
+  const asRow = (d: IdpDetailRow, source: 0 | 1 | 2): MergeEditRow => ({
     key: mergeKeySeq++,
     itemId: d.itemId,
     itemName: d.itemName || '未命名',
@@ -1855,14 +1864,16 @@ const rebuildMergeRows = () => {
     measure: (d.measure ?? '').trim(),
     dueDate: d.dueDate,
     owners: d.owners ?? [],
+    source,
   })
   mergeEditRows.value = [
-    ...selfItems.map(asRow),
-    ...leaderItems.map(asRow),
+    ...selfItems.map(d => asRow(d, 1)),
+    ...leaderItems.map(d => asRow(d, 2)),
   ].sort((a, b) =>
     (orderOf.get(a.itemName) ?? 1e9) - (orderOf.get(b.itemName) ?? 1e9)
     || (a.itemId - b.itemId)
-    || (a.category - b.category))
+    || (a.category - b.category)
+    || (a.source - b.source))
 }
 
 watch(
@@ -1901,10 +1912,34 @@ const mergeEditCatSpans = computed(() => {
   return spans
 })
 
-/** 合并编辑表合并单元格：前三列按能力项、721类型按能力项+类别 */
+/** 同能力项同类别同来源连续段（稿件列合并，2026-12-31 用户定）：`${itemId}|${category}|${source}` */
+const mergeEditSrcSpans = computed(() => {
+  const spans = new Map<string, [number, number]>()
+  const list = mergeEditRows.value
+  let i = 0
+  while (i < list.length) {
+    const key = `${list[i].itemId}|${list[i].category}|${list[i].source}`
+    let j = i + 1
+    while (j < list.length && `${list[j].itemId}|${list[j].category}|${list[j].source}` === key) j++
+    spans.set(key, [i, j - i])
+    i = j
+  }
+  return spans
+})
+
+/** 稿件来源显示名（0 = 上级在合并时新增的行） */
+const mergeSourceName = (s: 0 | 1 | 2) => (s === 1 ? '本人稿' : s === 2 ? '上级稿' : '新增')
+
+/** 合并编辑表合并单元格：前三列按能力项、721类型按能力项+类别、稿件列按能力项+类别+来源（列序：0-2 等级三列、3=721类型、4=稿件） */
 const mergeEditSpanMethod = ({ rowIndex, columnIndex }: { rowIndex: number; columnIndex: number }) => {
   const row = mergeEditRows.value[rowIndex]
   if (!row) return [1, 1]
+  if (columnIndex === 4) {
+    const span = mergeEditSrcSpans.value.get(`${row.itemId}|${row.category}|${row.source}`)
+    if (!span) return [1, 1]
+    const [start, count] = span
+    return rowIndex === start ? [count, 1] : [0, 0]
+  }
   if (columnIndex === 3) {
     const span = mergeEditCatSpans.value.get(`${row.itemId}|${row.category}`)
     if (!span) return [1, 1]
@@ -1949,6 +1984,7 @@ const mergeAddRowAfter = (row: MergeEditRow) => {
     measure: '',
     dueDate: undefined,
     owners: [],
+    source: 0,
   })
 }
 

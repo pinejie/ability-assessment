@@ -1276,7 +1276,8 @@ public class PaTaskOpServiceImpl implements PaTaskOpService {
      *
      * <p>部门/公司过滤：部门节点精确匹配评价人的 departmentid；公司节点把
      * HrmSubCompany 子树先在内存里展开（全库分部几十行），再连 HrmDepartment 圈出部门集合。
-     * 排序（2027-01-02 用户定）：公司分组优先，组内欠得多在前、同数按姓名。</p>
+     * 排序（2027-01-02 用户定）：本维度的人最前，其次其他维度（按维度名），无维度最后；
+     * 组内欠得多在前、同数按姓名。</p>
      */
     @Override
     public List<PaTaskVO.PendingUrgeItem> pendingUrge(PaTaskOpDTO.PendingUrgeQuery query) {
@@ -1304,7 +1305,7 @@ public class PaTaskOpServiceImpl implements PaTaskOpService {
         // rater_status=0 即未提交；SELF 也在内 —— 自评没交同样是管理员要催的欠账。
         List<Map<String, Object>> rows = jdbc.queryForList(
                 "SELECT tr.rater_resource_id, rh.lastname AS rater_name, rh.departmentid AS rater_dept_id," +
-                "       rdept.departmentname AS rater_dept_name, rsub.subcompanyname AS rater_subcompany," +
+                "       rdept.departmentname AS rater_dept_name, rsub.id AS rater_subcompany_id," +
                 "       th.lastname AS target_name" +
                 " FROM uf_assess_task_rater tr" +
                 " JOIN uf_assess_task t ON t.id = tr.task_id" +
@@ -1321,6 +1322,32 @@ public class PaTaskOpServiceImpl implements PaTaskOpService {
                 " ORDER BY tr.rater_resource_id, t.resource_id",
                 args.toArray());
 
+        // 评价人所属维度名（2027-01-02 用户定，替代公司列）：「人属于哪个维度」没有直接字段，
+        // 走维度授权表反查 —— 授权了评价人分部的维度就是他所在的维度。
+        // 一个分部被多个维度授权时优先取当前维度（管理员看的就是本维度视角）。
+        Map<Long, String> dimensionNameOfSub = new HashMap<>();
+        String[] currentDimensionName = {null};
+        {
+            long currentDim = dimensionId;
+            jdbc.query(
+                    "SELECT a.auth_id AS sub_id, a.dimension_id AS dim_id, d.dimension_name AS dim_name" +
+                    " FROM uf_assess_dimension_auth a" +
+                    " JOIN uf_assess_dimension d ON d.id = a.dimension_id" +
+                    " WHERE a.auth_type = 1",
+                    rs -> {
+                        long subId = rs.getLong("sub_id");
+                        long dimId = rs.getLong("dim_id");
+                        String dimName = rs.getString("dim_name");
+                        if (dimId == currentDim) {
+                            // 当前维度的名字给排序用；同分部多维度时当前维度覆盖先放的其他维度
+                            currentDimensionName[0] = dimName;
+                            dimensionNameOfSub.put(subId, dimName);
+                        } else if (!dimensionNameOfSub.containsKey(subId)) {
+                            dimensionNameOfSub.put(subId, dimName);
+                        }
+                    });
+        }
+
         // 按评价人聚合：LinkedHashMap 保持「欠得多在前」排序前先按人归组
         Map<Long, PaTaskVO.PendingUrgeItem> byRater = new LinkedHashMap<>();
         for (Map<String, Object> r : rows) {
@@ -1332,7 +1359,8 @@ public class PaTaskOpServiceImpl implements PaTaskOpService {
                 Object deptId = r.get("rater_dept_id");
                 it.setDepartmentId(deptId == null ? null : num(deptId));
                 it.setDeptName(str(r.get("rater_dept_name")));
-                it.setSubcompanyName(str(r.get("rater_subcompany")));
+                Object subId = r.get("rater_subcompany_id");
+                it.setDimensionName(subId == null ? null : dimensionNameOfSub.get(num(subId)));
                 it.setPendingTargets(new ArrayList<>());
                 return it;
             });
@@ -1344,12 +1372,17 @@ public class PaTaskOpServiceImpl implements PaTaskOpService {
         }
 
         List<PaTaskVO.PendingUrgeItem> out = new ArrayList<>(byRater.values());
-        // 排序（2027-01-02 用户定）：公司分组优先 —— 同公司的欠账人聚在一起，
-        // 管理员按公司逐个催；组内仍是欠得多在前（最该催的浮上面），同数按姓名。
-        // 公司名 null（部门没挂分部）排最后，不挤在开头。
+        // 排序（2027-01-02 用户定，替代公司分组）：本维度的人排最前（王国栋在公司、维度都是本集团），
+        // 其次其他维度的人（按维度名排），无维度（分部没被授权，纯外公司来评）最后；
+        // 组内仍是欠得多在前（最该催的浮上面），同数按姓名。
         out.sort(java.util.Comparator
-                .comparing((PaTaskVO.PendingUrgeItem it) ->
-                        it.getSubcompanyName() == null ? "￿" : it.getSubcompanyName())
+                .comparingInt((PaTaskVO.PendingUrgeItem it) -> {
+                    if (it.getDimensionName() == null) {
+                        return 2;
+                    }
+                    return it.getDimensionName().equals(currentDimensionName[0]) ? 0 : 1;
+                })
+                .thenComparing(it -> it.getDimensionName() == null ? "￿" : it.getDimensionName())
                 .thenComparing(it -> -it.getPendingTargets().size())
                 .thenComparing(it -> it.getRaterName() == null ? "" : it.getRaterName()));
         out.forEach(it -> it.setPendingCount(it.getPendingTargets().size()));

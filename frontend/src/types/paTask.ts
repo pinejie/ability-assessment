@@ -507,8 +507,8 @@ export interface PaPendingUrgeItem {
   raterName: string
   /** 评价人部门 id：前端左树过滤用 */
   departmentId: number | null
-  /** 评价人所属分部（公司列） */
-  subcompanyName: string | null
+  /** 评价人所属维度名（分部经维度授权表反查；无授权为 null） */
+  dimensionName: string | null
   deptName: string | null
   /** 还没评完的被测人姓名（去重） */
   pendingTargets: string[]

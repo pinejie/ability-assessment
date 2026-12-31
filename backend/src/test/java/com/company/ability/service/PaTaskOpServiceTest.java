@@ -1012,13 +1012,17 @@ class PaTaskOpServiceTest {
     @DisplayName("待办催办：按评价人聚合未提交的被测人，欠得多的在前")
     void pendingUrgeGroupsByRater() {
         // setUp 已建任务：TARGET 自评 / LEADER 上级 / RATER_A 360 都没交 → 三人各一行
+        // 夹具部门 801 默认不挂分部（subcompanyid1 为 NULL），维度反查要经部门→分部，补挂
+        jdbc.update("UPDATE HrmDepartment SET subcompanyid1 = ? WHERE id = ?", PaTestData.SUBCOMPANY, PaTestData.DEPT);
         List<PaTaskVO.PendingUrgeItem> items = opService.pendingUrge(new PaTaskOpDTO.PendingUrgeQuery());
         assertEquals(3, items.size());
 
-        // 都只欠同一人、同公司（测试分部）→ 公司分组内按姓名码点：张被测 / 李上级 / 王甲
+        // 都只欠同一人、同属本维度 → 维度段内按姓名码点：张被测 / 李上级 / 王甲
         assertEquals("张被测", items.get(0).getRaterName());
         assertEquals("李上级", items.get(1).getRaterName());
         assertEquals("王甲", items.get(2).getRaterName());
+        // 维度列（2027-01-02）：分部 800 授权给本维度 → 全员维度名都是「默认维度」
+        items.forEach(it -> assertEquals("默认维度", it.getDimensionName()));
         items.forEach(it -> {
             assertEquals(1, it.getPendingCount());
             assertEquals(List.of("张被测"), it.getPendingTargets());
@@ -1062,31 +1066,36 @@ class PaTaskOpServiceTest {
     }
 
     /**
-     * 公司分组排序（2027-01-02 用户定）：同公司的欠账人聚在一起，公司名字典序在前面的组先出。
-     * 组内仍是欠得多在前 —— 「别的公司欠 2 人」排不进「本公司欠 1 人」的前面。
+     * 维度排序（2027-01-02 用户定）：本维度的人排最前，其他维度的按维度名排在其后，
+     * 分部没被任何维度授权（纯外公司来评）的最后。组内仍是欠得多在前。
      */
     @Test
-    @DisplayName("待办催办：按公司分组排序，组内欠得多在前")
-    void pendingUrgeSortsByCompanyThenCount() {
-        // 王甲挪到「A公司」（字典序在「测试分部」前）且欠 2 人；
-        // 张被测/李上级留在「测试分部」各欠 1 人 —— 公司分组优先于欠账数
-        jdbc.update("INSERT INTO HrmSubCompany (id, subcompanyname, supsubcomid, canceled) VALUES (802, 'A公司', 0, '0')");
-        jdbc.update("INSERT INTO HrmDepartment (id, departmentname, supdepid, subcompanyid1, canceled) VALUES (901, 'A公司部', NULL, 802, '0')");
+    @DisplayName("待办催办：本维度的人最前，其他维度按名排，无维度最后")
+    void pendingUrgeSortsByDimension() {
+        // 种子分部 800 已授权给 DIM=1（seedSubcompanyAuth）→ 全员默认属于本维度；
+        // 把王甲挪到分部 802（授权给维度 99「乙维度」），赵乙挪到分部 803（无任何维度授权）
+        jdbc.update("INSERT INTO HrmSubCompany (id, subcompanyname, supsubcomid, canceled) VALUES (802, '乙分部', 0, '0')");
+        jdbc.update("INSERT INTO HrmSubCompany (id, subcompanyname, supsubcomid, canceled) VALUES (803, '无主分部', 0, '0')");
+        jdbc.update("INSERT INTO HrmDepartment (id, departmentname, supdepid, subcompanyid1, canceled) VALUES (901, '乙分部部门', NULL, 802, '0')");
+        jdbc.update("INSERT INTO HrmDepartment (id, departmentname, supdepid, subcompanyid1, canceled) VALUES (902, '无主部门', NULL, 803, '0')");
+        jdbc.update("INSERT INTO uf_assess_dimension (id, dimension_name, dimension_code, status, sort, deleted)"
+                + " VALUES (99, '乙维度', 'DIMB', 1, 0, 0)");
+        jdbc.update("INSERT INTO uf_assess_dimension_auth (dimension_id, auth_type, auth_id) VALUES (99, 1, 802)");
         jdbc.update("UPDATE HrmResource SET departmentid = 901 WHERE id = ?", PaTestData.RATER_A);
+        jdbc.update("UPDATE HrmResource SET departmentid = 902 WHERE id = ?", PaTestData.RATER_B);
         jdbc.update("UPDATE HrmDepartment SET subcompanyid1 = ? WHERE id = ?", PaTestData.SUBCOMPANY, PaTestData.DEPT);
-        long otherTaskId = createTaskFor(PaTestData.RATER_B, PaTestData.RATER_A);
 
         List<PaTaskVO.PendingUrgeItem> items = opService.pendingUrge(new PaTaskOpDTO.PendingUrgeQuery());
-        assertEquals(4, items.size());
-        // A公司组先出：王甲（欠 2 人）
-        assertEquals("A公司", items.get(0).getSubcompanyName());
-        assertEquals("王甲", items.get(0).getRaterName());
-        assertEquals(2, items.get(0).getPendingCount());
-        // 测试分部组随后：组内欠数相同，按姓名码点 李 < 张
-        assertEquals("测试分部", items.get(1).getSubcompanyName());
+        assertEquals(3, items.size());
+        // 第一段：本维度（默认维度）的人 —— 张被测、李上级（同欠数按姓名码点 张24352 < 李26446）
+        assertEquals("张被测", items.get(0).getRaterName());
         assertEquals("李上级", items.get(1).getRaterName());
-        assertEquals("张被测", items.get(2).getRaterName());
-        assertEquals(otherTaskId > 0, true);
+        // 第二段：其他维度（乙维度）—— 王甲
+        assertEquals("乙维度", items.get(2).getDimensionName());
+        assertEquals("王甲", items.get(2).getRaterName());
+        // 赵乙不是评价人（评价人是王甲），不该出现在列表里
+        assertTrue(items.stream().noneMatch(it -> "赵乙".equals(it.getRaterName())),
+                "赵乙不是评价人，不该出现在列表里");
     }
 
     /** 任务撤回后不在催办范围（tr.status=3、t.status=4 都滤掉） */

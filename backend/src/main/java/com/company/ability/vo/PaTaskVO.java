@@ -495,4 +495,29 @@ public class PaTaskVO {
         private String payloadJson;
         private LocalDateTime updateTime;
     }
+
+    /**
+     * 待办催办列表行（2027-01）：一行 = 一位还没评完的评价人。
+     *
+     * <p>{@code pendingTargets} 是他还没评完的被测人姓名列表（同一人可能被多次发起，
+     * 按姓名去重后展示）；{@code pendingCount} 给列表徽标，与姓名数一致。</p>
+     */
+    @Data
+    public static class PendingUrgeItem {
+        /** 评价人 HrmResource.id */
+        private Long raterResourceId;
+        private String raterName;
+        /** 评价人部门 id：前端左树前端过滤用（列表一次拉全量、树点击本地筛） */
+        private Long departmentId;
+        /**
+         * 评价人所属维度名（2027-01-02 起「维度」列）：由评价人分部经维度授权表反查 ——
+         * 授权了该分部的维度就是「他所在的维度」。分部没被任何维度授权（纯外公司来评）则为 null。
+         */
+        private String dimensionName;
+        private String deptName;
+        /** 还没评完的被测人姓名（去重） */
+        private List<String> pendingTargets;
+        /** 待办被测人数（= pendingTargets.size()） */
+        private Integer pendingCount;
+    }
 }

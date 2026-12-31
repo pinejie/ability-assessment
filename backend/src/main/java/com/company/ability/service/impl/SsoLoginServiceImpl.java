@@ -3,6 +3,7 @@ package com.company.ability.service.impl;
 import com.company.ability.exception.BusinessException;
 import com.company.ability.security.JwtTokenProvider;
 import com.company.ability.security.LoginUser;
+import com.company.ability.security.SsoLogoutRegistry;
 import com.company.ability.security.SsoStateService;
 import com.company.ability.security.provider.IdentityProvider;
 import com.company.ability.security.provider.IdentityProviderRegistry;
@@ -58,6 +59,7 @@ public class SsoLoginServiceImpl implements SsoLoginService {
     private final IdentityProviderRegistry providerRegistry;
     private final SsoStateService stateService;
     private final JwtTokenProvider jwtTokenProvider;
+    private final SsoLogoutRegistry ssoLogoutRegistry;
     private final JdbcTemplate jdbcTemplate;
 
     @Override
@@ -113,6 +115,10 @@ public class SsoLoginServiceImpl implements SsoLoginService {
         SsoLoginServiceImpl.IntegrationRowRef row = rowOf(dimId, alt);
         LoginUser loginUser = loadActiveResource(identity, row.providerType());
         String token = jwtTokenProvider.generate(loginUser);
+        // 统一注销绑定：认证中心注销时按 ticket（SessionIndex）广播到回调地址，
+        // 这里记下「ticket 兑换出了哪个 JWT」，广播到达才能反查拉黑（SsoLogoutRegistry）
+        ssoLogoutRegistry.bind(ticket, token,
+                System.currentTimeMillis() + jwtTokenProvider.expirationSeconds() * 1000);
 
         log.info("SSO 登录成功: dimension={} variant={} provider={} identity={} resourceId={} name={}",
                 dimId, alt ? "alt" : "main", row.providerType(), identity,

@@ -28,6 +28,11 @@ public class JwtTokenProvider {
         this.expirationSeconds = expirationSeconds;
     }
 
+    /** 配置的签发时长（秒）。供统一注销绑定计算 JWT 自然过期时刻用 */
+    public long expirationSeconds() {
+        return expirationSeconds;
+    }
+
     /**
      * 为登录用户签发 JWT。
      *

@@ -25,6 +25,7 @@ import type {
   PaRaterDeleteResult,
   PaRaterVoidRequest,
   PaRaterVoidResult,
+  PaPendingUrgeItem,
 } from '@/types/paTask'
 
 /**
@@ -174,3 +175,14 @@ export const relaunchPaTask = (id: number, data: PaTaskCreateRequest): Promise<P
 /** 「我的评价」列表（只按登录身份过滤，无需传 resourceId）；year 为空表示不限年度 */
 export const listMyPaTasks = (year?: number | null): Promise<PaMyTaskItem[]> =>
   request.get('/pa/assess-tasks/mine', { params: { year: year ?? undefined } })
+
+// ==================== 待办催办（2027-01） ====================
+
+/**
+ * 待办催办列表：按评价人聚合的未完成评价（只读）。
+ * 部门 / 公司二选一过滤，都不传 = 全量（当前维度内）。
+ */
+export const listPaPendingUrge = (params: {
+  departmentId?: number | null
+  subcompanyId?: number | null
+}): Promise<PaPendingUrgeItem[]> => request.get('/pa/assess-tasks/pending-urge', { params })

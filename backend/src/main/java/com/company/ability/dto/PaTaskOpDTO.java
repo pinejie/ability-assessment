@@ -82,4 +82,19 @@ public class PaTaskOpDTO {
         /** 被测人精确过滤（2026-12-29，人员自动补全点选用）；与 keyword 同时传时 AND 叠加 */
         private Long resourceId;
     }
+
+    /**
+     * 待办催办查询条件（2027-01）。
+     *
+     * <p>departmentId / subcompanyId 二选一：部门节点精确匹配人的 departmentid，
+     * 公司节点按分部子树展开匹配（子树在 Java 内存里算，全库部门百级、量小）。
+     * 都不传 = 全量。</p>
+     */
+    @Data
+    public static class PendingUrgeQuery {
+        /** 部门节点：精确匹配 HrmResource.departmentid */
+        private Long departmentId;
+        /** 公司节点：按 HrmSubCompany 子树展开后匹配 */
+        private Long subcompanyId;
+    }
 }

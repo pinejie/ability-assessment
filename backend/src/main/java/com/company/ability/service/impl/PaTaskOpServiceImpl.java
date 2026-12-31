@@ -3,6 +3,7 @@ package com.company.ability.service.impl;
 import com.company.ability.context.DimensionContext;
 import com.company.ability.dto.PaTaskDTO;
 import com.company.ability.dto.PaTaskOpDTO;
+import com.company.ability.entity.AssessDimensionAuth;
 import com.company.ability.entity.AssessTaskRater;
 import com.company.ability.entity.AssessTaskRaterItem;
 import com.company.ability.entity.PaItem;
@@ -34,6 +35,7 @@ import java.util.Base64;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -1264,6 +1266,234 @@ public class PaTaskOpServiceImpl implements PaTaskOpService {
                     ? "待自评补交" : "已完成";
         }
         return raterStatus == RATER_SUBMITTED ? "已提交 · 等待其他评价人" : "待评价";
+    }
+
+    /**
+     * 待办催办（2027-01，只读）：一行 = 一位还没评完的评价人，待办项 = 他没评完的被测人。
+     *
+     * <p>口径与「我的测评」真待办一致（myTasks 同款过滤）：
+     * 任务进行中（t.status=0）+ 年度未关闭（p.status=0）+ 评价人未提交（tr.status=0）。
+     * 已提交等待别人的不算欠账；已作废（tr.status=3）、已撤回（t.status=4）、
+     * 年度已关闭（p.status=1）都不在催办范围。维度隔离与任务列表同款：显式 WHERE t.dimension_id。</p>
+     *
+     * <p>部门/公司过滤：部门节点精确匹配评价人的 departmentid；公司节点把
+     * HrmSubCompany 子树先在内存里展开（全库分部几十行），再连 HrmDepartment 圈出部门集合。
+     * 排序（2027-01-02 用户定）：本维度的人最前，其次其他维度（按维度名），无维度最后；
+     * 组内欠得多在前、同数按姓名。</p>
+     */
+    @Override
+    public List<PaTaskVO.PendingUrgeItem> pendingUrge(PaTaskOpDTO.PendingUrgeQuery query) {
+        long dimensionId = DimensionContext.getOrDefault();
+
+        // 公司节点 → 部门集合：先拿分部子树（含自身），再圈出挂在这些分部下的部门
+        String deptFilter = "";
+        List<Object> args = new ArrayList<>();
+        args.add(dimensionId);
+        if (query != null && query.getDepartmentId() != null) {
+            deptFilter = "   AND rh.departmentid = ?";
+            args.add(query.getDepartmentId());
+        } else if (query != null && query.getSubcompanyId() != null) {
+            List<Long> subIds = subcompanySubtree(query.getSubcompanyId());
+            if (subIds.isEmpty()) {
+                return List.of(); // 不存在的分部：没有可比对的子树，直接空列表
+            }
+            String placeholders = String.join(",", java.util.Collections.nCopies(subIds.size(), "?"));
+            deptFilter = "   AND rh.departmentid IN (SELECT id FROM HrmDepartment WHERE subcompanyid1 IN (" +
+                    placeholders + "))";
+            args.addAll(subIds);
+        }
+
+        // 待办明细行：评价人 × 被测人。一条行 = 一笔没交的评价。
+        // rater_status=0 即未提交；SELF 也在内 —— 自评没交同样是管理员要催的欠账。
+        List<Map<String, Object>> rows = jdbc.queryForList(
+                "SELECT tr.rater_resource_id, rh.lastname AS rater_name, rh.departmentid AS rater_dept_id," +
+                "       rdept.departmentname AS rater_dept_name, rsub.id AS rater_subcompany_id," +
+                "       th.lastname AS target_name" +
+                " FROM uf_assess_task_rater tr" +
+                " JOIN uf_assess_task t ON t.id = tr.task_id" +
+                " JOIN uf_assess_period p ON p.id = t.period_id" +
+                " JOIN HrmResource rh ON rh.id = tr.rater_resource_id" +
+                " JOIN HrmResource th ON th.id = t.resource_id" +
+                " LEFT JOIN HrmDepartment rdept ON rdept.id = rh.departmentid" +
+                " LEFT JOIN HrmSubCompany rsub ON rsub.id = rdept.subcompanyid1" +
+                " WHERE t.dimension_id = ?" +
+                "   AND t.status = 0" +
+                "   AND p.status = 0" +
+                "   AND tr.status = 0" +
+                deptFilter +
+                " ORDER BY tr.rater_resource_id, t.resource_id",
+                args.toArray());
+
+        // 评价人所属维度名（2027-01-02 用户定，替代公司列）：「人属于哪个维度」没有直接字段，
+        // 走维度授权表反查。授权语义与 AssessDimensionServiceImpl#isAuthorizedFor 一致：
+        // 授权分部（auth_type=1）**含全部下级子分部**（子树展开）；
+        // 排除分部（auth_type=3）同样含下级，从授权范围里挖掉 ——
+        // 上一版只做 auth_id 精确匹配，挂在被授权分部下级的人全查成 null，页面大量显示「—」。
+        // 一个分部落在多个维度范围时优先取当前维度（管理员看的就是本维度视角）。
+        Map<Long, String> dimensionNameOfSub = dimensionNameOfSubcompany(dimensionId);
+        String[] currentDimensionName = {dimensionNameOfSub.get(CURRENT_DIM_MARKER)};
+
+        // 按评价人聚合：LinkedHashMap 保持「欠得多在前」排序前先按人归组
+        Map<Long, PaTaskVO.PendingUrgeItem> byRater = new LinkedHashMap<>();
+        for (Map<String, Object> r : rows) {
+            long raterId = num(r.get("rater_resource_id"));
+            PaTaskVO.PendingUrgeItem item = byRater.computeIfAbsent(raterId, k -> {
+                PaTaskVO.PendingUrgeItem it = new PaTaskVO.PendingUrgeItem();
+                it.setRaterResourceId(raterId);
+                it.setRaterName(str(r.get("rater_name")));
+                Object deptId = r.get("rater_dept_id");
+                it.setDepartmentId(deptId == null ? null : num(deptId));
+                it.setDeptName(str(r.get("rater_dept_name")));
+                Object subId = r.get("rater_subcompany_id");
+                it.setDimensionName(subId == null ? null : dimensionNameOfSub.get(num(subId)));
+                it.setPendingTargets(new ArrayList<>());
+                return it;
+            });
+            String target = str(r.get("target_name"));
+            // 同一评价人对同一被测人可能被撤回重发多次 → 按姓名去重，列表展示不重复
+            if (target != null && !item.getPendingTargets().contains(target)) {
+                item.getPendingTargets().add(target);
+            }
+        }
+
+        List<PaTaskVO.PendingUrgeItem> out = new ArrayList<>(byRater.values());
+        // 排序（2027-01-02 用户定，替代公司分组）：本维度的人排最前（王国栋在公司、维度都是本集团），
+        // 其次其他维度的人（按维度名排），无维度（分部没被授权，纯外公司来评）最后；
+        // 组内仍是欠得多在前（最该催的浮上面），同数按姓名。
+        out.sort(java.util.Comparator
+                .comparingInt((PaTaskVO.PendingUrgeItem it) -> {
+                    if (it.getDimensionName() == null) {
+                        return 2;
+                    }
+                    return it.getDimensionName().equals(currentDimensionName[0]) ? 0 : 1;
+                })
+                .thenComparing(it -> it.getDimensionName() == null ? "￿" : it.getDimensionName())
+                .thenComparing(it -> -it.getPendingTargets().size())
+                .thenComparing(it -> it.getRaterName() == null ? "" : it.getRaterName()));
+        out.forEach(it -> it.setPendingCount(it.getPendingTargets().size()));
+        return out;
+    }
+
+    /**
+     * 分部子树（含自身）：HrmSubCompany 全量几十行，一次拉回内存沿上级链归并，
+     * 不做递归 SQL。与 EcologyDataController#listSubCompanyTree 同样的「整表进内存」思路。
+     */
+    /**
+     * dimensionNameOfSub 的保留 key：存放「当前维度」的名字，供排序判「本维度」用。
+     * 真实分部 id 从正数开始，0 不会撞。
+     */
+    private static final long CURRENT_DIM_MARKER = 0L;
+
+    /**
+     * 分部 id → 所属维度名（2027-01-02，待办催办维度列/排序用）。
+     *
+     * <p>授权语义与 {@code AssessDimensionServiceImpl#isAuthorizedFor} 同款（2026-10-22 子树匹配、
+     * sql/59 排除分部）：</p>
+     * <ol>
+     *   <li>授权分部（auth_type=1）<b>含全部下级子分部</b>——分部全量几十行，整表进内存
+     *       按直接下级展开子树，不递归 SQL；</li>
+     *   <li>排除分部（auth_type=3）同样<b>含下级</b>，先算排除子树再从每个授权子树里扣——
+     *       扣减作用在展开后的集合上，与「排除父分部、其下另有被授权子分部」的配置顺序无关；</li>
+     *   <li>同分部命中多个维度时<b>当前维度优先</b>（管理员看的就是本维度视角），
+     *       其余维度按 auth_id 升序取第一个，保证同一数据多查几次结果稳定；</li>
+     *   <li>key={@link #CURRENT_DIM_MARKER} 存当前维度名，排序判「本维度」直接取，不再二次查询。</li>
+     * </ol>
+     */
+    private Map<Long, String> dimensionNameOfSubcompany(long currentDim) {
+        Map<Long, String> result = new HashMap<>();
+        // 授权/排除行 + 维度名一次拉齐；deleted 维度不出现在结果里（join 内联过滤）
+        Map<Long, Long> dimensionOfAuth = new LinkedHashMap<>(); // auth_id → 维度id（auth_type=1，按行序）
+        List<long[]> excluded = new ArrayList<>();               // auth_type=3 的 auth_id
+        Map<Long, String> dimNames = new HashMap<>();
+        jdbc.query("SELECT a.auth_id, a.auth_type, a.dimension_id, d.dimension_name" +
+                        " FROM uf_assess_dimension_auth a" +
+                        " JOIN uf_assess_dimension d ON d.id = a.dimension_id AND d.deleted = 0",
+                rs -> {
+                    long authId = rs.getLong("auth_id");
+                    int type = rs.getInt("auth_type");
+                    long dimId = rs.getLong("dimension_id");
+                    dimNames.putIfAbsent(dimId, rs.getString("dimension_name"));
+                    if (type == AssessDimensionAuth.TYPE_SUBCOMPANY) {
+                        dimensionOfAuth.putIfAbsent(authId, dimId);
+                    } else if (type == AssessDimensionAuth.TYPE_EXCLUDED_SUBCOMPANY) {
+                        excluded.add(new long[]{authId, dimId});
+                    }
+                });
+
+        if (dimensionOfAuth.isEmpty() && excluded.isEmpty()) {
+            return result;
+        }
+        // 子树展开：分部表全量进内存（与 EcologyDataController#listSubCompanyTree 同思路）
+        Map<Long, List<Long>> children = new HashMap<>();
+        jdbc.query("SELECT id, supsubcomid FROM HrmSubCompany WHERE COALESCE(canceled, 0) = 0", rs -> {
+            long id = rs.getLong("id");
+            Object sup = rs.getObject("supsubcomid");
+            if (sup == null) {
+                return;
+            }
+            long parentId = ((Number) sup).longValue();
+            if (parentId != 0L) {
+                children.computeIfAbsent(parentId, k -> new ArrayList<>()).add(id);
+            }
+        });
+
+        Set<Long> excludedSubtree = new HashSet<>();
+        for (long[] e : excluded) {
+            collectSubcompanySubtree(e[0], children, excludedSubtree);
+        }
+        // 当前维度名先记下（无论有没有授权行，排序段判空要用）
+        if (dimNames.containsKey(currentDim)) {
+            result.put(CURRENT_DIM_MARKER, dimNames.get(currentDim));
+        }
+        dimensionOfAuth.forEach((root, dimId) -> {
+            Set<Long> subtree = new HashSet<>();
+            collectSubcompanySubtree(root, children, subtree);
+            subtree.removeAll(excludedSubtree);
+            for (Long subId : subtree) {
+                // 当前维度压过先放的其他维度；同维度多授权根天然幂等
+                if (dimId == currentDim || !result.containsKey(subId)) {
+                    result.put(subId, dimNames.get(dimId));
+                }
+            }
+        });
+        return result;
+    }
+
+    /** 收集 root 及全部下级分部 id（visited 兼做环检测，与 AssessDimensionServiceImpl#collectSubtree 同款） */
+    private static void collectSubcompanySubtree(Long root, Map<Long, List<Long>> children, Set<Long> visited) {
+        if (root == null || root == 0L || !visited.add(root)) {
+            return;
+        }
+        for (Long child : children.getOrDefault(root, List.of())) {
+            collectSubcompanySubtree(child, children, visited);
+        }
+    }
+
+    private List<Long> subcompanySubtree(long rootId) {
+        List<Map<String, Object>> all = jdbc.queryForList(
+                "SELECT id, supsubcomid FROM HrmSubCompany WHERE ISNULL(canceled, 0)=0");
+        Map<Long, Long> parentOf = new HashMap<>();
+        for (Map<String, Object> r : all) {
+            Object sup = r.get("supsubcomid");
+            parentOf.put(num(r.get("id")), sup == null ? 0L : num(sup));
+        }
+        // 自身 + 所有上级指向 rootId 的后代；用反向遍历（每个节点的父链逐个爬）防环
+        List<Long> out = new ArrayList<>();
+        out.add(rootId);
+        for (Long id : parentOf.keySet()) {
+            Long cur = id;
+            int guard = 0;
+            while (cur != null && cur != 0L && guard++ < 64) {
+                if (cur == rootId) {
+                    if (id != rootId) {
+                        out.add(id);
+                    }
+                    break;
+                }
+                cur = parentOf.get(cur);
+            }
+        }
+        return out;
     }
 
     // ================================================================ 私有

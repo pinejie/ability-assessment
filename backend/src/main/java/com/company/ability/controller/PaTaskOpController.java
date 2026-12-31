@@ -174,4 +174,20 @@ public class PaTaskOpController {
             @RequestParam(required = false) Integer year) {
         return Result.success(opService.myTasks(year));
     }
+
+    /**
+     * 待办催办（2027-01，只读）：按评价人聚合的未完成评价清单，
+     * 回答「谁还欠着评价没交、欠的是谁」。放在 /mine 后面 —— 同为只读查询，
+     * 与写操作（/{id}/void 等）隔开，避免混在路径参数段里。
+     */
+    @Operation(summary = "待办催办列表（按评价人聚合的未完成评价）")
+    @GetMapping("/pending-urge")
+    public Result<List<PaTaskVO.PendingUrgeItem>> pendingUrge(
+            @RequestParam(required = false) Long departmentId,
+            @RequestParam(required = false) Long subcompanyId) {
+        PaTaskOpDTO.PendingUrgeQuery query = new PaTaskOpDTO.PendingUrgeQuery();
+        query.setDepartmentId(departmentId);
+        query.setSubcompanyId(subcompanyId);
+        return Result.success(opService.pendingUrge(query));
+    }
 }

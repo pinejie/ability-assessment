@@ -238,6 +238,14 @@ const menuGroups: MenuGroup[] = [
     ],
   },
   {
+    // 测评待办催办（2027-01，原挂在「测评任务发起」组下，2027-01-02 用户定为平级一级菜单）：
+    // 与「测评任务发起」并列 —— 一个管造任务，一个盯欠账，催办是独立的日常动作不该缩在子项里。
+    key: 'urge',
+    title: '测评待办催办',
+    icon: '🔔',
+    children: [{ path: '/pa/pending-urge', title: '测评待办催办', icon: '🔔' }],
+  },
+  {
     key: 'summary',
     title: '测评报告',
     icon: '📊',

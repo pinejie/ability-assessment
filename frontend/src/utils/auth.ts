@@ -131,6 +131,21 @@ export const redirectToSsoLogin = (from?: string, force = false): boolean => {
   return true
 }
 
+/**
+ * SSO 跳转成功落地后清掉循环保护时间戳。
+ *
+ * <p>{@link redirectToSsoLogin} 只写不清：10 秒窗口本意只拦「跳转失败后反复重试」
+ * 的死循环，但回调登录成功后时间戳仍留在 sessionStorage —— 期间第二次整页加载
+ * （连切维度、快速 F5）静默核对身份时跳不出去，按 fail-closed 落「登录状态异常」
+ * 错误页。连切两个维度对比数据正好撞进这个窗口，天天误报。</p>
+ *
+ * <p>成功核对 = 本次 SSO 往返已闭环，窗口到此为止；保护只对真的连续失败生效。
+ * 只在成功时清：回调失败说明可能真是失败循环，窗口要继续拦。</p>
+ */
+export const clearSsoRedirectTs = (): void => {
+  sessionStorage.removeItem(SSO_REDIRECT_TS_KEY)
+}
+
 /** 入口一次性凭证的参数名（易捷宝 2.0 钉钉菜单，见 docs/21-…对接说明 §6） */
 const ENTRY_TOKEN_PARAM = 'token'
 

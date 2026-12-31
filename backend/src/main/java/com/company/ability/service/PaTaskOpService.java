@@ -80,4 +80,14 @@ public interface PaTaskOpService {
      *             直接访问 /my-assess-tasks 的老书签行为不变）
      */
     List<PaTaskVO.MyTaskItem> myTasks(Integer year);
+
+    /**
+     * 待办催办（2027-01，只读）：按评价人聚合的未完成评价清单。
+     *
+     * <p>口径与「我的测评」真待办一致：任务进行中 + 年度未关闭 + 评价人未提交。
+     * 一行 = 一位评价人，待办项 = 他还没评完的被测人姓名。供管理员盯进度催办。</p>
+     *
+     * @param query 部门 / 公司过滤，都不传 = 全量
+     */
+    List<PaTaskVO.PendingUrgeItem> pendingUrge(PaTaskOpDTO.PendingUrgeQuery query);
 }

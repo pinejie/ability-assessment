@@ -504,8 +504,9 @@
         </div>
       </template>
 
-      <!-- 合并生效：固定三列（本人草稿 / 上级草稿 / 合并后计划），没草稿显示占位，布局不随人数变化 -->
-      <template v-if="stageKey === 'merge'">
+      <!-- 合并生效：固定三列（本人草稿 / 上级草稿 / 合并后计划），没草稿显示占位，布局不随人数变化；
+           仅「具体内容」tab 激活时渲染（2026-12-31 修：原先只挂 stageKey，终稿/阶段记录 tab 下也渗出来） -->
+      <template v-if="stageKey === 'merge' && ndTab === 'content'">
         <!-- 紧凑模式（移动端）：按 大类 → 能力项 分卡，卡内本人/上级/合并后三段对照，合并后用底色区分 -->
         <template v-if="compact">
           <div v-for="block in mergeCompactBlocks" :key="block.cat" class="idp-nd-cat">

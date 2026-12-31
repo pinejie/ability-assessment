@@ -3355,6 +3355,11 @@ const periodSummary = (p: PeriodDot) => {
 
 /* —— 双方填写节点 · 自己侧编辑表格（2026-12-30 与填写页 IdpFillTable 同款版式） —— */
 .idp-nd-ft-table { width: 100%; --el-table-row-hover-bg-color: transparent; }
+/* 721类型列右边界加重（2026-12-31 用户定，对齐填写页）：第 4 列右侧竖线加粗加深 */
+.idp-nd-ft-table :deep(th.el-table__cell:nth-child(4)),
+.idp-nd-ft-table :deep(td.el-table__cell:nth-child(4)) {
+  border-right: 2px solid #8a93a6;
+}
 .idp-nd-ft-table :deep(.el-table__cell) { vertical-align: top; }
 /* 终稿 tab · 待合并上级编辑：合并生效按钮行 */
 .idp-nd-merge-actions {

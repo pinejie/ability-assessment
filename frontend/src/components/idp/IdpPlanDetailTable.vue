@@ -231,6 +231,11 @@ const detailStatusCls = (s?: number) => TASK_STATUS[s ?? 0]?.cls ?? 'is-blue'
 .idp-plan-table {
   --el-table-row-hover-bg-color: transparent;
 }
+/* 721类型列右边界加重（2026-12-31 用户定，对齐填写页）：第 4 列右侧竖线加粗加深 */
+.idp-plan-table :deep(th.el-table__cell:nth-child(4)),
+.idp-plan-table :deep(td.el-table__cell:nth-child(4)) {
+  border-right: 2px solid #8a93a6;
+}
 .idp-plan-table :deep(.el-table__body tr.el-table__row--striped td.el-table__cell:not(.col-plain)) {
   background: #e8f1fc;
 }

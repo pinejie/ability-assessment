@@ -626,6 +626,12 @@ const hmOf = (s?: string) => {
 .idp-ft-table {
   width: 100%;
 }
+/* 721类型列右边界加重（2026-12-31 用户定）：左侧基础信息区与右侧内容区的分割线要明显——
+   第 4 列（721类型）右侧竖线加粗加深，表头同列同步；合并单元格行由每行各自 td 生效 */
+.idp-fill-table-page .idp-ft-table :deep(th.el-table__cell:nth-child(4)),
+.idp-fill-table-page .idp-ft-table :deep(td.el-table__cell:nth-child(4)) {
+  border-right: 2px solid #8a93a6;
+}
 .idp-ft-table :deep(.el-table__cell) {
   vertical-align: top;
 }

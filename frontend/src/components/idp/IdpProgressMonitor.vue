@@ -124,9 +124,10 @@
         </template>
         <p v-if="!selectedLogs.length" class="idp-nd-empty">该阶段暂无记录</p>
       </template>
-      <!-- tab：终稿（合并生效节点）＝ 合并后的最终计划明细；
-           PC 端改为与详情页「发展计划」同款表格（2026-12-21 用户定，共用 IdpPlanDetailTable）；
-           移动端紧凑模式仍为卡片式 -->
+      <!-- tab：终稿（合并生效节点）三态（2026-12-31 用户定）：
+           status<2 → 提示「还没有到合并的时候」；
+           status=2 待合并 → 仅上级看到可编辑合并表（两稿并排种子，就地增删改，一键合并生效），其他人提示；
+           status>=3 → 所有人只读终稿（IdpPlanDetailTable）。移动端紧凑模式保持卡片只读 -->
       <template v-else-if="ndTab === 'final'">
         <template v-if="compact">
           <template v-if="detailBlocks.length">
@@ -153,17 +154,113 @@
               </div>
             </div>
           </template>
-          <p v-else class="idp-nd-empty">暂无合并后的终稿</p>
+          <p v-else class="idp-nd-empty">{{ finalTabEmptyText }}</p>
         </template>
         <template v-else>
-          <IdpPlanDetailTable
-            v-if="plan?.details?.length"
-            :details="plan.details"
-            :plan-items="plan.planItems"
-            :show-status="false"
-            :show-finish-date="false"
-          />
-          <p v-else class="idp-nd-empty">暂无合并后的终稿</p>
+          <!-- 待合并 × 上级：可编辑合并表（无稿件列；721类型带+；操作列删除同类剩1不给删；四列就地编辑） -->
+          <template v-if="finalTabLeaderEditing">
+            <p v-if="mergeSaveHint" class="idp-nd-save-hint" :class="{ 'is-failed': !!mergeFailed.size }">{{ mergeSaveHint }}</p>
+            <el-table
+              :data="mergeEditRows"
+              border
+              stripe
+              class="idp-nd-ft-table"
+              :span-method="mergeEditSpanMethod"
+              :cell-class-name="mergeEditCellClass"
+            >
+              <el-table-column label="能力项" width="110" class-name="col-mid">
+                <template #default="{ row }">
+                  <span class="idp-nd-item-name">{{ row.itemName }}</span>
+                </template>
+              </el-table-column>
+              <el-table-column label="当前等级" width="100" class-name="col-mid">
+                <template #default="{ row }">
+                  <span class="idp-nd-level">{{ row.currentLevelName || '暂无' }}</span>
+                </template>
+              </el-table-column>
+              <el-table-column label="目标等级" width="100" class-name="col-mid">
+                <template #default="{ row }">
+                  <span class="idp-nd-level is-target">{{ row.targetLevelName || '—' }}</span>
+                </template>
+              </el-table-column>
+              <el-table-column label="721类型" width="130" class-name="col-mid">
+                <template #default="{ row }">
+                  <span class="idp-nd-cat" :class="`is-cat-${row.category}`">{{ CAT_NAMES[CAT_CHAR[row.category]] }}</span>
+                  <span class="idp-nd-cat-ops">
+                    <el-icon class="idp-nd-cat-add" title="加一条行动" @click="mergeAddRowAfter(row)"><Plus /></el-icon>
+                  </span>
+                </template>
+              </el-table-column>
+              <el-table-column label="具体行动/学习内容" min-width="280">
+                <template #default="{ row }">
+                  <el-input
+                    v-model="row.content"
+                    type="textarea"
+                    :autosize="{ minRows: 1, maxRows: 4 }"
+                    maxlength="500"
+                    placeholder="一条填一件事"
+                  />
+                </template>
+              </el-table-column>
+              <el-table-column label="衡量标准" min-width="180">
+                <template #default="{ row }">
+                  <el-input
+                    v-model="row.measure"
+                    type="textarea"
+                    :autosize="{ minRows: 1, maxRows: 3 }"
+                    maxlength="200"
+                    placeholder="衡量标准"
+                  />
+                </template>
+              </el-table-column>
+              <el-table-column label="责任人" width="180" class-name="col-mid">
+                <template #default="{ row }">
+                  <IdpOwnerSearch v-model="row.owners" placeholder="姓名/拼音搜索" />
+                </template>
+              </el-table-column>
+              <el-table-column label="计划完成时间" width="160" class-name="col-mid">
+                <template #default="{ row }">
+                  <el-date-picker
+                    v-model="row.dueDate"
+                    type="date"
+                    value-format="YYYY-MM-DD"
+                    :disabled-date="mergeDueDisabled"
+                    placeholder="选择日期"
+                    style="width: 100%"
+                  />
+                </template>
+              </el-table-column>
+              <el-table-column label="操作" width="90" class-name="col-mid">
+                <template #default="{ row }">
+                  <el-button
+                    v-if="mergeSiblingCount(row) > 1"
+                    link
+                    type="danger"
+                    size="small"
+                    @click="mergeRemoveRow(row)"
+                  >删除</el-button>
+                </template>
+              </el-table-column>
+            </el-table>
+            <div class="idp-nd-merge-actions">
+              <el-button
+                type="primary"
+                :loading="mergeActing"
+                @click="doMergeFromTab"
+              >合并生效</el-button>
+              <span class="idp-nd-merge-tip">调整后点「合并生效」落成终稿；未点之前改动不保存</span>
+            </div>
+          </template>
+          <!-- 已合并：只读终稿（所有人一致） -->
+          <template v-else-if="plan?.details?.length">
+            <IdpPlanDetailTable
+              :details="plan.details"
+              :plan-items="plan.planItems"
+              :show-status="false"
+              :show-finish-date="false"
+            />
+          </template>
+          <p v-else class="idp-nd-empty">{{ finalTabEmptyText }}</p>
         </template>
       </template>
       <!-- tab2：该阶段的具体内容 -->
@@ -805,8 +902,8 @@ import { Plus } from '@element-plus/icons-vue'
 import IdpPlanDetailTable from '@/components/idp/IdpPlanDetailTable.vue'
 import IdpOwnerSearch, { type IdpOwnerPicked } from '@/components/idp/IdpOwnerSearch.vue'
 import { useUserStore } from '@/stores/user'
-import { getIdpReviewFill, getIdpReviews, saveIdpDraftItem, submitIdpReview } from '@/api/idp'
-import type { IdpCategory, IdpDetailRow, IdpDraftCacheItemRequest, IdpLogRow, IdpOwnerRef, IdpPeriodReviews, IdpPeriodRow, IdpPlanDetail, IdpReviewFillView, IdpTrackTaskRow } from '@/types/idp'
+import { getIdpReviewFill, getIdpReviews, mergeIdpPlan, saveIdpDraftItem, submitIdpReview } from '@/api/idp'
+import type { IdpCategory, IdpDetailRow, IdpDraftCacheItemRequest, IdpDraftItemRequest, IdpLogRow, IdpOwnerRef, IdpPeriodReviews, IdpPeriodRow, IdpPlanDetail, IdpReviewFillView, IdpTrackTaskRow } from '@/types/idp'
 
 const emit = defineEmits<{ reviewed: []; 'draft-saved': [] }>()
 
@@ -1692,6 +1789,237 @@ watch(
   () => rebuildFillRows(),
   { immediate: true },
 )
+
+/* —— 终稿 tab 三态（2026-12-31 用户定）：
+   status<2 提示未到合并；status=2 仅上级可编辑（两稿并排种子+一键合并生效），他人提示；
+   status>=3 所有人只读终稿 —— */
+
+/** 终稿 tab 空态/提示文案（compact 与 PC 共用） */
+const finalTabEmptyText = computed(() => {
+  if ((props.status ?? 0) < 2) return '还没有到合并的时候'
+  if (props.status === 2) return '待上级合并生效后展示终稿'
+  return '暂无合并后的终稿'
+})
+
+/** 待合并 × 上级：终稿 tab 显示可编辑合并表 */
+const finalTabLeaderEditing = computed(() => props.status === 2 && myRole.value === 2)
+
+/** 旧版一行多行内容拆成多行单内容（同合并页 expandLines 口径） */
+const splitDraftLines = (items: IdpDetailRow[]): IdpDetailRow[] => {
+  const out: IdpDetailRow[] = []
+  for (const it of items) {
+    const lines = (it.content ?? '').split('\n').map(s => s.trim()).filter(Boolean)
+    if (!lines.length) {
+      out.push(it)
+      continue
+    }
+    lines.forEach((line, i) => out.push({ ...it, content: line, measure: i === 0 ? it.measure : '', dueDate: i === 0 ? it.dueDate : undefined, owners: i === 0 ? it.owners : [] }))
+  }
+  return out
+}
+
+/** 合并编辑行（内存副本，不自动保存——点「合并生效」才落库） */
+interface MergeEditRow {
+  key: number
+  itemId: number
+  itemName: string
+  currentLevelName?: string
+  targetLevelName?: string
+  category: number
+  content: string
+  measure: string
+  dueDate?: string
+  owners: IdpOwnerRef[]
+}
+let mergeKeySeq = 1
+const mergeEditRows = ref<MergeEditRow[]>([])
+
+/** 种子 = 两份草稿并排（本人在前、上级在后，旧多行拆行），排序同具体内容 tab 草稿并排口径 */
+const rebuildMergeRows = () => {
+  if (!finalTabLeaderEditing.value) {
+    mergeEditRows.value = []
+    return
+  }
+  const selfItems = splitDraftLines(plan.value?.drafts?.find(d => d.authorRole === 1)?.items ?? [])
+  const leaderItems = splitDraftLines(plan.value?.drafts?.find(d => d.authorRole === 2)?.items ?? [])
+  const orderOf = new Map<string, number>()
+  ;(plan.value?.planItems ?? []).forEach((p, i) => orderOf.set(p.itemName, i))
+  const asRow = (d: IdpDetailRow): MergeEditRow => ({
+    key: mergeKeySeq++,
+    itemId: d.itemId,
+    itemName: d.itemName || '未命名',
+    currentLevelName: plan.value?.planItems?.find(p => p.itemId === d.itemId)?.currentLevelName,
+    targetLevelName: plan.value?.planItems?.find(p => p.itemId === d.itemId)?.targetLevelName,
+    category: Number(d.category) || 1,
+    content: (d.content ?? '').trim(),
+    measure: (d.measure ?? '').trim(),
+    dueDate: d.dueDate,
+    owners: d.owners ?? [],
+  })
+  mergeEditRows.value = [
+    ...selfItems.map(asRow),
+    ...leaderItems.map(asRow),
+  ].sort((a, b) =>
+    (orderOf.get(a.itemName) ?? 1e9) - (orderOf.get(b.itemName) ?? 1e9)
+    || (a.itemId - b.itemId)
+    || (a.category - b.category))
+}
+
+watch(
+  () => [props.plan?.id, props.plan?.drafts?.map(d => `${d.authorRole}:${d.submitTime}`).join(','), props.status, myRole.value],
+  () => rebuildMergeRows(),
+  { immediate: true },
+)
+
+/** 同能力项连续段（能力项/当前等级/目标等级三列合并） */
+const mergeEditItemSpans = computed(() => {
+  const spans = new Map<number, [number, number]>()
+  const list = mergeEditRows.value
+  let i = 0
+  while (i < list.length) {
+    const itemId = list[i].itemId
+    let j = i + 1
+    while (j < list.length && list[j].itemId === itemId) j++
+    spans.set(itemId, [i, j - i])
+    i = j
+  }
+  return spans
+})
+
+/** 同能力项同类别连续段（721类型列合并） */
+const mergeEditCatSpans = computed(() => {
+  const spans = new Map<string, [number, number]>()
+  const list = mergeEditRows.value
+  let i = 0
+  while (i < list.length) {
+    const key = `${list[i].itemId}|${list[i].category}`
+    let j = i + 1
+    while (j < list.length && `${list[j].itemId}|${list[j].category}` === key) j++
+    spans.set(key, [i, j - i])
+    i = j
+  }
+  return spans
+})
+
+/** 合并编辑表合并单元格：前三列按能力项、721类型按能力项+类别 */
+const mergeEditSpanMethod = ({ rowIndex, columnIndex }: { rowIndex: number; columnIndex: number }) => {
+  const row = mergeEditRows.value[rowIndex]
+  if (!row) return [1, 1]
+  if (columnIndex === 3) {
+    const span = mergeEditCatSpans.value.get(`${row.itemId}|${row.category}`)
+    if (!span) return [1, 1]
+    const [start, count] = span
+    return rowIndex === start ? [count, 1] : [0, 0]
+  }
+  if (columnIndex !== 0 && columnIndex !== 1 && columnIndex !== 2) return [1, 1]
+  const span = mergeEditItemSpans.value.get(row.itemId)
+  if (!span) return [1, 1]
+  const [start, count] = span
+  return rowIndex === start ? [count, 1] : [0, 0]
+}
+
+const mergeEditCellClass = ({ columnIndex }: { columnIndex: number }) =>
+  columnIndex < 4 ? 'col-plain' : ''
+
+/** 完成时间只能选计划周期内（同合并页口径） */
+const mergeDueDisabled = (d: Date) => {
+  const s = plan.value?.periodStart
+  const e = plan.value?.periodEnd
+  if (!s || !e) return false
+  const day = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+  return day < s || day > e
+}
+
+/** 同能力项同类别行数（删到 1 行不给删，同填写页规则） */
+const mergeSiblingCount = (row: MergeEditRow) =>
+  mergeEditRows.value.filter(r => r.itemId === row.itemId && r.category === row.category).length
+
+/** 加行：该行下方插同能力项同类别空行 */
+const mergeAddRowAfter = (row: MergeEditRow) => {
+  const idx = mergeEditRows.value.findIndex(r => r.key === row.key)
+  if (idx < 0) return
+  mergeEditRows.value.splice(idx + 1, 0, {
+    key: mergeKeySeq++,
+    itemId: row.itemId,
+    itemName: row.itemName,
+    currentLevelName: row.currentLevelName,
+    targetLevelName: row.targetLevelName,
+    category: row.category,
+    content: '',
+    measure: '',
+    dueDate: undefined,
+    owners: [],
+  })
+}
+
+const mergeRemoveRow = (row: MergeEditRow) => {
+  if (mergeSiblingCount(row) <= 1) return
+  mergeEditRows.value = mergeEditRows.value.filter(r => r.key !== row.key)
+}
+
+/** 一键合并生效：内存行 → merge 接口（全量终稿 + 删掉的行进不采用留痕） */
+const mergeActing = ref(false)
+const mergeFailed = ref(new Set<number>())
+const mergeSaveHint = ref('')
+
+const doMergeFromTab = async () => {
+  const planId = props.plan?.id
+  if (!planId || !props.plan) return
+  const rows = mergeEditRows.value
+  if (!rows.length) {
+    ElMessage.warning('终稿至少 1 行')
+    return
+  }
+  const missing = rows.some(r => !r.content.trim() || !r.measure.trim() || !r.dueDate || !r.owners.length)
+  if (missing) {
+    ElMessage.warning('有行内容/衡量/时间/责任人未填全，补全后再合并')
+    return
+  }
+  mergeActing.value = true
+  try {
+    // 种子行里被删掉的草稿行 → droppedItems 留痕（ itemName+类别即够，同合并页口径）
+    const seedKeys = new Set<string>()
+    const orderOf = new Map<string, number>()
+    ;(plan.value?.planItems ?? []).forEach((p, i) => orderOf.set(p.itemName, i))
+    const kept = new Set(rows.map(r => `${r.itemId}|${r.category}|${r.content}`))
+    const dropped: IdpDraftItemRequest[] = []
+    for (const d of [
+      ...(plan.value?.drafts?.find(x => x.authorRole === 1)?.items ?? []),
+      ...(plan.value?.drafts?.find(x => x.authorRole === 2)?.items ?? []),
+    ]) {
+      const line = `${d.itemId}|${Number(d.category) || 1}|${(d.content ?? '').trim()}`
+      if (!kept.has(line) && !seedKeys.has(line)) {
+        seedKeys.add(line)
+        dropped.push({
+          itemId: d.itemId,
+          itemName: d.itemName || '未命名',
+          category: (Number(d.category) || 1) as IdpCategory,
+          content: '',
+          measure: '',
+          dueDate: '1970-01-01',
+          ownerIds: [],
+        })
+      }
+    }
+    await mergeIdpPlan(planId, {
+      items: rows.map(r => ({
+        itemId: r.itemId,
+        itemName: r.itemName,
+        targetLevelName: r.targetLevelName,
+        category: r.category as IdpCategory,
+        content: r.content.trim(),
+        measure: r.measure.trim(),
+        dueDate: r.dueDate!,
+        ownerIds: r.owners.map(o => o.resourceId),
+      })),
+      droppedItems: dropped.length ? dropped : undefined,
+    })
+    ElMessage.success('合并完成，计划已生效')
+    emit('draft-saved')
+  } finally {
+    mergeActing.value = false
+  }
+}
 
 const goReview = (r: IdpPeriodReviews) => {
   const planId = props.plan?.id
@@ -2992,6 +3320,17 @@ const periodSummary = (p: PeriodDot) => {
 /* —— 双方填写节点 · 自己侧编辑表格（2026-12-30 与填写页 IdpFillTable 同款版式） —— */
 .idp-nd-ft-table { width: 100%; --el-table-row-hover-bg-color: transparent; }
 .idp-nd-ft-table :deep(.el-table__cell) { vertical-align: top; }
+/* 终稿 tab · 待合并上级编辑：合并生效按钮行 */
+.idp-nd-merge-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 12px;
+}
+.idp-nd-merge-tip {
+  font-size: 12px;
+  color: #86909c;
+}
 .idp-nd-ft-table :deep(td.col-mid),
 .idp-nd-ft-table :deep(td.col-mid .cell) { vertical-align: middle; text-align: left; }
 .idp-nd-ft-table :deep(.el-table__cell) .cell { word-break: break-word; }

@@ -91,10 +91,10 @@ async function serveStatic(req, res, pathname) {
   sendIndex(res)
 }
 
-function proxyApi(req, res) {
+function proxyApi(req, res, pathOverride) {
   const headers = { ...req.headers, host: target.host }
   const upstream = http.request(
-    { hostname: target.hostname, port: target.port || 80, path: req.url, method: req.method, headers },
+    { hostname: target.hostname, port: target.port || 80, path: pathOverride || req.url, method: req.method, headers },
     (upRes) => {
       const resHeaders = { ...upRes.headers }
       // SSE 必须禁用各级缓冲，否则导入进度会憋到结束才一次性到达
@@ -125,6 +125,19 @@ const server = http.createServer((req, res) => {
   const pathname = (req.url || '/').split('?')[0]
   if (pathname.startsWith('/api/')) {
     proxyApi(req, res)
+    return
+  }
+  // 泛微统一注销广播：认证中心按「认证时的回调地址」POST logoutRequest 报文
+  // （《E9 统一认证中心退出机制》§三）。回调地址 /sso/callback 平时是前端路由
+  // （GET 回 index.html），只有泛微打来的注销 POST 需要进后端解析拉黑 JWT。
+  // 路径必须与 redirect_uri 一致——认证中心广播到哪由它自己记录的回调地址决定。
+  if (
+    req.method === 'POST' &&
+    (pathname === '/sso/callback' || pathname.startsWith('/sso/callback/'))
+  ) {
+    // 改写到后端接收端点：保留原 query（万一泛微把 ticket 放 query），报文体原样透传
+    const qs = (req.url || '').includes('?') ? '?' + (req.url || '').split('?').slice(1).join('?') : ''
+    proxyApi(req, res, '/api/v1/auth/sso/logout-notify' + qs)
     return
   }
   if (req.method !== 'GET' && req.method !== 'HEAD') {

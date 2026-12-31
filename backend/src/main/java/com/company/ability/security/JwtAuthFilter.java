@@ -27,6 +27,7 @@ public class JwtAuthFilter extends OncePerRequestFilter {
     private static final String BEARER_PREFIX = "Bearer ";
 
     private final JwtTokenProvider jwtTokenProvider;
+    private final SsoLogoutRegistry ssoLogoutRegistry;
 
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response,
@@ -35,9 +36,16 @@ public class JwtAuthFilter extends OncePerRequestFilter {
         if (header != null && header.startsWith(BEARER_PREFIX)) {
             String token = header.substring(BEARER_PREFIX.length()).trim();
             try {
-                LoginUser loginUser = jwtTokenProvider.parse(token);
-                SecurityContextHolder.getContext().setAuthentication(
-                        new UsernamePasswordAuthenticationToken(loginUser, null, List.of()));
+                // 统一注销黑名单先行：被泛微注销广播拉黑的 JWT 等同失效，
+                // 保持匿名走 SecurityConfig 的 401，前端按「登录已失效」静默重登
+                if (ssoLogoutRegistry.isRevoked(token)) {
+                    SecurityContextHolder.clearContext();
+                    log.debug("JWT 已被统一注销拉黑，拒绝: {}", request.getRequestURI());
+                } else {
+                    LoginUser loginUser = jwtTokenProvider.parse(token);
+                    SecurityContextHolder.getContext().setAuthentication(
+                            new UsernamePasswordAuthenticationToken(loginUser, null, List.of()));
+                }
             } catch (Exception e) {
                 SecurityContextHolder.clearContext();
                 log.debug("JWT 校验失败: {}", e.getMessage());
